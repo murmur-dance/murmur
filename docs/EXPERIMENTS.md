@@ -272,3 +272,15 @@ refused, yaw accepted with about 0.10 rad/s; C PASS within 0.3 points of the E9-
 0.12 rad/s); the full 0.2 on z leaves no throw settled within 8 s. The passes are what the white-noise model guarantees
 (sigma / sqrt(N)); they test the implementation. Bias instability, 1/f noise and drift between calibration and throw (#5)
 decide it on hardware.
+
+**Cost of the yaw blind spot (diagnostic, not registered, `gyro_cal --diag`, sha e72d4ca, clean).** Part C at b = 0.2 (random
+direction), with the calibration window rotating about vertical. Estimated-attitude, ideal-position sim.
+
+| yaw rate during calibration | flight bias p95 | 50 ms | 100 ms | 150 ms |
+|---|---|---|---|---|
+| 0.02 rad/s | 0.023 rad/s | 99.7% | 99.3% | 97.7% |
+| 0.05 rad/s | 0.053 rad/s | 99.7% | 99.3% | 97.7% |
+| 0.10 rad/s | 0.103 rad/s | 93.7% | 93.0% | 89.0% |
+
+A residual at the 0.05 rad/s spec costs nothing within 8 s; 0.10 rad/s fails the line through unsettled throws (18-26 per
+cell). The window has to be taken with the drone set down. The 8 s horizon hides yaw drift that keeps growing (#2).
