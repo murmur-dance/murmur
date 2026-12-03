@@ -20,6 +20,8 @@ controller and mixer, not the estimator or the hardware.
 | E9-sim-est b=0.01 | same, gyro bias 0.01 rad/s | same | >= 95% at every arm delay <= 150 ms | FAIL: 98.0 / 96.7 / 93.3% |
 | E9-sim-est b=0.05 | same, gyro bias 0.05 rad/s | same | >= 95% at every arm delay <= 150 ms | FAIL: 98.0 / 97.0 / 92.3% |
 | E9-sim-est b=0.2 | same, gyro bias 0.2 rad/s (stress: an uncalibrated gyro) | same | none (informational: locates the cliff) | 46.7 / 44.0 / 42.3 / 41.0 / 26.7% at 50-300 ms; #2 |
+| E9-sim-est2 | E9-sim-est with a throw-mode accelerometer policy (innovation gate in the throw window) instead of the magnitude gate alone; estimated-attitude, ideal-position sim; b = 0, 0.01, 0.05 | as E9-sim-est | >= 95% at every arm delay <= 150 ms, every b <= 0.05 | PASS in sim: 99.7 / 99.3 / 97.7% at 50 / 100 / 150 ms for each of b = 0, 0.01, 0.05 (`bin/throw_est2`, 33bb4b4); #1 |
+| E9-sim-est2 b=0.2 | same, b = 0.2 rad/s | same | none (informational) | 39.0 / 38.3 / 38.3 / 37.0 / 25.7% at 50-300 ms, worse than the gate; #2 |
 | E9 | Hand-throw recovery on hardware | success rate, altitude lost (p50/p95), time to hover | set after sim-vs-bench check | not started |
 | E10 | Show timing | clock offset between drones; LED sync error (camera-timed); trajectory tracking error | clock < 1 ms; LED < 1 frame at 60 fps | not started |
 | E11 | Human-reactive latency | dancer motion -> drone motor command latency, p50/p95 | set after first measurement | not started |
@@ -97,3 +99,78 @@ yaw drift with no yaw reference.
 **Prediction scored.** Hit: control reproduced; altitude lost unchanged (<= 0.03 m); extra failures not-settled, not
 crashes; yaw drift drives b = 0.2; the gate is the b = 0 error source. Miss: b <= 0.01 lost 1.7-5.0 points, not <= 1;
 b = 0.05 lost up to 5.4 points, not <= 2, and FAILED, not PASS; b = 0.2 lost 40-55 points, not 5-20; peak estimate error p95 was 0.16-0.23 rad, not < 0.10.
+
+## E9-sim-est2 registration (session 02, committed before any E9-sim-est2 code or run)
+
+**Question.** E9-sim-est failed because the magnitude gate passes thrust as gravity while the airframe is still
+tilted (#1); an oracle gate that knew true "up" restored E9-sim exactly at b <= 0.05. Does a throw-mode
+accelerometer policy built only from onboard signals recover the pass line?
+
+**Domain.** estimated-attitude, ideal-position sim, as E9-sim-est.
+
+**Unchanged from E9-sim-est.** Protocol (300 throws per arm delay at 50 / 100 / 150 / 200 / 300 ms, IC `Rng(42)` in
+the E9-sim order, release 2.0 m, setpoint z 1.5 m, 8 s, same success and altitude-lost definitions), seeds (gyro
+noise 11, accel noise 13, bias direction 7), conditions (b = 0, 0.01, 0.05, 0.2 rad/s, paired), IMU model (all
+PLACEHOLDER), estimator (Mahony, Kp 2.0, Ki 1.0, magnitude gate 0.15 g, bias clamp 0.5 rad/s, initialized to the
+true attitude at release with zero bias). Only the decision to use an accelerometer sample changes.
+
+**Policy (fixed now; both numbers are inherited, neither is tuned).**
+- Throw mode lasts from release until 2.0 s after arming: the window in which the tilt kill is already suspended.
+- In throw mode the accelerometer is used only when the magnitude gate passes AND the angle between the measured
+  specific force and the *estimated* "up" (both in the body frame) is <= 0.10 rad, the session-01 oracle threshold
+  with the estimate standing in for the truth. A multirotor accelerometer reads thrust along body z, so this
+  admits it only when the estimator itself believes the airframe is within about 0.1 rad of level.
+- After the window: the session-01 magnitude gate alone, unchanged (`Mahony::update` is not modified).
+- Inputs: gyro, accelerometer, the estimate, and time since arming. No truth.
+
+Why it should work: from a correct start at release the estimate is gyro-propagated, so its tilt error stays
+near |b| x elapsed time (about 0.06 rad at b = 0.05 by 1.2 s), and "the estimate says near level" is then close to
+"truly near level", which is what the oracle tested. How it can fail: (a) lockout, if the estimate is more than
+0.1 rad off when the drone levels, the gate stays shut and roll/pitch bias integrates until the window ends;
+(b) after the window, the magnitude gate again passes tilted-thrust readings for drones still flying back to the
+setpoint; (c) admitted readings up to 0.1 rad + estimate error from true "up" still pull the estimate.
+
+**Controls (the run is VOID if either fails).** In the same binary: (1) the truth column reproduces E9-sim ok and
+crash counts at all 5 delays; (2) the magnitude-gate column reproduces the E9-sim-est ok and crash counts at all
+4 b x 5 delays. `bin/throw_est` stays unchanged and must still print its session-01 numbers.
+
+**Pass line (unchanged).** >= 95% success at every arm delay <= 150 ms, for every b <= 0.05 rad/s. b = 0.2 has none.
+
+**Prediction.**
+- b <= 0.05: at 50 / 100 / 150 ms within 1 point of E9-sim (99.7 / 99.3 / 97.7%); 150 ms >= 96.7%. **PASS.**
+- 200 / 300 ms within 2 points of E9-sim (94.3 / 67.0%). Crashes and p50 altitude lost unchanged (+-0.03 m).
+- Bad admissions (accel used while > 0.1 rad from true up) in [arm, arm + 1 s): < 1% of steps at b <= 0.05 (gate:
+  18-22%). Peak estimate error p95 in that second < 0.10 rad at b <= 0.05 (gate: 0.16-0.23).
+- b = 0.2: still far below E9-sim, within +-10 points of the E9-sim-est b = 0.2 row: the policy does nothing for
+  yaw (#2), and lockout (a) is likelier there.
+- Calibration: all five session-01 misses were optimistic. If this misses, expect the same direction, most likely
+  at 150 ms through failure mode (b).
+
+## E9-sim-est2 result (session 02; registration above unchanged)
+
+Domain: estimated-attitude, ideal-position sim. `cargo run --release -p murmur-sim --bin throw_est2`, sha 33bb4b4, tree
+clean, rustc 1.99.1, 300 throws per cell, run once. Both controls reproduced (truth = E9-sim at 5 delays; gate = E9-sim-est
+at 4 b x 5 delays, ok and crash counts). `bin/throw_est` unchanged, output identical below its provenance line at e75d117
+(rustc 1.100.1) and 33bb4b4 (rustc 1.99.1).
+
+| b (rad/s) | 50 ms | 100 ms | 150 ms | 200 ms | 300 ms | unsettled (50-300 ms) | vs gate, fixed / broke (50-300 ms) |
+|---|---|---|---|---|---|---|---|
+| truth (E9-sim) | 99.7% | 99.3% | 97.7% | 94.3% | 67.0% | 0 / 0 / 0 / 0 / 0 | |
+| 0 | 99.7% | 99.3% | 97.7% | 94.3% | 67.0% | 0 / 0 / 0 / 0 / 0 | 5/0, 9/0, 13/0, 15/0, 13/1 |
+| 0.01 | 99.7% | 99.3% | 97.7% | 94.3% | 67.3% | 0 / 0 / 0 / 0 / 0 | 5/0, 8/0, 13/0, 15/0, 13/0 |
+| 0.05 | 99.7% | 99.3% | 97.7% | 94.3% | 67.3% | 0 / 0 / 0 / 0 / 0 | 5/0, 7/0, 16/0, 15/0, 13/0 |
+| 0.2 | 39.0% | 38.3% | 38.3% | 37.0% | 25.7% | 182 / 183 / 178 / 171 / 125 | 7/30, 11/28, 14/26, 12/24, 12/15 |
+
+**Pass line: PASS** (every b <= 0.05 at every delay <= 150 ms is >= 95%; lowest 97.7%). At b <= 0.05 every remaining
+failure is a crash, the same crashes as E9-sim (1 / 2 / 7 / 17 at 50-200 ms; 98 instead of 99 at 300 ms for b = 0.01,
+0.05). Bad admissions in [arm, arm + 1 s): 0.15-1.14% of steps (gate 18-22%). Peak estimate error p95 there: 0.032-0.066 rad
+(gate 0.16-0.23). The policy matches the session-01 oracle bound without using truth.
+
+**b = 0.2 got worse.** The policy breaks 15-30 throws the gate recovered and fixes 7-14. Not diagnosed. Consistent with
+registered failure mode (a), lockout: at 0.2 rad/s the gyro-only estimate drifts past 0.1 rad in about half a second, so
+the gate shuts. This adds weight to the bias spec (|b| <= 0.05 at throw time, #2).
+
+**Prediction scored.** Hit: PASS; b <= 0.05 within 1 point of E9-sim at <= 150 ms (exact); 200 / 300 ms within 2 points
+(exact / +0.3); crashes and p50 altitude lost unchanged; peak error p95 < 0.10 rad; b = 0.2 within +-10 points of the
+E9-sim-est row (-1.0 to -7.7). Miss: bad admissions < 1% at b <= 0.05; b = 0.05 at 50 ms was 1.14% (14 of 15 cells under 1%).
+Not predicted: b = 0.2 is worse, not about the same. Failure mode (b), post-window gate admissions, cost nothing measurable.

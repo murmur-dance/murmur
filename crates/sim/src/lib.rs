@@ -5,7 +5,7 @@
 //! each result does and does not show.
 
 use murmur_core::control::*;
-use murmur_core::estimator::{Mahony, MahonyGains};
+use murmur_core::estimator::{Mahony, MahonyGains, ThrowAccelPolicy};
 use murmur_core::failsafe::{evaluate, Action, Inputs, Limits};
 use murmur_core::math::{Quat, V3};
 use murmur_core::mixer::*;
@@ -208,6 +208,17 @@ pub enum Attitude {
     /// direction is within 0.1 rad of true "up" and its magnitude is >= 0.5 g (a gate that knows the truth).
     /// Attributes failures to the gate.
     EstimatedOracleGate { imu: ImuParams, gains: MahonyGains },
+    /// As `Estimated`, with the `murmur-core` throw-mode accelerometer policy deciding when the accelerometer is
+    /// used (E9-sim-est2). Onboard inputs only. Throw mode applies only when `simulate` runs with `throw_mode`.
+    EstimatedThrowPolicy { imu: ImuParams, gains: MahonyGains, policy: ThrowAccelPolicy },
+}
+
+/// Who decides whether the estimator uses an accelerometer sample.
+#[derive(Clone, Copy)]
+enum Gate {
+    Magnitude,
+    Oracle,
+    Throw(ThrowAccelPolicy),
 }
 
 /// Estimator diagnostics. All zero for `Attitude::Truth`.
@@ -242,9 +253,14 @@ pub fn simulate(
     let mut rng = Rng::new(sc.seed);
     let mut est = match attitude {
         Attitude::Truth => None,
-        Attitude::Estimated { imu, gains } => Some((Mahony::new(gains, s.q), imu, Rng::new(imu.accel_seed), false)),
+        Attitude::Estimated { imu, gains } => {
+            Some((Mahony::new(gains, s.q), imu, Rng::new(imu.accel_seed), Gate::Magnitude))
+        }
         Attitude::EstimatedOracleGate { imu, gains } => {
-            Some((Mahony::new(gains, s.q), imu, Rng::new(imu.accel_seed), true))
+            Some((Mahony::new(gains, s.q), imu, Rng::new(imu.accel_seed), Gate::Oracle))
+        }
+        Attitude::EstimatedThrowPolicy { imu, gains, policy } => {
+            Some((Mahony::new(gains, s.q), imu, Rng::new(imu.accel_seed), Gate::Throw(policy)))
         }
     };
     let mut target = AttitudeTarget { q_des: Quat::IDENTITY, thrust: qp.af.mass * GRAVITY };
@@ -260,15 +276,23 @@ pub fn simulate(
         let gyro_noise = V3::new(rng.gauss(), rng.gauss(), rng.gauss()) * sc.gyro_noise;
         let (q_fb, rate_fb) = match est.as_mut() {
             None => (s.q, s.w + gyro_noise),
-            Some((m, imu, arng, oracle)) => {
+            Some((m, imu, arng, gate)) => {
                 let gyro = s.w + imu.gyro_bias + gyro_noise;
                 let an = V3::new(arng.gauss(), arng.gauss(), arng.gauss()) * imu.accel_noise;
                 let accel = specific_force(qp, &s, (sc.disturbance)(t)) + an;
                 let up_true = s.q.rotate_inv(V3::new(0.0, 0.0, 1.0));
-                let used = if *oracle {
-                    m.update_with(gyro, accel, DT, accel.norm() >= 0.5 * GRAVITY && vec_angle(accel, up_true) <= 0.1)
-                } else {
-                    m.update(gyro, accel, DT)
+                let used = match *gate {
+                    Gate::Magnitude => m.update(gyro, accel, DT),
+                    Gate::Oracle => m.update_with(
+                        gyro,
+                        accel,
+                        DT,
+                        accel.norm() >= 0.5 * GRAVITY && vec_angle(accel, up_true) <= 0.1,
+                    ),
+                    Gate::Throw(p) => {
+                        let admit = p.admit(m, accel, if throw_mode { Some(t - arm_delay) } else { None });
+                        m.update_with(gyro, accel, DT, admit)
+                    }
                 };
                 if t >= arm_delay && t < arm_delay + 1.0 {
                     win_n += 1;
