@@ -1,0 +1,4 @@
+/target
+/out
+*.csv
+.DS_Store
