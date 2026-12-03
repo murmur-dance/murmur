@@ -90,8 +90,9 @@ fn windows(label: &str, bias: Bias, motion_for: &dyn Fn(&mut Rng) -> CalMotion) 
 
 struct Row { ok: usize, crash: usize }
 
-/// Part C: one E9-sim-est2 condition. `calibrated`: a still window before each throw; flight bias = b - b_hat.
-fn throws(qp: &QuadParams, label: &str, delay: f32, bias: Option<Bias>, calibrated: bool) -> Row {
+/// Part C: one E9-sim-est2 condition. `calibrated`: a window (motion `cal_motion`; `Still` in the registered part C)
+/// before each throw; flight bias = b - b_hat.
+fn throws(qp: &QuadParams, label: &str, delay: f32, bias: Option<Bias>, calibrated: bool, cal_motion: CalMotion) -> Row {
     let (mut rng, mut brng) = (Rng::new(42), Rng::new(BIAS_DIR_SEED));
     let (mut grng, mut arng) = (Rng::new(CAL_GYRO_SEED), Rng::new(CAL_ACCEL_SEED));
     let (mut ok, mut crash, mut unsettled, mut refused) = (0usize, 0usize, 0usize, 0usize);
@@ -104,7 +105,7 @@ fn throws(qp: &QuadParams, label: &str, delay: f32, bias: Option<Bias>, calibrat
             Some(bk) => {
                 let b = bk.of(d);
                 let flight_bias = if calibrated {
-                    let out = calibrate(CalParams::default(), CalMotion::Still, b, GYRO_NOISE, ACCEL_NOISE, &mut grng, &mut arng);
+                    let out = calibrate(CalParams::default(), cal_motion, b, GYRO_NOISE, ACCEL_NOISE, &mut grng, &mut arng);
                     match calibrated_bias(b, out) {
                         Some(r) => r,
                         None => {
@@ -152,10 +153,29 @@ fn throw_state(rng: &mut Rng) -> State {
     State { p: V3::new(0.0, 0.0, 2.0), v, q, w, thrust: [0.0; 4] }
 }
 
+/// `--diag`: NOT registered, attribution only, written after the registered result was recorded (609346e). What does the
+/// yaw blind spot cost a throw? Calibrate while the drone turns slowly about vertical, then fly (b = 0.2 random direction).
+fn diag(qp: &QuadParams) {
+    println!("DIAGNOSTIC (not registered; cost of the yaw blind spot, no pass line). Domain: estimated-attitude, ideal-position sim");
+    println!(
+        "{:>22} {:>6} {:>7} {:>4} {:>6} {:>6} {:>7} {:>6} {:>10}",
+        "diag", "delay", "success", "ok", "crash", "unsetl", "refused", "p50_m", "fbias_p95"
+    );
+    for w in [0.02f32, 0.05, 0.1] {
+        for &d in DELAYS[..3].iter() {
+            throws(qp, &format!("cal under yaw {w} rad/s"), d, Some(Bias::Random(0.2)), true, CalMotion::Rotate(V3::new(0.0, 0.0, w)));
+        }
+    }
+}
+
 fn main() {
     let qp = QuadParams::micro45();
     let cp = CalParams::default();
     println!("E9-sim-cal | {}", provenance::line());
+    if std::env::args().any(|a| a == "--diag") {
+        diag(&qp);
+        return;
+    }
     println!("calibration (PLACEHOLDER): {cp:?}");
     println!(
         "IMU (PLACEHOLDER): gyro noise {GYRO_NOISE} rad/s, accel noise {ACCEL_NOISE} m/s^2; window seeds gyro {CAL_GYRO_SEED} accel {CAL_ACCEL_SEED}, bias dir {BIAS_DIR_SEED}, motion {MOTION_SEED}"
@@ -197,14 +217,14 @@ fn main() {
     );
     let mut void = Vec::new();
     for (i, &d) in DELAYS.iter().enumerate() {
-        let r = throws(&qp, "truth", d, None, false);
+        let r = throws(&qp, "truth", d, None, false, CalMotion::Still);
         if r.ok != E9_OK[i] || r.crash != E9_CRASH[i] {
             void.push(format!("truth {d}s"));
         }
     }
     for (j, bk) in [Bias::Random(0.05), Bias::Random(0.2)].into_iter().enumerate() {
         for (i, &d) in DELAYS.iter().enumerate() {
-            let r = throws(&qp, &format!("uncal {}", bk.label()), d, Some(bk), false);
+            let r = throws(&qp, &format!("uncal {}", bk.label()), d, Some(bk), false, CalMotion::Still);
             if r.ok != EST2_OK[j][i] || r.crash != EST2_CRASH[j][i] {
                 void.push(format!("uncal {} {d}s", bk.label()));
             }
@@ -217,12 +237,12 @@ fn main() {
     }
     println!("controls: truth = E9-sim; uncalibrated policy at b = 0.05 and 0.2 = E9-sim-est2 (ok and crash, 5 delays)");
     for &d in DELAYS.iter() {
-        throws(&qp, "uncal b=0.2z (info)", d, Some(Bias::ZOnly(0.2)), false);
+        throws(&qp, "uncal b=0.2z (info)", d, Some(Bias::ZOnly(0.2)), false, CalMotion::Still);
     }
     let mut c_pass = true;
     for bk in [Bias::Random(0.05), Bias::Random(0.2), Bias::ZOnly(0.2)] {
         for &d in DELAYS.iter() {
-            let r = throws(&qp, &format!("cal {}", bk.label()), d, Some(bk), true);
+            let r = throws(&qp, &format!("cal {}", bk.label()), d, Some(bk), true, CalMotion::Still);
             if d <= 0.15 + 1e-6 && r.ok * 100 < 95 * N {
                 c_pass = false;
             }
