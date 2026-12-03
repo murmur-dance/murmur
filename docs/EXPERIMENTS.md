@@ -268,8 +268,8 @@ Uncalibrated 0.2 z-only fails every throw by not settling; crashes are 1 / 2 / 7
 
 **Prediction scored.** Hit: A PASS, residual p95 about 0.005 and max < 0.01, 100% accepted; B PASS, tilt and pick-up 100%
 refused, yaw accepted with about 0.10 rad/s; C PASS within 0.3 points of the E9-sim-est2 b = 0 row (exact). Miss: uncalibrated
-0.2 z-only was 0.0%, not 35-50%. Session 01's z-only diagnostic used the z component of a random direction (mean |z| about
-0.12 rad/s); the full 0.2 on z leaves no throw settled within 8 s. The passes are what the white-noise model guarantees
+0.2 z-only was 0.0%, not 35-50%. Session 01's z-only diagnostic used the z component of a random direction (mean |z| 0.107 rad/s,
+RMS 0.121, over the 300 `Rng(7)` directions, from a Python replica of the sim `Rng`); the full 0.2 on z leaves no throw settled within 8 s. The passes are what the white-noise model guarantees
 (sigma / sqrt(N)); they test the implementation. Bias instability, 1/f noise and drift between calibration and throw (#5)
 decide it on hardware.
 
