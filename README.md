@@ -34,7 +34,8 @@ IMU numbers. No position estimator, no hardware, no radio yet. The sim numbers s
 mixer are sane, that the estimator's plain accelerometer gate fails the throw-recovery pass line (#1),
 and that a throw-mode accelerometer policy passes it, given a correct estimate at release (#8). They say
 nothing about flight until E1 runs on hardware.
-Architecture and plan: `drone-ecosystem-architecture.md` in the Claude project.
+The architecture and plan document is not public yet; experiments and their pass lines are in
+[`docs/EXPERIMENTS.md`](docs/EXPERIMENTS.md).
 
 ## License
 
