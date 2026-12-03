@@ -22,7 +22,7 @@ controller and mixer, not the estimator or the hardware.
 | E9-sim-est b=0.2 | same, gyro bias 0.2 rad/s (stress: an uncalibrated gyro) | same | none (informational: locates the cliff) | 46.7 / 44.0 / 42.3 / 41.0 / 26.7% at 50-300 ms; #2 |
 | E9-sim-est2 | E9-sim-est with a throw-mode accelerometer policy (innovation gate in the throw window) instead of the magnitude gate alone; estimated-attitude, ideal-position sim; b = 0, 0.01, 0.05 | as E9-sim-est | >= 95% at every arm delay <= 150 ms, every b <= 0.05 | PASS in sim: 99.7 / 99.3 / 97.7% at 50 / 100 / 150 ms for each of b = 0, 0.01, 0.05 (`bin/throw_est2`, 33bb4b4); #1 |
 | E9-sim-est2 b=0.2 | same, b = 0.2 rad/s | same | none (informational) | 39.0 / 38.3 / 38.3 / 37.0 / 25.7% at 50-300 ms, worse than the gate; #2 |
-| E9-sim-est3 | E9-sim-est2 with the release attitude estimate off by a pure tilt error e0 = 0-0.5 rad (throw-mode policy and plain gate, paired); estimated-attitude, ideal-position sim | as E9-sim-est, plus tolerance = largest e0 at which the line holds | E9-sim-est2 line (>= 95% at every delay <= 150 ms, every b <= 0.05) holds with the policy at every e0 <= 0.10 rad | registered (session 03), not run; #8 |
+| E9-sim-est3 | E9-sim-est2 with the release attitude estimate off by a pure tilt error e0 = 0-0.5 rad (throw-mode policy and plain gate, paired); estimated-attitude, ideal-position sim | as E9-sim-est, plus tolerance = largest e0 at which the line holds | E9-sim-est2 line (>= 95% at every delay <= 150 ms, every b <= 0.05) holds with the policy at every e0 <= 0.10 rad | PASS in sim (`bin/throw_est3`, 265a1d6). Tolerance 0.20 rad with the policy (150 ms: 96.3% at 0.20, 69.0-73.3% at 0.30, 0% at 0.50); none with the gate; #8 |
 | E9 | Hand-throw recovery on hardware | success rate, altitude lost (p50/p95), time to hover | set after sim-vs-bench check | not started |
 | E10 | Show timing | clock offset between drones; LED sync error (camera-timed); trajectory tracking error | clock < 1 ms; LED < 1 frame at 60 fps | not started |
 | E11 | Human-reactive latency | dancer motion -> drone motor command latency, p50/p95 | set after first measurement | not started |
@@ -222,3 +222,38 @@ lockout should cost time, not success, while g tan(e0) is below max_accel_xy = 4
   altitude lost rises by <= 0.05 m.
 - At e0 = 0.50 the policy is below 90% at 150 ms.
 - Calibration: session 01 missed 5 of 10, all optimistic; session 02 missed 1 of 7. The softest prediction is that 0.30 holds.
+
+## E9-sim-est3 result (session 03; registration above unchanged)
+
+Domain: estimated-attitude, ideal-position sim. `cargo run --release -p murmur-sim --bin throw_est3`, sha 265a1d6, tree
+clean, rustc 1.99.1, 300 throws per cell, run once (73 s). All three controls reproduced (truth = E9-sim; at e0 = 0 the
+policy = E9-sim-est2 and the gate = E9-sim-est, ok and crash counts, 3 b x 5 delays).
+
+Success at 150 ms arm delay (b = 0.01 is within 0.7 points of b = 0 in every cell):
+
+| e0 (rad) | policy b=0 | policy b=0.05 | gate b=0 | gate b=0.05 | policy tilt err p95 at 8 s (b=0) | gate tilt err p95 at 8 s (b=0) |
+|---|---|---|---|---|---|---|
+| 0 | 97.7% | 97.7% | 93.3% | 92.3% | 0.005 rad | 0.017 rad |
+| 0.05 | 97.7% | 97.7% | 93.7% | 93.3% | 0.004 | 0.015 |
+| 0.10 | 97.7% | 97.7% | 93.7% | 92.3% | 0.006 | 0.020 |
+| 0.15 | 97.3% | 96.7% | 89.7% | 88.3% | 0.008 | 0.393 |
+| 0.20 | 96.3% | 96.3% | 83.3% | 83.3% | 0.009 | 0.456 |
+| 0.30 | 73.3% | 69.0% | 63.7% | 62.7% | 0.428 | 0.680 |
+| 0.50 | 0.0% | 0.0% | 3.7% | 4.0% | 1.949 | 2.729 |
+
+**Pass line: PASS** (the policy holds the E9-sim-est2 line at e0 = 0, 0.05 and 0.10; lowest cell 97.7%). **Tolerance: 0.20 rad**
+with the policy (holds at every e0 <= 0.20, lowest cell 96.3%); fails at 0.30 (50 ms: 82.0-87.0%). The gate holds at no e0.
+The policy is at or above the gate in every cell with e0 <= 0.30. At 0.50 the gate is ahead (12.3% vs 0% at 50 ms) and both
+diverge: the tilt-estimate error at 8 s reaches p95 1.9-2.7 rad, and crashes at 150 ms rise from 7 to 38-70.
+
+Where the added failures are (policy, b = 0, 150 ms): 0.20 rad, 3 unsettled and 1 extra crash; 0.30 rad, 72 unsettled and 1
+extra crash. At 200-300 ms crashes rise by up to 3 (e0 = 0.20) and 9 (0.30, b = 0.05). p50 altitude lost at 150 ms moves at
+most +0.03 m for e0 <= 0.30 (0.83 to 0.86 m).
+
+**Prediction scored.** Hit: PASS at e0 <= 0.10; gate tolerance none; policy at or above the gate at every e0 <= 0.30; added
+failures are unsettled, not crashes, at delays <= 150 ms; p50 altitude lost <= +0.05 m; at 0.50 the policy is below 90%.
+Miss: tolerance was 0.20, not 0.30 (0.30 gives 69.0-73.3% at 150 ms). Miss: crashes stay within +-2 only at delays <= 150 ms
+(+3 and +9 at 200-300 ms). Miss on mechanism: the physics section said lockout costs time, not success, while
+g tan(e0) < 4 m/s^2, and that the magnitude gate corrects the error after the window. At 0.30 (2.9 m/s^2) the tilt error at 8 s
+is p95 0.43 rad, larger than it started. With the gate the error grows past e0 from 0.15 up. The 0.50 collapse (divergence
+and crashes, not drift) was not predicted.
