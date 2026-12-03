@@ -204,6 +204,10 @@ pub enum Attitude {
     /// `murmur-core` Mahony estimator fed by the IMU model, initialized to the true attitude at t = 0
     /// with zero bias estimate (estimated-attitude, ideal-position sim; E9-sim-est).
     Estimated { imu: ImuParams, gains: MahonyGains },
+    /// Diagnostic only, not a design: as `Estimated`, but the accelerometer is used exactly when its
+    /// direction is within 0.1 rad of true "up" and its magnitude is >= 0.5 g (a gate that knows the truth).
+    /// Attributes failures to the gate.
+    EstimatedOracleGate { imu: ImuParams, gains: MahonyGains },
 }
 
 /// Estimator diagnostics. All zero for `Attitude::Truth`.
@@ -238,7 +242,10 @@ pub fn simulate(
     let mut rng = Rng::new(sc.seed);
     let mut est = match attitude {
         Attitude::Truth => None,
-        Attitude::Estimated { imu, gains } => Some((Mahony::new(gains, s.q), imu, Rng::new(imu.accel_seed))),
+        Attitude::Estimated { imu, gains } => Some((Mahony::new(gains, s.q), imu, Rng::new(imu.accel_seed), false)),
+        Attitude::EstimatedOracleGate { imu, gains } => {
+            Some((Mahony::new(gains, s.q), imu, Rng::new(imu.accel_seed), true))
+        }
     };
     let mut target = AttitudeTarget { q_des: Quat::IDENTITY, thrust: qp.af.mass * GRAVITY };
     let mut last_sat = false;
@@ -253,15 +260,19 @@ pub fn simulate(
         let gyro_noise = V3::new(rng.gauss(), rng.gauss(), rng.gauss()) * sc.gyro_noise;
         let (q_fb, rate_fb) = match est.as_mut() {
             None => (s.q, s.w + gyro_noise),
-            Some((m, imu, arng)) => {
+            Some((m, imu, arng, oracle)) => {
                 let gyro = s.w + imu.gyro_bias + gyro_noise;
                 let an = V3::new(arng.gauss(), arng.gauss(), arng.gauss()) * imu.accel_noise;
                 let accel = specific_force(qp, &s, (sc.disturbance)(t)) + an;
-                let used = m.update(gyro, accel, DT);
+                let up_true = s.q.rotate_inv(V3::new(0.0, 0.0, 1.0));
+                let used = if *oracle {
+                    m.update_with(gyro, accel, DT, accel.norm() >= 0.5 * GRAVITY && vec_angle(accel, up_true) <= 0.1)
+                } else {
+                    m.update(gyro, accel, DT)
+                };
                 if t >= arm_delay && t < arm_delay + 1.0 {
                     win_n += 1;
                     stats.peak_err_recovery = stats.peak_err_recovery.max(quat_angle(m.q(), s.q));
-                    let up_true = s.q.rotate_inv(V3::new(0.0, 0.0, 1.0));
                     if used && vec_angle(accel, up_true) > 0.1 {
                         bad_n += 1;
                     }
@@ -294,7 +305,7 @@ pub fn simulate(
             trace.push(Sample { t, p: s.p, p_des, tilt: s.q.tilt(), sat: last_sat });
         }
     }
-    if let Some((m, _, _)) = est {
+    if let Some((m, _, _, _)) = est {
         stats.err_end = quat_angle(m.q(), s.q);
         stats.tilt_err_end = vec_angle(m.q().rotate_inv(V3::new(0.0, 0.0, 1.0)), s.q.rotate_inv(V3::new(0.0, 0.0, 1.0)));
         stats.bad_admit_frac = if win_n > 0 { bad_n as f32 / win_n as f32 } else { 0.0 };

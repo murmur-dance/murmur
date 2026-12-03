@@ -65,6 +65,12 @@ impl Mahony {
     /// Returns whether the accelerometer was used.
     pub fn update(&mut self, gyro: V3, accel: V3, dt: f32) -> bool {
         let used = self.accel_admitted(accel);
+        self.update_with(gyro, accel, dt, used)
+    }
+    /// Advance one step with the accelerometer decision made by the caller (e.g. a throw-mode hold-off,
+    /// or an oracle in a sim diagnostic). `update` is this with `use_accel = accel_admitted(accel)`.
+    pub fn update_with(&mut self, gyro: V3, accel: V3, dt: f32, use_accel: bool) -> bool {
+        let used = use_accel && accel.norm() > 0.0;
         let mut w = gyro - self.bias;
         if used {
             let a = accel * (1.0 / accel.norm());

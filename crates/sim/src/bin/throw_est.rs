@@ -35,7 +35,7 @@ fn pct(v: &mut [f32], p: usize) -> f32 {
 
 struct Row { ok: usize, crash: usize }
 
-fn run_condition(qp: &QuadParams, bias: Option<f32>, delay: f32) -> Row {
+fn run_condition(qp: &QuadParams, label: &str, delay: f32, attitude_for: &dyn Fn(V3) -> Attitude) -> Row {
     let (max_spin, max_speed) = (8.0f32, 3.0f32);
     let mut rng = Rng::new(42);
     let mut brng = Rng::new(BIAS_DIR_SEED);
@@ -46,14 +46,7 @@ fn run_condition(qp: &QuadParams, bias: Option<f32>, delay: f32) -> Row {
         let s0 = throw_state(&mut rng, max_spin, max_speed);
         let bdir = V3::new(brng.gauss(), brng.gauss(), brng.gauss()).normalized();
         let sc = Scenario { duration: 8.0, setpoint: target, yaw: 0.0, disturbance: none, gyro_noise: 0.05, seed: 11 };
-        let attitude = match bias {
-            None => Attitude::Truth,
-            Some(b) => Attitude::Estimated {
-                imu: ImuParams { gyro_bias: bdir * b, accel_noise: ACCEL_NOISE, accel_seed: ACCEL_SEED },
-                gains: MahonyGains::default(),
-            },
-        };
-        let (r, st) = simulate(qp, &sc, s0, delay, true, attitude);
+        let (r, st) = simulate(qp, &sc, s0, delay, true, attitude_for(bdir));
         let crashed = r.min_z() < 0.05;
         drops.push(2.0 - r.min_z());
         if crashed {
@@ -68,14 +61,42 @@ fn run_condition(qp: &QuadParams, bias: Option<f32>, delay: f32) -> Row {
         tilt_end.push(st.tilt_err_end);
         bad += st.bad_admit_frac;
     }
-    let label = bias.map_or("truth".to_string(), |b| format!("b={b}"));
     println!(
-        "{:>7} {:>5.2}s {:>6.1}% {:>4} {:>6.2} {:>6.2} {:>6} {:>6} {:>8.3} {:>8.3} {:>8.3} {:>8.3} {:>8.3} {:>7.2}%",
+        "{:>10} {:>5.2}s {:>6.1}% {:>4} {:>6.2} {:>6.2} {:>6} {:>6} {:>8.3} {:>8.3} {:>8.3} {:>8.3} {:>8.3} {:>7.2}%",
         label, delay, 100.0 * ok as f32 / N as f32, ok, pct(&mut drops, 50), pct(&mut drops, 95), crash, unsettled,
         pct(&mut peak, 50), pct(&mut peak, 95), pct(&mut end, 50), pct(&mut end, 95), pct(&mut tilt_end, 95),
         100.0 * bad / N as f32
     );
     Row { ok, crash }
+}
+
+fn imu(bias: V3) -> ImuParams {
+    ImuParams { gyro_bias: bias, accel_noise: ACCEL_NOISE, accel_seed: ACCEL_SEED }
+}
+fn est(bias: V3) -> Attitude {
+    Attitude::Estimated { imu: imu(bias), gains: MahonyGains::default() }
+}
+fn oracle(bias: V3) -> Attitude {
+    Attitude::EstimatedOracleGate { imu: imu(bias), gains: MahonyGains::default() }
+}
+
+/// `--diag`: NOT registered, attribution only, run after the registered result was recorded. Which part of the
+/// E9-sim-est loss is the accelerometer gate (oracle gate), and at b = 0.2 which is yaw (z) vs roll/pitch (xy) bias.
+fn diag(qp: &QuadParams) {
+    println!("DIAGNOSTIC (not registered; attribution of the E9-sim-est result, no pass line)");
+    let conds: [(&str, &dyn Fn(V3) -> Attitude); 6] = [
+        ("b=0 gate", &|_| est(V3::ZERO)),
+        ("b=0 orcl", &|_| oracle(V3::ZERO)),
+        ("b=.05 orcl", &|d| oracle(d * 0.05)),
+        ("b=.2 orcl", &|d| oracle(d * 0.2)),
+        ("b=.2 xy", &|d| est(V3::new(d.x, d.y, 0.0) * 0.2)),
+        ("b=.2 z", &|d| est(V3::new(0.0, 0.0, d.z) * 0.2)),
+    ];
+    for (label, f) in conds.iter() {
+        for &d in &DELAYS[..3] {
+            run_condition(qp, label, d, *f);
+        }
+    }
 }
 
 fn main() {
@@ -91,13 +112,17 @@ fn main() {
     );
     println!("throws: n={N}, IC seed 42, spin <= 8 rad/s, speed <= 3 m/s, release 2.0 m, setpoint z 1.5 m, 8 s");
     println!(
-        "{:>7} {:>6} {:>7} {:>4} {:>6} {:>6} {:>6} {:>6} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8}",
+        "{:>10} {:>6} {:>7} {:>4} {:>6} {:>6} {:>6} {:>6} {:>8} {:>8} {:>8} {:>8} {:>8} {:>8}",
         "cond", "delay", "success", "ok", "p50_m", "p95_m", "crash", "unsetl", "pk_p50", "pk_p95", "end_p50", "end_p95",
         "tlt_p95", "badadm"
     );
+    if std::env::args().any(|a| a == "--diag") {
+        diag(&qp);
+        return;
+    }
     let mut void = false;
     for (i, &d) in DELAYS.iter().enumerate() {
-        let r = run_condition(&qp, None, d);
+        let r = run_condition(&qp, "truth", d, &|_| Attitude::Truth);
         if r.ok != E9_OK[i] || r.crash != E9_CRASH[i] {
             void = true;
         }
@@ -105,7 +130,7 @@ fn main() {
     let mut pass = true;
     for b in [0.0f32, 0.01, 0.05, 0.2] {
         for &d in DELAYS.iter() {
-            let r = run_condition(&qp, Some(b), d);
+            let r = run_condition(&qp, &format!("b={b}"), d, &|dir| est(dir * b));
             if b <= 0.05 && d <= 0.15 + 1e-6 && (r.ok as f32) < 0.95 * N as f32 {
                 pass = false;
             }
