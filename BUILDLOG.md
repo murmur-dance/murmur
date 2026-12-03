@@ -75,5 +75,10 @@ Newest at the bottom. Failures stay in.
   throw time |b| <= 0.05 rad/s, by stationary calibration before pick-up; flights beyond a few seconds need a
   heading source, so E2 must deliver yaw, not only position (#2). (3) The 150 ms arm target stands: estimation did
   not change altitude lost. (4) Session work goes on a branch with a PR; Scott merges.
+- Live guard probe (#3), run afterwards by a second session launched in the repo root (HEAD 7f21148, fetch
+  22:02:58Z): Edit of the inherited acceptance test REFUSED (`guard-tests: ... exists on main (inherited)`); Write of
+  a new tests/*.rs ALLOWED; Edit of README ALLOWED; Edit via the case variant `crates/sim/TESTS/acceptance.rs`
+  REFUSED. Allowed edits reverted, tree clean (checked from this session). Not probed live: MultiEdit, Write over an
+  existing inherited test, missing refs (direct-invocation test covers the last).
 - Not yet true: position is still ideal; the estimator starts at true attitude at release (no in-hand convergence,
   no throw-motion phase); no vibration, accel bias or sensor latency; every IMU and airframe number is a guess.
