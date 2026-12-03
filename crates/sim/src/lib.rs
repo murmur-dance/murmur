@@ -1,11 +1,16 @@
 //! Rigid-body quadrotor simulation that runs the exact `murmur-core` controllers used on hardware.
-//! This is deliberately ideal-state (no estimator yet): it measures the controller and mixer
-//! in isolation. See docs/EXPERIMENTS.md for what each result does and does not show.
+//! Position and velocity feedback are always true state. Attitude feedback is either true state
+//! (`Attitude::Truth`, ideal-state sim) or the `murmur-core` estimator fed by the IMU model below
+//! (`Attitude::Estimated`, estimated-attitude ideal-position sim). See docs/EXPERIMENTS.md for what
+//! each result does and does not show.
 
 use murmur_core::control::*;
+use murmur_core::estimator::{Mahony, MahonyGains};
 use murmur_core::failsafe::{evaluate, Action, Inputs, Limits};
 use murmur_core::math::{Quat, V3};
 use murmur_core::mixer::*;
+
+pub mod provenance;
 
 #[derive(Clone, Copy)]
 pub struct QuadParams {
@@ -102,7 +107,7 @@ pub struct Scenario {
     pub setpoint: fn(f32) -> V3,
     pub yaw: f32,
     pub disturbance: fn(f32) -> V3,
-    /// Gyro noise standard deviation, rad/s.
+    /// Gyro white noise standard deviation, rad/s per 1 kHz sample. PLACEHOLDER (not measured).
     pub gyro_noise: f32,
     pub seed: u64,
 }
@@ -153,32 +158,135 @@ pub fn run(qp: &QuadParams, sc: &Scenario) -> Report {
     run_from(qp, sc, s0, 0.0, false)
 }
 
-/// Run from an arbitrary initial state. Motors are off until `arm_delay` (throw detection and
-/// spin-up), and with `throw_mode` the tilt-based kill is suspended for 2 s after arming so a
-/// tumbling drone is not shut off by the normal flipped-over failsafe.
+/// Run from an arbitrary initial state with true attitude feedback (ideal-state sim). Motors are off
+/// until `arm_delay` (throw detection and spin-up), and with `throw_mode` the tilt-based kill is
+/// suspended for 2 s after arming so a tumbling drone is not shut off by the normal flipped-over failsafe.
 pub fn run_from(qp: &QuadParams, sc: &Scenario, s0: State, arm_delay: f32, throw_mode: bool) -> Report {
+    simulate(qp, sc, s0, arm_delay, throw_mode, Attitude::Truth).0
+}
+
+/// IMU model beyond the white gyro noise in `Scenario::gyro_noise`. Every value is PLACEHOLDER until
+/// measured on a real IMU. Not modeled: accelerometer bias, scale and misalignment, motor vibration,
+/// sensor filtering and latency, gyro saturation, bias drift with temperature.
+#[derive(Clone, Copy, Debug)]
+pub struct ImuParams {
+    /// Constant gyro bias, rad/s, body frame. PLACEHOLDER.
+    pub gyro_bias: V3,
+    /// Accelerometer white noise, m/s^2 per axis per 1 kHz sample. PLACEHOLDER.
+    pub accel_noise: f32,
+    /// Seed of the accelerometer noise stream (separate from the gyro stream `Scenario::seed`).
+    pub accel_seed: u64,
+}
+
+/// Specific force, what an ideal accelerometer reads, in the body frame: R^T (a_world + g z).
+/// About 0 in free fall; thrust/mass along body z under thrust, whatever the tilt. Uses the motor
+/// thrust at the start of the step. Ground contact force is not modeled (contact is a crash here).
+pub fn specific_force(qp: &QuadParams, s: &State, dist: V3) -> V3 {
+    let f: f32 = s.thrust.iter().sum();
+    let ext = dist * (1.0 / qp.af.mass) - s.v * qp.drag;
+    V3::new(0.0, 0.0, f / qp.af.mass) + s.q.rotate_inv(ext)
+}
+
+/// Rotation angle between two attitudes, rad.
+pub fn quat_angle(a: Quat, b: Quat) -> f32 {
+    let d = (a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z).abs().min(1.0);
+    2.0 * d.acos()
+}
+fn vec_angle(a: V3, b: V3) -> f32 {
+    (a.normalized().dot(b.normalized())).clamp(-1.0, 1.0).acos()
+}
+
+/// Attitude and body-rate feedback for the controllers and the tilt failsafe.
+#[derive(Clone, Copy, Debug)]
+pub enum Attitude {
+    /// True attitude and true rate + gyro noise (ideal-state sim; E1-sim, E9-sim).
+    Truth,
+    /// `murmur-core` Mahony estimator fed by the IMU model, initialized to the true attitude at t = 0
+    /// with zero bias estimate (estimated-attitude, ideal-position sim; E9-sim-est).
+    Estimated { imu: ImuParams, gains: MahonyGains },
+    /// Diagnostic only, not a design: as `Estimated`, but the accelerometer is used exactly when its
+    /// direction is within 0.1 rad of true "up" and its magnitude is >= 0.5 g (a gate that knows the truth).
+    /// Attributes failures to the gate.
+    EstimatedOracleGate { imu: ImuParams, gains: MahonyGains },
+}
+
+/// Estimator diagnostics. All zero for `Attitude::Truth`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EstStats {
+    /// Largest attitude-estimate error over [arm_delay, arm_delay + 1 s), rad.
+    pub peak_err_recovery: f32,
+    /// Attitude-estimate error at the end of the run, rad (includes yaw).
+    pub err_end: f32,
+    /// Tilt part of the end error (angle between estimated and true "up"), rad.
+    pub tilt_err_end: f32,
+    /// Fraction of steps in [arm_delay, arm_delay + 1 s) where the accelerometer was admitted although its
+    /// direction was more than 0.1 rad from true "up" (thrust passing the gate as gravity).
+    pub bad_admit_frac: f32,
+}
+
+/// The simulation loop shared by every scenario. With `Attitude::Truth` it is the E9-sim loop: the
+/// gyro noise stream is drawn in the same order, so results are bit-identical to `run_from`'s history.
+pub fn simulate(
+    qp: &QuadParams,
+    sc: &Scenario,
+    s0: State,
+    arm_delay: f32,
+    throw_mode: bool,
+    attitude: Attitude,
+) -> (Report, EstStats) {
     const DT: f32 = 0.001;
     let mut s = s0;
     let mut pos = PositionController::new(PositionGains::default());
     let att = AttitudeController { kq: 15.0, max_rate: 12.0 };
     let mut rate = RateController::new(V3::new(25.0, 25.0, 12.0), V3::new(20.0, 20.0, 5.0));
     let mut rng = Rng::new(sc.seed);
+    let mut est = match attitude {
+        Attitude::Truth => None,
+        Attitude::Estimated { imu, gains } => Some((Mahony::new(gains, s.q), imu, Rng::new(imu.accel_seed), false)),
+        Attitude::EstimatedOracleGate { imu, gains } => {
+            Some((Mahony::new(gains, s.q), imu, Rng::new(imu.accel_seed), true))
+        }
+    };
     let mut target = AttitudeTarget { q_des: Quat::IDENTITY, thrust: qp.af.mass * GRAVITY };
     let mut last_sat = false;
     let mut trace = Vec::new();
     let steps = (sc.duration / DT) as usize;
     let mut killed = false;
+    let mut stats = EstStats::default();
+    let (mut win_n, mut bad_n) = (0u32, 0u32);
     for k in 0..steps {
         let t = k as f32 * DT;
         let p_des = (sc.setpoint)(t);
+        let gyro_noise = V3::new(rng.gauss(), rng.gauss(), rng.gauss()) * sc.gyro_noise;
+        let (q_fb, rate_fb) = match est.as_mut() {
+            None => (s.q, s.w + gyro_noise),
+            Some((m, imu, arng, oracle)) => {
+                let gyro = s.w + imu.gyro_bias + gyro_noise;
+                let an = V3::new(arng.gauss(), arng.gauss(), arng.gauss()) * imu.accel_noise;
+                let accel = specific_force(qp, &s, (sc.disturbance)(t)) + an;
+                let up_true = s.q.rotate_inv(V3::new(0.0, 0.0, 1.0));
+                let used = if *oracle {
+                    m.update_with(gyro, accel, DT, accel.norm() >= 0.5 * GRAVITY && vec_angle(accel, up_true) <= 0.1)
+                } else {
+                    m.update(gyro, accel, DT)
+                };
+                if t >= arm_delay && t < arm_delay + 1.0 {
+                    win_n += 1;
+                    stats.peak_err_recovery = stats.peak_err_recovery.max(quat_angle(m.q(), s.q));
+                    if used && vec_angle(accel, up_true) > 0.1 {
+                        bad_n += 1;
+                    }
+                }
+                (m.q(), m.rate(gyro))
+            }
+        };
         if k % 10 == 0 {
-            target = pos.update(&qp.af, s.p, s.v, s.q, p_des, V3::ZERO, sc.yaw, 0.01);
+            target = pos.update(&qp.af, s.p, s.v, q_fb, p_des, V3::ZERO, sc.yaw, 0.01);
         }
         let limits = if throw_mode && t < arm_delay + 2.0 { Limits { kill_tilt: 4.0, ..Limits::default() } } else { Limits::default() };
-        let gyro = s.w + V3::new(rng.gauss(), rng.gauss(), rng.gauss()) * sc.gyro_noise;
         let action = evaluate(
             &limits,
-            &Inputs { tilt: s.q.tilt(), setpoint_age: 0.0, kill_switch: false, battery_low: false, outside_geofence: false },
+            &Inputs { tilt: q_fb.tilt(), setpoint_age: 0.0, kill_switch: false, battery_low: false, outside_geofence: false },
         );
         let cmd = if t < arm_delay {
             [0.0; 4]
@@ -186,8 +294,8 @@ pub fn run_from(qp: &QuadParams, sc: &Scenario, s0: State, arm_delay: f32, throw
             killed = true;
             [0.0; 4]
         } else {
-            let wc = att.update(s.q, target.q_des);
-            let tq = rate.update(&qp.af, wc, gyro, DT, last_sat);
+            let wc = att.update(q_fb, target.q_des);
+            let tq = rate.update(&qp.af, wc, rate_fb, DT, last_sat);
             let m = mix(&qp.geom, target.thrust, tq);
             last_sat = m.saturated;
             m.thrust
@@ -197,5 +305,10 @@ pub fn run_from(qp: &QuadParams, sc: &Scenario, s0: State, arm_delay: f32, throw
             trace.push(Sample { t, p: s.p, p_des, tilt: s.q.tilt(), sat: last_sat });
         }
     }
-    Report { trace, killed }
+    if let Some((m, _, _, _)) = est {
+        stats.err_end = quat_angle(m.q(), s.q);
+        stats.tilt_err_end = vec_angle(m.q().rotate_inv(V3::new(0.0, 0.0, 1.0)), s.q.rotate_inv(V3::new(0.0, 0.0, 1.0)));
+        stats.bad_admit_frac = if win_n > 0 { bad_n as f32 / win_n as f32 } else { 0.0 };
+    }
+    (Report { trace, killed }, stats)
 }

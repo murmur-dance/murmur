@@ -47,3 +47,38 @@ Newest at the bottom. Failures stay in.
 - Not yet true: ideal state means no estimator lag and no Lighthouse dropouts during the tumble;
   motors spin up as a first-order 20 ms lag, not measured; no ESC latency; arm delay is an input, not
   a throw detector. All of those are open.
+
+## 2026-12-03 (session 01): repo, guard fixes, attitude estimator, and a failed pass line
+
+- Repo: `git init`, scaffold in 6 signed commits, `murmur-dance/murmur` created public (Scott's call; KICKOFF said
+  stop if absent) and pushed. Version 0.1.0 (Scott's call). First CI run failed for real: `cargo run -p murmur-sim`
+  was ambiguous once `bin/throw.rs` existed (README command broken too); fixed with `default-run`.
+- Guard: direct invocation found 5 fail-open inputs (no python3, malformed JSON, missing `file_path`, two case
+  variants that open the inherited file on case-insensitive APFS). Fixed, plus `scripts/hooks/test-guard-tests.sh`
+  (12 cases, both directions, in CI; fails 5/12 on the old hook). The live probe did not happen: this session was
+  launched in the parent directory, so the hook was never loaded and an edit to the inherited acceptance test went
+  through (reverted). Open as #3.
+- Estimator: Mahony on the quaternion (Kp 2, Ki 1, accel gate 0.15 g). Chosen over an Euler complementary filter
+  (singular when a throw tumbles through inverted / 90 deg pitch) and over an EKF (no noise data to tune one; the
+  position EKF comes later). IMU model in sim: specific force, gyro bias + noise, accel noise, all PLACEHOLDER.
+  The true-attitude path is byte-identical to before (E1-sim CSVs and E9-sim output sha256-compared).
+- E9-sim-est (estimated-attitude, ideal-position sim), registered first (c4eb79f), run at a6b6388: **FAIL**.
+  150 ms arm delay: 93.3 / 93.3 / 92.3% at gyro bias 0 / 0.01 / 0.05 rad/s against >= 95%. Crashes and
+  altitude lost unchanged; the extra failures are drones that never settle. At 0.2 rad/s: 41-47% at <= 200 ms.
+- Why (unregistered diagnostic, 6bda172): an oracle gate restores E9-sim exactly at b <= 0.05, so the loss is
+  the accelerometer gate passing thrust as gravity while the drone is still tilted (18-22% of the first second
+  after arming). The 0.2 rad/s cliff is yaw: z bias alone reproduces it, roll/pitch bias alone costs nothing extra.
+- Half of my ten registered predictions missed, all optimistic: <= 1 point lost at small bias (1.7-5.0), <= 2 at
+  0.05 (up to 5.4) and a PASS there, 5-20 points lost at 0.2 (40-55), peak estimate error < 0.1 rad (0.16-0.23).
+- Decided unless Scott objects: (1) the estimator needs a throw-mode accelerometer policy, not just a magnitude
+  gate; next slice registers it as E9-sim-est2 on the same protocol and pass line (#1). (2) Gyro bias spec at
+  throw time |b| <= 0.05 rad/s, by stationary calibration before pick-up; flights beyond a few seconds need a
+  heading source, so E2 must deliver yaw, not only position (#2). (3) The 150 ms arm target stands: estimation did
+  not change altitude lost. (4) Session work goes on a branch with a PR; Scott merges.
+- Live guard probe (#3), run afterwards by a second session launched in the repo root (HEAD 7f21148, fetch
+  22:02:58Z): Edit of the inherited acceptance test REFUSED (`guard-tests: ... exists on main (inherited)`); Write of
+  a new tests/*.rs ALLOWED; Edit of README ALLOWED; Edit via the case variant `crates/sim/TESTS/acceptance.rs`
+  REFUSED. Allowed edits reverted, tree clean (checked from this session). Not probed live: MultiEdit, Write over an
+  existing inherited test, missing refs (direct-invocation test covers the last).
+- Not yet true: position is still ideal; the estimator starts at true attitude at release (no in-hand convergence,
+  no throw-motion phase); no vibration, accel bias or sensor latency; every IMU and airframe number is a guess.
