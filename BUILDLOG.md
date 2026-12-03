@@ -110,3 +110,24 @@ Newest at the bottom. Failures stay in.
 - Filed #8: the pass depends on a correct estimate at release, which the sim hands over (no in-hand phase).
 - Not yet true: in-hand/throw-motion phase and throw detection unmodeled; position ideal; no vibration or accel bias;
   every IMU and airframe number is a guess. Nothing here has touched hardware.
+
+## 2026-12-03 (session 04): stationary gyro-bias calibration (#15), E9-sim-cal passes, yaw blind spot measured
+
+- Same session as 02 and 03, repo root, off main (67c46a5). Work relayed from Scott by murmur-dance-be.
+- E9-sim-cal registered before code (3399961). 1.0 s window mean, with a stillness check: gyro std <= 0.10 rad/s,
+  accelerometer turn between half-windows <= 0.01 rad, |a| within 0.05 g. All PLACEHOLDER pending #5.
+- Code (2c5f825): `murmur_core::gyrocal` (no_std), `calibrate` / `CalMotion` / `calibrated_bias` in sim, `bin/gyro_cal`.
+  Ten new tests in new files, each killed by a mutant. Wart: my first mutant for the gyro-std check survived because the mutant itself
+  was wrong (`if false && a || b || c` still checks b and c). The test was fine. A surviving mutant has to be checked as
+  a mutant before it counts against the test.
+- Result, run once: **A, B, C PASS.** Max residual 0.0056 rad/s against the 0.05 spec. Tilt and pick-up windows 300/300
+  refused. Calibrated b = 0.2 (random direction and z-only) throws equal E9-sim throw for throw. These passes are what the
+  white-noise model guarantees; hardware noise decides them (#5).
+- Yaw blind spot, as predicted: a window taken while turning at 0.1 rad/s about vertical is accepted with a 0.10 rad/s
+  residual. Diagnostic (not registered, e72d4ca): that residual costs the throw line (89.0% at 150 ms); 0.05 rad/s costs
+  nothing within 8 s.
+- Miss: uncalibrated 0.2 rad/s on z alone is 0.0% at every delay, not the 35-50% I predicted. Session 01's z-only number
+  used the z component of a random direction.
+- Decided unless Scott objects: calibrate with the drone set down (pad or stack), never in the hand.
+- Not yet true: bias instability, 1/f noise, temperature drift and drift between calibration and throw are unmodeled; the
+  window and thresholds are guesses; no yaw reference for longer flights (#2). Nothing here has touched hardware.
