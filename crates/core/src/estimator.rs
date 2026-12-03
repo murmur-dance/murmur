@@ -10,6 +10,7 @@
 //! gyro integration alone. The gate cannot tell thrust from gravity when thrust happens to be ~1 g while the
 //! airframe is tilted: a multirotor accelerometer reads specific force along body z, not gravity.
 //! Yaw is not observable from gravity, so z-axis gyro bias is never corrected (no magnetometer).
+//! `ThrowAccelPolicy` adds a throw-mode decision on top of the gate; `Mahony::update` itself is unchanged.
 
 use crate::control::GRAVITY;
 use crate::math::{Quat, V3};
@@ -84,5 +85,49 @@ impl Mahony {
         }
         self.q = self.q.integrate(w, dt);
         used
+    }
+    /// Angle between the measured specific force and the *estimated* "up", both body frame, rad. Under thrust
+    /// the reading lies along body z, so this is the estimator's own tilt, not the true one. PI for a zero reading.
+    pub fn accel_innovation(&self, accel: V3) -> f32 {
+        let n = accel.norm();
+        if n <= 0.0 {
+            return core::f32::consts::PI;
+        }
+        let up_est = self.q.rotate_inv(V3::new(0.0, 0.0, 1.0));
+        libm::acosf((accel.dot(up_est) / n).clamp(-1.0, 1.0))
+    }
+}
+
+/// Throw-mode accelerometer policy (E9-sim-est2, registered in docs/EXPERIMENTS.md before this code existed).
+///
+/// During a throw recovery the magnitude gate admits thrust as gravity whenever collective thrust is near 1 g
+/// while the airframe is still tilted (#1). In throw mode, from release until `window` s after arming, the
+/// accelerometer is used only when the magnitude gate passes AND it is within `max_innovation` rad of the
+/// estimated "up", i.e. only when the estimator itself believes the airframe is near level. Onboard inputs
+/// only: the readings, the estimate and the time since arming. After the window, the magnitude gate alone.
+#[derive(Clone, Copy, Debug)]
+pub struct ThrowAccelPolicy {
+    /// Largest admitted angle between the accelerometer reading and the estimated "up", rad.
+    pub max_innovation: f32,
+    /// Throw mode ends this long after arming, s.
+    pub window: f32,
+}
+
+impl Default for ThrowAccelPolicy {
+    /// Both values inherited, not tuned: 0.10 rad is the session-01 oracle threshold, 2.0 s the window in
+    /// which the tilt kill is already suspended after a throw.
+    fn default() -> Self {
+        ThrowAccelPolicy { max_innovation: 0.10, window: 2.0 }
+    }
+}
+
+impl ThrowAccelPolicy {
+    /// Whether to use this accelerometer reading. `since_arm` is seconds since arming (negative between release
+    /// and arming) for a throw launch, `None` otherwise (normal flight: magnitude gate alone).
+    pub fn admit(&self, m: &Mahony, accel: V3, since_arm: Option<f32>) -> bool {
+        match since_arm {
+            Some(s) if s < self.window => m.accel_admitted(accel) && m.accel_innovation(accel) <= self.max_innovation,
+            _ => m.accel_admitted(accel),
+        }
     }
 }
