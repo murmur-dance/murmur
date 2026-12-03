@@ -1,0 +1,10 @@
+[package]
+name = "murmur-core"
+description = "Hardware-independent flight control core (no_std): math, controllers, mixer, failsafe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+libm = "0.2"
