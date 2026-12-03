@@ -82,3 +82,30 @@ Newest at the bottom. Failures stay in.
   existing inherited test, missing refs (direct-invocation test covers the last).
 - Not yet true: position is still ideal; the estimator starts at true attitude at release (no in-hand convergence,
   no throw-motion phase); no vibration, accel bias or sensor latency; every IMU and airframe number is a guess.
+
+## 2026-12-03 (session 02): throw-mode accelerometer policy, E9-sim-est2 passes in sim
+
+- Launched in the repo root, so the guard hook was live (live probe for #3 done just before, from this session).
+- Toolchain wart: Homebrew rustc 1.100.1 sits ahead of rustup in PATH and has no thumbv7em target, so the bare-metal
+  build failed (E0463, no `core`). The code was fine. I put `~/.cargo/bin` first (rustup stable 1.99.1, the version
+  session 01 used). `throw_est` output was identical under both compilers.
+- E9-sim-est2 registered before any code (e75d117): same protocol, seeds, conditions and pass line as E9-sim-est.
+  Policy: from release to arm + 2.0 s, use the accelerometer only when the magnitude gate passes and it is within
+  0.10 rad of the *estimated* up; magnitude gate alone after. Both numbers inherited (oracle threshold, tilt-kill
+  window). No truth inputs.
+- Code (33bb4b4): `ThrowAccelPolicy` in core (`Mahony::update` untouched), `Attitude::EstimatedThrowPolicy` in sim,
+  `bin/throw_est2`. Two controls (truth = E9-sim, gate = E9-sim-est) void the run before any policy row prints.
+  Probes: a magnitude-only mutant fails 2 of the new tests, a reject-all mutant fails 1; wrong expected counts give
+  exit 2 with no policy rows; E1-sim CSVs, the main table and `throw_est` output are byte-identical to before.
+- Result, run once: **PASS.** b = 0 / 0.01 / 0.05 all give 99.7 / 99.3 / 97.7% at 50 / 100 / 150 ms, the E9-sim numbers,
+  with 0 unsettled. Bad admissions in the first second after arming dropped from 18-22% of steps to 0.15-1.14%. The
+  onboard policy reaches the session-01 oracle bound.
+- b = 0.2 got worse: 39.0 / 38.3 / 38.3% at 50-150 ms vs 46.7 / 44.0 / 42.3% with the gate (15-30 throws broken).
+  Not diagnosed; consistent with lockout (gyro-only estimate past 0.1 rad in ~0.5 s). Comment on #2.
+- Prediction: the pass line and 5 more hit. Miss: bad admissions < 1% (one cell 1.14%). Not predicted: b = 0.2 worse.
+- Wart: I probed the mutants with `git stash` inside a scratch worktree, and stashes are shared across worktrees, so a
+  mutant diff sat in the main repo's stash list. I checked its content and dropped it. Also, `cargo test` stops at
+  the first failing test binary, so I only saw the sim half of one mutant with `--no-fail-fast`.
+- Filed #8: the pass depends on a correct estimate at release, which the sim hands over (no in-hand phase).
+- Not yet true: in-hand/throw-motion phase and throw detection unmodeled; position ideal; no vibration or accel bias;
+  every IMU and airframe number is a guess. Nothing here has touched hardware.

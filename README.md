@@ -23,6 +23,7 @@ cargo test --release            # unit + acceptance tests
 cargo run --release -p murmur-sim # prints a results table, writes out/*.csv traces
 cargo run --release -p murmur-sim --bin throw      # E9-sim, hand-throw Monte Carlo, true attitude
 cargo run --release -p murmur-sim --bin throw_est  # E9-sim-est, same throws, estimated attitude
+cargo run --release -p murmur-sim --bin throw_est2 # E9-sim-est2, same throws, throw-mode accelerometer policy
 scripts/hooks/test-guard-tests.sh # acceptance-test guard, both directions
 ```
 
@@ -30,8 +31,9 @@ scripts/hooks/test-guard-tests.sh # acceptance-test guard, both directions
 
 Controller, mixer and a Mahony attitude estimator, in simulation only, with PLACEHOLDER airframe and
 IMU numbers. No position estimator, no hardware, no radio yet. The sim numbers say the controller and
-mixer are sane and that the estimator's accelerometer gate fails the throw-recovery pass line (#1);
-they say nothing about flight until E1 runs on hardware.
+mixer are sane, that the estimator's plain accelerometer gate fails the throw-recovery pass line (#1),
+and that a throw-mode accelerometer policy passes it, given a correct estimate at release (#8). They say
+nothing about flight until E1 runs on hardware.
 Architecture and plan: `drone-ecosystem-architecture.md` in the Claude project.
 
 ## License
