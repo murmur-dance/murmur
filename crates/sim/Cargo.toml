@@ -1,0 +1,10 @@
+[package]
+name = "murmur-sim"
+description = "Host-side simulation harness running the same murmur-core code as the firmware"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+murmur-core = { path = "../core" }
