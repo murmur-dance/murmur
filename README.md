@@ -32,7 +32,7 @@ scripts/hooks/test-guard-tests.sh # acceptance-test guard, both directions
 Controller, mixer and a Mahony attitude estimator, in simulation only, with PLACEHOLDER airframe and
 IMU numbers. No position estimator, no hardware, no radio yet. The sim numbers say the controller and
 mixer are sane, that the estimator's plain accelerometer gate fails the throw-recovery pass line (#1),
-and that a throw-mode accelerometer policy passes it, given a correct estimate at release (#8). They say
+and that a throw-mode accelerometer policy passes it with up to 0.2 rad of release tilt error (#13). They say
 nothing about flight until E1 runs on hardware.
 Architecture and plan: `drone-ecosystem-architecture.md` in the Claude project.
 

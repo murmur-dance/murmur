@@ -110,3 +110,23 @@ Newest at the bottom. Failures stay in.
 - Filed #8: the pass depends on a correct estimate at release, which the sim hands over (no in-hand phase).
 - Not yet true: in-hand/throw-motion phase and throw detection unmodeled; position ideal; no vibration or accel bias;
   every IMU and airframe number is a guess. Nothing here has touched hardware.
+
+## 2026-12-03 (session 03): release-estimate tolerance (#8), E9-sim-est3 passes, tolerance 0.20 rad
+
+- Same session as 02, launched in the repo root, now on main (67c46a5 after #6 and #9 merged). Work relayed from Scott by
+  murmur-dance-be.
+- E9-sim-est3 registered before code (8c60476). The estimate starts off by a pure world-frame tilt error e0 = 0-0.5 rad,
+  with policy and gate paired, b <= 0.05. Pass line: the E9-sim-est2 line holds with the policy at every e0 <= 0.10 rad.
+- Code (265a1d6): `Attitude::EstimatedFrom`, `tilt_error`, `estimate_start`, `bin/throw_est3` (three controls, void before
+  any e0 > 0 row). Tests in a new file (3). Mutants: body-frame error, error ignored and policy ignored each fail one test.
+  A wrong control count gives exit 2 with no e0 > 0 rows. `throw_est` and `throw_est2` still print their registered results.
+- Result, run once: **PASS.** Tolerance **0.20 rad** (96.3% at 150 ms). 0.30 gives 69.0-73.3%, 0.50 gives 0%. The gate holds
+  at no e0; the policy is at or above it everywhere up to 0.30.
+- I predicted 0.30. My physics said lockout costs time, not success, below 0.39 rad, and that the gate cleans up after the
+  window. Wrong: at 0.30 the tilt error at 8 s is larger than it started (p95 0.43 rad).
+- Diagnostic (not registered, d53c9b8, 20 s runs): beyond 0.2 rad a share of throws diverge (gate at 0.30: crashes 13 by
+  8 s, 62 by 20 s; tilt error p95 2.75 rad). Consistent with the accelerometer only saying "up" once the position loop
+  has stopped the acceleration, and the position loop saturating. Filed #12.
+- Filed #13: the 0.2 rad release spec, and how to learn what a real throw produces (hand model or IMU logs, Scott's call).
+- Not yet true: no in-hand phase or throw detector; release heading error not varied; position ideal; every IMU and airframe
+  number is a guess. Nothing here has touched hardware.
