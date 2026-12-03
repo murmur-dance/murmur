@@ -106,6 +106,7 @@ Newest at the bottom. Failures stay in.
 - Wart: I probed the mutants with `git stash` inside a scratch worktree, and stashes are shared across worktrees, so a
   mutant diff sat in the main repo's stash list. I checked its content and dropped it. Also, `cargo test` stops at
   the first failing test binary, so I only saw the sim half of one mutant with `--no-fail-fast`.
+- PR #9 (base session-01-attitude-estimation). `closingIssuesReferences` [] but checked after opening, not before.
 - Filed #8: the pass depends on a correct estimate at release, which the sim hands over (no in-hand phase).
 - Not yet true: in-hand/throw-motion phase and throw detection unmodeled; position ideal; no vibration or accel bias;
   every IMU and airframe number is a guess. Nothing here has touched hardware.
