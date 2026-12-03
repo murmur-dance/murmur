@@ -18,5 +18,7 @@ jobs:
         run: cargo clippy --release --all-targets -- -D warnings
       - name: Core builds bare-metal (no_std claim is checked, not asserted)
         run: cargo build --release -p murmur-core --target thumbv7em-none-eabihf
+      - name: Acceptance-test guard, both directions (direct invocation, not the live hook)
+        run: scripts/hooks/test-guard-tests.sh
       - name: Experiment table (informational)
         run: cargo run --release -p murmur-sim
