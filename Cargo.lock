@@ -10,14 +10,14 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "murmur-core"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "murmur-sim"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "murmur-core",
 ]
