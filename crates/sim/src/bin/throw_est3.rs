@@ -84,6 +84,44 @@ fn run_condition(qp: &QuadParams, label: &str, delay: f32, attitude_for: &dyn Fn
     Row { ok, crash }
 }
 
+/// `--diag`: NOT registered, attribution only, written after the registered result was recorded (bbf2ad9). Do the
+/// throws that are unsettled at 6-8 s settle with more time, or stay stuck at a wrong tilt? Same throws, 20 s runs.
+fn diag(qp: &QuadParams, g: MahonyGains, pol: ThrowAccelPolicy) {
+    println!("DIAGNOSTIC (not registered; attribution of the E9-sim-est3 miss, no pass line): b = 0, delay 0.15 s, 20 s runs");
+    println!("{:>16} {:>8} {:>8} {:>6} {:>9} {:>9} {:>9}", "cond", "ok@6-8s", "ok@18-20", "crash", "tlt8_p95", "tlt20_p50", "tlt20_p95");
+    for e0 in [0.20f32, 0.30, 0.50] {
+        for (name, policy) in [("pol", Some(pol)), ("gate", None)] {
+            let mut rng = Rng::new(42);
+            let mut brng = Rng::new(BIAS_DIR_SEED);
+            let mut arng = Rng::new(AXIS_SEED);
+            let (mut ok8, mut ok20, mut crash) = (0usize, 0usize, 0usize);
+            let (mut t8, mut t20) = (Vec::new(), Vec::new());
+            for _ in 0..N {
+                let s0 = throw_state(&mut rng, 8.0, 3.0);
+                let _bdir = V3::new(brng.gauss(), brng.gauss(), brng.gauss()).normalized();
+                let axis = V3::new(arng.gauss(), arng.gauss(), 0.0);
+                let att = Attitude::EstimatedFrom { imu: imu(V3::ZERO), gains: g, policy, init_err: tilt_error(axis, e0) };
+                let short = Scenario { duration: 8.0, setpoint: target, yaw: 0.0, disturbance: none, gyro_noise: 0.05, seed: 11 };
+                let long = Scenario { duration: 20.0, ..short };
+                let s0b = State { p: s0.p, v: s0.v, q: s0.q, w: s0.w, thrust: s0.thrust };
+                let (r8, st8) = simulate(qp, &short, s0b, 0.15, true, att);
+                let (r20, st20) = simulate(qp, &long, s0, 0.15, true, att);
+                let crashed = r20.min_z() < 0.05;
+                crash += crashed as usize;
+                let crashed8 = r8.min_z() < 0.05;
+                ok8 += (!crashed8 && r8.rms(6.0, 8.0) < 0.10) as usize;
+                ok20 += (!crashed && r20.rms(18.0, 20.0) < 0.10) as usize;
+                t8.push(st8.tilt_err_end);
+                t20.push(st20.tilt_err_end);
+            }
+            println!(
+                "{:>16} {:>8} {:>8} {:>6} {:>9.3} {:>9.3} {:>9.3}",
+                format!("{name} e0={e0}"), ok8, ok20, crash, pct(&mut t8, 95), pct(&mut t20, 50), pct(&mut t20, 95)
+            );
+        }
+    }
+}
+
 fn imu(bias: V3) -> ImuParams {
     ImuParams { gyro_bias: bias, accel_noise: ACCEL_NOISE, accel_seed: ACCEL_SEED }
 }
@@ -110,6 +148,10 @@ fn main() {
     let est = |b: f32, e0: f32, policy: Option<ThrowAccelPolicy>| {
         move |dir: V3, axis: V3| Attitude::EstimatedFrom { imu: imu(dir * b), gains: g, policy, init_err: tilt_error(axis, e0) }
     };
+    if std::env::args().any(|a| a == "--diag") {
+        diag(&qp, g, pol);
+        return;
+    }
     // ok[estimator][e0][b][delay], estimator 0 = policy, 1 = gate.
     let mut ok = [[[[0usize; 5]; 3]; 7]; 2];
     let mut void = Vec::new();
