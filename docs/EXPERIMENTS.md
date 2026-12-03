@@ -257,3 +257,21 @@ Miss: tolerance was 0.20, not 0.30 (0.30 gives 69.0-73.3% at 150 ms). Miss: cras
 g tan(e0) < 4 m/s^2, and that the magnitude gate corrects the error after the window. At 0.30 (2.9 m/s^2) the tilt error at 8 s
 is p95 0.43 rad, larger than it started. With the gate the error grows past e0 from 0.15 up. The 0.50 collapse (divergence
 and crashes, not drift) was not predicted.
+
+**Attribution (diagnostic, not registered, `throw_est3 --diag`, sha d53c9b8, clean).** Same throws, b = 0, 150 ms, run for
+20 s instead of 8. The 6-8 s column reproduces the registered cells.
+
+| e0 | estimator | ok at 6-8 s | ok at 18-20 s | crashes by 20 s (by 8 s) | tilt err p95 at 20 s |
+|---|---|---|---|---|---|
+| 0.20 | policy | 289 | 291 | 8 (8) | 0.000 rad |
+| 0.20 | gate | 250 | 265 | 27 (8) | 2.127 |
+| 0.30 | policy | 220 | 262 | 20 (8) | 0.939 |
+| 0.30 | gate | 191 | 208 | 62 (13) | 2.754 |
+| 0.50 | policy | 0 | 0 | 300 (38) | 2.601 |
+| 0.50 | gate | 11 | 28 | 238 (67) | 2.978 |
+
+Large release errors are not just slow. Some throws settle later, and a share diverge: the tilt estimate runs off to
+2-3 rad and the drone crashes after the 8 s window. This is consistent with the coupling the physics section left out. The
+accelerometer only says "up" once the position loop has stopped the drone accelerating. The position loop is limited
+(max_accel_xy 4 m/s^2, max_tilt 0.52 rad), and once it saturates the gate's corrections chase body z instead of up. Not
+proven: no per-throw trace was inspected.
