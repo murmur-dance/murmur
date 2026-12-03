@@ -8,5 +8,6 @@
 pub mod control;
 pub mod estimator;
 pub mod failsafe;
+pub mod gyrocal;
 pub mod math;
 pub mod mixer;
