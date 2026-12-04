@@ -412,3 +412,38 @@ Newest at the bottom. Failures stay in.
   (1,752 / 2,592) than missed (1,040 / 1,144).
 - Not yet true: a measured inertia; that the band costs nothing against real hands (it forgives a hand that turns the drone
   about body z within the band); rotor momentum; vibration; hardware. No code here arms a motor.
+
+## 2026-12-04 (session 12): a figure generator for the posts (#32)
+
+- Relayed by murmur-dance-be: Scott asked for graphs and tables in the posts, both published and drafted. The site contract
+  is `editorial/FIGURES.md` on murmur-dance/murmur.dance#29, not merged. This repo's part is the generator (#32). Not an
+  experiment, so no registration and no pass line.
+- `bin/fig` (b584127): `fig --list`, `fig <name> <outdir>`, `fig all <outdir>`.
+  - SVG written by hand, no new dependency. It writes `<name>.svg` and a Markdown table view, `<name>.md`.
+  - The data is `docs/EXPERIMENTS.md`, compiled in and read by section heading, exact row label and exact column header. A
+    missing or doubled cell is an error.
+  - The hover trace comes from the sim: `simulate_with_gains`, with `simulate` unchanged and calling it with the default
+    gains.
+- Seven figures:
+  - post 01: E9-sim against arm delay; the takeoff before and after conditional integration;
+  - post 2: truth, gate and rule against arm delay; the E9-sim-est3 tilt cliff;
+  - post 4: gate p95 against wind-up amplitude; gyro-only hold drift;
+  - post 5: the heading cliff, with the controller-alone diagnostic.
+- Left without a figure:
+  - post 3 and the detector post: the results are single values, and the tables carry them;
+  - post 00: editorial.
+- Tests, new file `sim/tests/fig.rs` (6, 1c1a4ca):
+  - the contract (FIGURES.md, plus what `check-figures.py` checks);
+  - every plotted value against the record's numbers, copied once into the test;
+  - determinism;
+  - the seeds in each `<desc>` against the binary it names.
+- Probes:
+  - 10 contract breaks, each reported. One recorded cell altered: the figure follows it and the value test reports 1
+    disagreement. A renamed row is an error.
+  - The site's `check-figures.py` passed all 7, and reported both breaks I fed it.
+  - Two runs gave byte-identical output.
+- Identity: the 14 existing binaries' output (with `murmur-sim`'s CSVs) at 1c1a4ca equals e0317d4's apart from the
+  provenance line.
+- The hover at HEAD reproduces session 00's BUILDLOG numbers: z peak 1.186 / 1.031 m, overshoot 18.6% / 3.1%.
+- Wart: my first split put `pub mod fig;` in a commit without `fig.rs`, so that commit did not build. I re-split the unpushed
+  commits with a soft reset before pushing.
