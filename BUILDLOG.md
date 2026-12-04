@@ -545,3 +545,9 @@ Newest at the bottom. Failures stay in.
   file from HEAD and redid the test by hand; the diff against HEAD was then empty.
 - Wart: two bugs in my new test, both in what it assumed. A +inf inverse is refused by session 11's fit too, and the prior
   gate can reject a failed fit before the inverse gate does.
+- The arc post (weight 7, sessions 11 and 13): murmur-dance/murmur.dance#32, 1,951 prose words, site build green (run
+  47434847325). Its figure `lh-noise-reach` is in a new `fig::MORE` registry (tests/fig.rs pins `DEFS` at 7), tested by the
+  new `sim/tests/fig_more.rs` (6 tests; 4 mutants killed: a wrong record row, a typed-in label, a legend marker without its
+  hit circle, a dropped point). Generated at 9afad13, clean. `fig all` now writes 8 figures.
+- Wart: the light/dark check of the post was the figure only (the site's `--viz-*` values substituted, rendered with rsvg).
+  A headless-browser screenshot of the built page was refused by the permission system, and I did not work around it.
