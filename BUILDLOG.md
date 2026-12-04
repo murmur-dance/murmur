@@ -210,7 +210,9 @@ Newest at the bottom. Failures stay in.
 - Unregistered diagnostic (e503a76): the heading error at release is 0.94-1.68 rad at p50. With heading aligned, 292-299 / 300.
   The pre-release interval integrates unobservable bias into heading, and the #13 spec only covers tilt. Filed #20; commented
   on #2.
-- Prediction: the main-grid PASS was a large miss (heading never entered my reasoning). Other misses:
+- Prediction: the main-grid PASS was a large miss. Heading never entered my reasoning, although I had seen the mechanism
+  twice: session 01 found that a z-axis bias collapses throws through yaw drift (#2), and session 04 measured 0.0% recovery
+  with an uncalibrated yaw-only bias. Other misses:
   - sway creep (up to 0.163 rad);
   - every late-start value;
   - two of the four T_h = 0 already-off values.
