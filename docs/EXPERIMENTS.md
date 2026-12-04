@@ -28,6 +28,7 @@ controller and mixer, not the estimator or the hardware.
 | E9-sim-cal C | E9-sim-est2 throws flown after the calibration, b = 0.05, 0.2, 0.2 z-only; estimated-attitude, ideal-position sim | as E9-sim-est | >= 95% at every arm delay <= 150 ms, each b | PASS in sim: 99.7 / 99.3 / 97.7% at each b (= E9-sim); uncalibrated 0.2 z-only 0.0%; #15, #2 |
 | E9-sim-hand a | Release tilt-estimate error from a PLACEHOLDER hand wind-up, current estimator (magnitude gate before release), swept over 24 hand conditions x b = 0, 0.05; IMU-model sim, PLACEHOLDER hand model | release tilt error p95 per condition | <= 0.20 rad (#13 spec) in every condition | FAIL in sim, PLACEHOLDER hand model: 4 of 48 conditions above 0.20 (all T_w 0.5 s, A 1 g), worst p95 0.253 rad (`bin/hand_throw`, d8b7558); #17 |
 | E9-sim-hand b | Same, with a pre-release (held) policy: innovation gate from the start of the wind-up; then the E9-sim-est2 throw end to end; estimated-attitude, ideal-position sim, PLACEHOLDER hand model | release error p95; throw success | release p95 <= 0.20 rad and >= 95% at every arm delay <= 150 ms, in every condition | PASS in sim, PLACEHOLDER hand model: worst release p95 0.032 rad; 99.7 / 99.3 / 97.7% at 50 / 100 / 150 ms in all 48 conditions (d8b7558); #17 |
+| E9-sim-trigger | E9-sim-hand (b) with the held policy entered by an onboard trigger (accepted stillness calibration) instead of by fiat, through table, pick-up, a hold of T_h = 0-30 s and the wind-up; estimated-attitude, ideal-position sim, PLACEHOLDER hand model | release tilt error p95; throw success | release p95 <= 0.20 rad and >= 95% at every arm delay <= 150 ms, in every one of 32 conditions | registered (session 06), not run; #19 |
 | E9 | Hand-throw recovery on hardware | success rate, altitude lost (p50/p95), time to hover | set after sim-vs-bench check | not started |
 | E10 | Show timing | clock offset between drones; LED sync error (camera-timed); trajectory tracking error | clock < 1 ms; LED < 1 frame at 60 fps | not started |
 | E11 | Human-reactive latency | dancer motion -> drone motor command latency, p50/p95 | set after first measurement | not started |
@@ -529,3 +530,121 @@ of the wind-up is rejected (0.18 admitted), so less of the push is integrated.
 - How firmware would enter the held policy is not decided.
 - The end-to-end counts cannot resolve release errors as small as (b)'s, or a seed swap (M12).
 - Position is ideal, nothing has touched hardware, and #13 option 2 (real throw logs) stays open.
+
+## E9-sim-trigger registration (session 06, committed before any E9-sim-trigger code or run)
+
+**Question (#19).** In E9-sim-hand (b), the held policy started at the start of the wind-up, by fiat. Can a trigger built only from
+the IMU and existing firmware state start it, hold it from the table to release, and keep (b)'s lines? What happens if it
+starts late or with the estimate already off? How long can held mode last against gyro drift?
+
+**Domain.** Release error: IMU-model sim, PLACEHOLDER hand model. End to end: estimated-attitude, ideal-position sim,
+PLACEHOLDER hand model.
+
+**The trigger (T1, IMU only).** When the session-04 stillness calibration (`GyroCal`, defaults) accepts a window:
+1. its bias estimate is subtracted from every later gyro reading;
+2. the estimator's own bias estimate is reset to zero (attitude kept), so the bias is not removed twice;
+3. held mode begins: `ThrowAccelPolicy::admit_held` decides accelerometer use until release.
+
+From release, `ThrowAccelPolicy::default()` as in E9-sim-est2. Before acceptance, the magnitude gate. No new input.
+
+A refused calibration never enters held mode; session 04 says the drone does not arm then. Release detection is by fiat at the
+end of the wind-up, as registered in E9-sim-hand: free-fall readings are rejected either way. One IMU-only alternative is not
+registered as its own design: enter held at the first detected motion after calibration. With calibration on the table it enters
+at pick-up, no earlier than T1 and from the same state, so its only distinct risk is firing late. The late-start conditions
+measure that. Triggers needing a new input (a button, a hand sensor, an app action) are not built; they are noted on #19 for Scott.
+
+**Pre-release truth, per throw (every parameter PLACEHOLDER), at 1 kHz, built backward from the E9-sim release state.**
+1. Table, still at attitude q_t for 10 s (the estimator converges with the raw biased gyro). The last 1 s is the calibration
+   window.
+2. Pick-up, 0.3 s. This is the session-04 pick-up pulse: body rate 1.5 sin(π τ) rad/s about a random axis, and vertical
+   acceleration 3 sin(π τ) m/s^2.
+3. Hold, T_h s, at the wind-up start attitude. Two motions:
+   - tremor: body rate 0.5 sin(2π 8 t) rad/s about a random axis, plus world acceleration 0.05 g sin(2π 8 t) along a random
+     direction;
+   - sway: tremor plus 0.15 g sin(2π 1 t) along a random horizontal direction.
+4. Wind-up: the E9-sim-hand model at T_w = 0.5 s, Ω = 4 rad/s, A = 0.25 or 1 g. Those were (b)'s worst and (a)'s worst
+   conditions. Directions come from `Rng(43)` in E9-sim-hand order (paired).
+
+The estimator starts at the true attitude with a zero bias estimate at the start of the table period.
+
+**Gyro bias.**
+- "cal": true bias 0.2 rad/s along `Rng(7)`, removed by the calibration, so the residual is whatever the calibration leaves
+  (session 04: <= 0.0056 rad/s).
+- "spec": the residual after calibration is set to 0.05 rad/s along the same direction, the #2 spec limit.
+
+The flight sees the same residual.
+
+**Noise streams.** One pre-release stream per sensor (gyro `Rng(31)`, accelerometer `Rng(37)`), with the E9-sim-est IMU model.
+Axes and directions come from `Rng(53)`, the off-estimate axis from `Rng(59)`. Flight streams (11, 13) are untouched.
+
+**Conditions.**
+- Main grid (the pass line), 32 conditions: T_h = 0, 2, 10, 30 s × hold motion tremor or sway × A = 0.25 or 1 g × residual cal
+  or spec, with T1 entry. At T_h = 0 the two hold motions are identical, which is a consistency check.
+- Late start (no line), 4 conditions. A trigger that fires late: calibration and reset as T1, but held mode begins at a fraction
+  f = 0.25 or 0.5 of the way into the wind-up, with the magnitude gate before. A = 0.25 or 1; T_h 2 s, tremor; residual cal.
+- Already off (no line), 8 conditions. At T1 entry the estimate is turned by a pure tilt e0 = 0.05, 0.10, 0.15 or 0.20 rad
+  (`tilt_error`, axis `Rng(59)`). T_h = 0 or 10 s, tremor, A 0.25, residual cal.
+- Gyro-only hold (no line), 6 conditions: as the main grid (tremor, A 0.25), but no accelerometer during the hold.
+  T_h = 2, 10 or 30 s × cal or spec. Release error only.
+
+**Metrics.** Release tilt error p50 / p95 / max. Calibration acceptances (expected 300 / 300). Throw success at 50 / 100 / 150 ms
+(300 throws, E9-sim-est2 protocol) for every condition except gyro-only.
+
+**Controls (VOID before any trigger row).**
+- Truth reproduces E9-sim at 50 / 100 / 150 ms.
+- From-state with an untouched estimator reproduces E9-sim-est2 at b = 0 and 0.05.
+- The E9-sim-hand (b) path is unchanged: held from the wind-up start at b 0.05, T_w 0.5, A 0.25, Ω 4 gives release
+  p50 / p95 / max 0.019 / 0.030 / 0.045 rad, and ok 299 / 298 / 293, crash 1 / 2 / 7 (session-05 output at d8b7558).
+
+**Pass line.** In every one of the 32 main conditions: release tilt error p95 <= 0.20 rad AND >= 95% success at every arm delay
+<= 150 ms. These are E9-sim-hand (b)'s lines, with T1 replacing entry by fiat.
+
+**How long held mode can last (computed before the run).**
+- Held mode can only drift while it rejects. If no reading is admitted, the tilt error grows at the residual's tilt component,
+  at most |r| rad per second.
+- Once the estimate is more than 0.1 rad off, held mode also rejects a correct still reading, and it locks out until release.
+  Worst-case lockout time 0.1 / |r|: 17.9 s at the session-04 worst residual (0.0056 rad/s), 2.0 s at the 0.05 rad/s spec.
+- The 0.2 rad release spec is reached at 0.2 / |r|: 35.7 s and 4.0 s.
+- A hold that keeps readings inside 0.1 rad of the estimate keeps correcting, and these limits do not bind. The T_h sweep tests
+  that for tremor and sway; the gyro-only rows measure the bound.
+
+**What the physics suggests.**
+- At entry, the estimate is converged: 10 s on the table is long enough for the Kp 2 / Ki 1 filter at 0.2 rad/s.
+- The pick-up reads up to 1.31 g, outside the gate for most of its 0.3 s, so the gyro carries it: at most 0.015 rad at the spec
+  residual.
+- Tremor moves the reading at most 0.05 rad and sway at most 0.149 rad. Held mode admits the tremor readings, and the sway
+  readings for about 46% of each cycle, both signs equally, so the estimate wobbles by about 0.01-0.02 rad. No drift builds up.
+- The wind-up then costs what it cost in (b).
+- Late start: the gate error built before entry stays. The push is about 15% done at f = 0.25 and 50% at f = 0.5.
+- Already off: below 0.1 rad the hold readings are admitted and pull the estimate back (time constant about 1 s). At e0 >= 0.15
+  the tremor reading is at least 0.10 rad from the estimate and is rejected, so it locks out.
+
+**Prediction.**
+- Main grid: **PASS.** Release p95 <= 0.05 rad in all 32 conditions; p95 at T_h = 30 s within 0.01 rad of T_h = 2 s for both
+  motions and residuals; 299 / 298 / 293 ok in all 32 (>= 97.3% at 150 ms). Calibration accepts 300 / 300 everywhere.
+- Late start:
+
+  | f | A = 1 g, p95 | A = 0.25 g, p95 |
+  |---|---|---|
+  | 0.25 | 0.04-0.09 rad | 0.03-0.06 rad |
+  | 0.5 | 0.12-0.18 rad | 0.08-0.12 rad |
+
+  All four >= 95% at 150 ms.
+- Already off:
+
+  | e0 | T_h = 0, p95 | T_h = 10 s, p95 |
+  |---|---|---|
+  | 0.05 | e0 + 0-0.03 rad | <= 0.05 rad (converged) |
+  | 0.10 | e0 + 0-0.03 rad | <= 0.05 rad (converged) |
+  | 0.15 | e0 + 0-0.03 rad | 0.12-0.18 rad (mostly locked out) |
+  | 0.20 | e0 + 0-0.03 rad | 0.20-0.23 rad (locked out, above the spec) |
+
+- Gyro-only hold: p95 about |r| T_h, plus up to 0.03 from the wind-up:
+
+  | T_h | spec residual | cal residual |
+  |---|---|---|
+  | 2 s | 0.08-0.13 rad | <= 0.03 rad |
+  | 10 s | 0.40-0.53 rad | <= 0.06 rad |
+  | 30 s | > 1 rad | 0.08-0.17 rad |
+
+- Softest call: that sway does not drag the estimate (no creep), and that e0 = 0.10 converges rather than locks out.
