@@ -6,6 +6,7 @@
 #![no_std]
 
 pub mod control;
+pub mod detect;
 pub mod estimator;
 pub mod failsafe;
 pub mod gyrocal;
