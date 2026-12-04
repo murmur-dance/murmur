@@ -818,11 +818,12 @@ fn lh_noise_reach(prov: &Prov, rec: &str) -> Result<Figure, String> {
     p.reference_at(l(0.1), l(0.9), l(23.0), "spec: 0.1 rad", true);
     let a: Vec<(f64, f64, String)> = gated.iter().map(|&(m, y)| (l(m), l(y), format!("gated fit (session 13): {y:.3} rad at {m}x"))).collect();
     let b: Vec<(f64, f64, String)> = old.iter().map(|&(m, y)| (l(m), l(y), format!("session 11's fit: {y:.3} rad at {m}x"))).collect();
-    p.series(1, &a);
-    // Session 11 measured four noise levels only: markers, no line through the levels it did not run.
+    // Session 11 measured four noise levels only: markers, no line through the levels it did not run. Drawn first, so the
+    // gated fit is on top where they meet (1x).
     for (x, y, t) in b {
         p.marker(2, x, y, t);
     }
+    p.series(1, &a);
     // The last level inside the spec, labelled from the record.
     let (m5, y5) = gated[4];
     p.label(l(m5), l(y5), 0.0, 18.0, "middle", &format!("{m5}x: {y5:.3}"));
@@ -834,7 +835,8 @@ fn lh_noise_reach(prov: &Prov, rec: &str) -> Result<Figure, String> {
             .map(|&(m, y)| vec![format!("{m}x"), format!("{y:.3} rad"), old.iter().find(|o| o.0 == m).map(|o| format!("{:.3} rad", o.1)).unwrap_or_default()])
             .collect::<Vec<_>>(),
     ));
-    // The marks are drawn at log10; record the values themselves.
+    // The marks are drawn at log10; record the values themselves, the gated fit's first (as listed in the table).
+    f.points.sort_by_key(|p| p.series);
     let real: Vec<(usize, f64, f64)> = gated.iter().map(|&(m, y)| (1, m, y)).chain(old.iter().map(|&(m, y)| (2, m, y))).collect();
     for (pt, (s, m, y)) in f.points.iter_mut().zip(real) {
         pt.series = s;
