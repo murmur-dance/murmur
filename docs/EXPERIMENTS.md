@@ -633,3 +633,19 @@ The tilt estimate does not stay put. Tilt-estimate error p95 at 8 s, b = 0, 150 
   depend on it. They do (the tilt p95 above). The linear analysis put the loss of stability near 0.9 rad; the success cliff
   is at 0.4-0.5, about half that. I first saw the coupling in a test mutant before the run (M3, a sign flip: a 3 s hover
   from a tumble at effective psi = -0.5 ended with 0.068 rad of tilt error). The registration was not edited.
+
+**Attribution (diagnostic, not registered, `bin/throw_heading_diag`, sha 6dfc582, clean).** Same throws and signs, no
+estimator: the controller sees the true attitude through a fixed heading error R_z(s psi0) (`Attitude::TruthRotated`),
+so tilt is exact and the heading error neither grows nor drifts. Ideal-state sim with a fixed heading error. psi0 = 0
+reproduces E9-sim.
+
+| psi0 (rad) | 0 | 0.30 | 0.50 | 0.75 | 1.00 | 1.50 |
+|---|---|---|---|---|---|---|
+| ok of 300, 150 ms | 293 | 293 | 291 | 288 | 8 | 0 |
+| lowest at 50-150 ms | 293 | 293 | 291 | 288 | 8 | 0 |
+
+The controller alone holds the line through 0.75 rad and fails at 1.00, where the linear analysis put it (about 0.9).
+With the estimator in the loop the cliff is at 0.4-0.5. So most of the lost tolerance is in the estimator: with a heading
+error, the position loop's correction goes in a rotated direction, the drone keeps accelerating sideways, and accelerometer
+samples admitted during that motion pull the tilt estimate off (the tilt p95 above). Not proven: no per-throw trace was
+inspected, and the policy's 2 s window, after which it is the magnitude gate, was not separated out.
