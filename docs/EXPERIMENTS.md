@@ -23,6 +23,9 @@ controller and mixer, not the estimator or the hardware.
 | E9-sim-est2 | E9-sim-est with a throw-mode accelerometer policy (innovation gate in the throw window) instead of the magnitude gate alone; estimated-attitude, ideal-position sim; b = 0, 0.01, 0.05 | as E9-sim-est | >= 95% at every arm delay <= 150 ms, every b <= 0.05 | PASS in sim: 99.7 / 99.3 / 97.7% at 50 / 100 / 150 ms for each of b = 0, 0.01, 0.05 (`bin/throw_est2`, 33bb4b4); #1 |
 | E9-sim-est2 b=0.2 | same, b = 0.2 rad/s | same | none (informational) | 39.0 / 38.3 / 38.3 / 37.0 / 25.7% at 50-300 ms, worse than the gate; #2 |
 | E9-sim-est3 | E9-sim-est2 with the release attitude estimate off by a pure tilt error e0 = 0-0.5 rad (throw-mode policy and plain gate, paired); estimated-attitude, ideal-position sim | as E9-sim-est, plus tolerance = largest e0 at which the line holds | E9-sim-est2 line (>= 95% at every delay <= 150 ms, every b <= 0.05) holds with the policy at every e0 <= 0.10 rad | PASS in sim (`bin/throw_est3`, 265a1d6). Tolerance 0.20 rad with the policy (150 ms: 96.3% at 0.20, 69.0-73.3% at 0.30, 0% at 0.50); none with the gate; #8 |
+| E9-sim-cal A | Stationary gyro-bias calibration (1.0 s mean, stillness check): residual bias, IMU-model sim | max residual |b_hat - b| over accepted still windows; acceptance | every accepted still window <= 0.05 rad/s, >= 99% accepted, at every b | PASS in sim: 300/300 accepted, max residual 0.0056 rad/s at every b (`bin/gyro_cal`, 2c5f825); #15 |
+| E9-sim-cal B | Stillness check under motion during the window (tilt rotation, pick-up; yaw rotation informational), IMU-model sim | rejection rate | >= 99% rejected for tilt and pick-up | PASS in sim: 300/300 rejected each; yaw 300/300 accepted with 0.10 rad/s residual (blind spot); #15 |
+| E9-sim-cal C | E9-sim-est2 throws flown after the calibration, b = 0.05, 0.2, 0.2 z-only; estimated-attitude, ideal-position sim | as E9-sim-est | >= 95% at every arm delay <= 150 ms, each b | PASS in sim: 99.7 / 99.3 / 97.7% at each b (= E9-sim); uncalibrated 0.2 z-only 0.0%; #15, #2 |
 | E9 | Hand-throw recovery on hardware | success rate, altitude lost (p50/p95), time to hover | set after sim-vs-bench check | not started |
 | E10 | Show timing | clock offset between drones; LED sync error (camera-timed); trajectory tracking error | clock < 1 ms; LED < 1 frame at 60 fps | not started |
 | E11 | Human-reactive latency | dancer motion -> drone motor command latency, p50/p95 | set after first measurement | not started |
@@ -275,3 +278,110 @@ Large release errors are not just slow. Some throws settle later, and a share di
 accelerometer only says "up" once the position loop has stopped the drone accelerating. The position loop is limited
 (max_accel_xy 4 m/s^2, max_tilt 0.52 rad), and once it saturates the gate's corrections chase body z instead of up. Not
 proven: no per-throw trace was inspected.
+
+## E9-sim-cal registration (session 04, committed before any E9-sim-cal code or run)
+
+**Question (#15, from #2).** #2 sets the gyro-bias spec at throw time to |b| <= 0.05 rad/s and says to meet it with a
+stationary calibration before pick-up. Session 01 showed the stakes: at b = 0.2 rad/s throw success roughly halves, and
+z bias alone does it. Does a short stationary calibration with a stillness check meet the spec, refuse windows that
+motion has corrupted, and bring b = 0.2 throws back to the E9-sim-est2 pass line?
+
+**Domain.** Parts A and B: IMU-model sim. The readings come from prescribed motion with no flight dynamics: the drone sits,
+or is moved, while the window runs. Part C: estimated-attitude, ideal-position sim, the E9-sim-est2 protocol.
+
+**Calibration (fixed now; every number PLACEHOLDER until a real IMU is measured, #5).**
+- Window: 1000 gyro and accelerometer samples at 1 kHz (1.0 s). Bias estimate b_hat = mean gyro reading over the window.
+- Stillness check: all three must hold, or the calibration is refused and the drone does not arm.
+  1. Per-axis gyro standard deviation over the window <= 0.10 rad/s (twice the PLACEHOLDER white noise).
+  2. The angle between the mean accelerometer reading of the first and second halves of the window is <= 0.01 rad.
+  3. | |mean accelerometer reading| - g | <= 0.05 g.
+- Use: b_hat is subtracted from every later gyro sample, and the Mahony bias integral still runs on top. With the sim's
+  constant bias, that flight is exactly a flight with gyro bias b - b_hat. So Part C runs E9-sim-est2 with
+  `ImuParams::gyro_bias = b - b_hat`.
+
+**IMU during the window (same model as in flight, PLACEHOLDER).** Gyro = body rate + b + white noise 0.05 rad/s (new
+`Rng(19)`). Accelerometer = R^T (a_world + g z) + white noise 0.05 m/s^2 (new `Rng(23)`). The drone starts level. Bias
+direction per window from `Rng(7)`, the E9-sim-est directions, so Part C pairs with E9-sim-est2. Not modeled: bias
+instability and flicker noise, temperature drift, the time between calibration and throw, Earth rate
+(7.3e-5 rad/s, about 700 times below the spec), table vibration.
+
+**Part A, residual.** Still windows, 300 per condition: b = 0, 0.05, 0.2, 0.5 rad/s (random direction) and 0.2 on z only.
+Pass line: at every b, >= 99% of windows are accepted, and every accepted window has |b_hat - b| <= 0.05 rad/s (the max over
+300, not a percentile).
+
+**Part B, stillness check.** 300 windows per condition at b = 0.2 rad/s (random direction), with motion during the window.
+Axes per window come from a new `Rng(29)`.
+- tilt: constant world-frame rotation at 0.1 rad/s about a random horizontal axis.
+- pick-up: at t = 0.5 s, a 0.3 s half-sine pulse with world rotation peaking at 1.5 rad/s about a random axis and vertical
+  acceleration peaking at 3 m/s^2. PLACEHOLDER, not measured hand motion.
+- yaw: constant rotation at 0.1 rad/s about vertical.
+Pass line: >= 99% of tilt windows and >= 99% of pick-up windows rejected. Yaw has no pass line. A constant rotation about
+gravity leaves the accelerometer unchanged and looks like bias to the gyro, so no check built from these two sensors can see it.
+
+**Part C, end to end.** E9-sim-est2 unchanged (300 throws per delay, seeds 42 / 11 / 13 / 7, `ThrowAccelPolicy::default()`).
+Before each throw, one still calibration window with that throw's bias draws b_hat; the throw then flies with bias b - b_hat.
+A refused calibration counts as a failed throw. Conditions, calibrated: b = 0.05, 0.2 (random direction), 0.2 z-only.
+Uncalibrated rows at the same b are run too.
+Controls (the run is VOID, before any calibrated row, if either fails): truth reproduces E9-sim, and the uncalibrated policy at
+b = 0.05 and 0.2 reproduces the E9-sim-est2 rows (ok and crash, 5 delays). Uncalibrated 0.2 z-only is informational.
+Pass line: calibrated, >= 95% success at every arm delay <= 150 ms, for each of b = 0.05, 0.2 and 0.2 z-only.
+
+**What the physics suggests.** The mean of N white-noise samples has a per-axis error of sigma / sqrt(N) = 0.05 / sqrt(1000)
+= 0.0016 rad/s. That is 30 times below the spec, so A is a test of the implementation, not of physics, under this model. On
+hardware, bias instability and 1/f noise set the floor instead (#5). Tilt rotation turns the accelerometer by
+omega T / 2 = 0.05 rad between the half-windows, five times the threshold. A pick-up's rate pulse gives a gyro standard
+deviation around 0.3-0.5 rad/s. A constant yaw rate is absorbed into b_hat: a 0.1 rad/s residual, twice the spec.
+
+**Prediction.**
+- A: PASS. Residual norm p95 about 0.005 rad/s and max < 0.01 at every b; 100% of still windows accepted.
+- B: PASS. Tilt and pick-up 100% rejected. Yaw: about 100% accepted, residual about 0.10 rad/s. So the calibration has to
+  happen with the drone set down (pad or stack), never in the hand.
+- C: PASS. The calibrated rows are within 0.3 points of the E9-sim-est2 b = 0 row (99.7 / 99.3 / 97.7%) at every delay
+  <= 150 ms. Uncalibrated 0.2 z-only: 35-50% at <= 150 ms.
+- Calibration: the PASS calls are near-certain under this IMU model. That is a property of the model, not evidence for
+  hardware.
+
+## E9-sim-cal result (session 04; registration above unchanged)
+
+`cargo run --release -p murmur-sim --bin gyro_cal`, sha 2c5f825, tree clean, rustc 1.99.1, run once. Calibration and IMU
+values are PLACEHOLDER. Part C controls reproduced: truth = E9-sim; uncalibrated policy at b = 0.05 and 0.2 = E9-sim-est2.
+
+**Part A (IMU-model sim): PASS.** 300 still windows per condition, 300 accepted in every condition. The residual |b_hat - b| is
+p50 0.0023, p95 0.0044, max 0.0056 rad/s at b = 0, 0.05, 0.2, 0.5 and 0.2 z-only. It is identical across b to 1e-8 because
+the noise draws are shared and a constant bias subtracts out exactly. The worst window is 9 times below the 0.05 spec.
+
+**Part B (IMU-model sim): PASS.** Tilt rotation at 0.1 rad/s: 300 of 300 refused (accelerometer turned). Pick-up: 300 of 300
+refused (gyro not still). Yaw rotation at 0.1 rad/s (no line): 300 of 300 accepted, residual p50 0.100, max 0.105 rad/s, twice
+the spec. That is the blind spot, as predicted.
+
+**Part C (estimated-attitude, ideal-position sim): PASS.**
+
+| condition | 50 ms | 100 ms | 150 ms | 200 ms | 300 ms | flight bias p95 |
+|---|---|---|---|---|---|---|
+| truth (E9-sim) | 99.7% | 99.3% | 97.7% | 94.3% | 67.0% | |
+| uncalibrated b = 0.05 | 99.7% | 99.3% | 97.7% | 94.3% | 67.3% | 0.05 rad/s |
+| uncalibrated b = 0.2 | 39.0% | 38.3% | 38.3% | 37.0% | 25.7% | 0.2 |
+| uncalibrated b = 0.2 z-only | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.2 |
+| calibrated b = 0.05, 0.2, 0.2 z-only (each) | 99.7% | 99.3% | 97.7% | 94.3% | 67.0% | 0.0044 |
+
+No calibration was refused. Each calibrated row equals E9-sim throw for throw in ok and crash counts at every delay.
+Uncalibrated 0.2 z-only fails every throw by not settling; crashes are 1 / 2 / 7 / 18 / 102.
+
+**Prediction scored.** Hit: A PASS, residual p95 about 0.005 and max < 0.01, 100% accepted; B PASS, tilt and pick-up 100%
+refused, yaw accepted with about 0.10 rad/s; C PASS within 0.3 points of the E9-sim-est2 b = 0 row (exact). Miss: uncalibrated
+0.2 z-only was 0.0%, not 35-50%. Session 01's z-only diagnostic used the z component of a random direction (mean |z| 0.107 rad/s,
+RMS 0.121, over the 300 `Rng(7)` directions, from a Python replica of the sim `Rng`); the full 0.2 on z leaves no throw settled within 8 s. The passes are what the white-noise model guarantees
+(sigma / sqrt(N)); they test the implementation. Bias instability, 1/f noise and drift between calibration and throw (#5)
+decide it on hardware.
+
+**Cost of the yaw blind spot (diagnostic, not registered, `gyro_cal --diag`, sha e72d4ca, clean).** Part C at b = 0.2 (random
+direction), with the calibration window rotating about vertical. Estimated-attitude, ideal-position sim.
+
+| yaw rate during calibration | flight bias p95 | 50 ms | 100 ms | 150 ms |
+|---|---|---|---|---|
+| 0.02 rad/s | 0.023 rad/s | 99.7% | 99.3% | 97.7% |
+| 0.05 rad/s | 0.053 rad/s | 99.7% | 99.3% | 97.7% |
+| 0.10 rad/s | 0.103 rad/s | 93.7% | 93.0% | 89.0% |
+
+A residual at the 0.05 rad/s spec costs nothing within 8 s; 0.10 rad/s fails the line through unsettled throws (18-26 per
+cell). The window has to be taken with the drone set down. The 8 s horizon hides yaw drift that keeps growing (#2).

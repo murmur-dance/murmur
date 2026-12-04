@@ -360,3 +360,62 @@ pub fn simulate(
     }
     (Report { trace, killed }, stats)
 }
+
+/// Motion of the drone during a calibration window (E9-sim-cal part B), world frame. PLACEHOLDER: no measured motion.
+#[derive(Clone, Copy, Debug)]
+pub enum CalMotion {
+    /// Sitting still, level.
+    Still,
+    /// Constant world-frame rotation, rad/s.
+    Rotate(V3),
+    /// A pick-up: from `at` for `dur` s, a half-sine pulse of world rotation peaking at `rate` (rad/s) and of vertical
+    /// acceleration peaking at `lift` (m/s^2).
+    PickUp { at: f32, dur: f32, rate: V3, lift: f32 },
+}
+
+/// One calibration window at 1 kHz: the drone starts level and moves as `motion`. IMU model as in flight
+/// (PLACEHOLDER): gyro = body rate + `bias` + white noise; accelerometer = specific force + white noise.
+pub fn calibrate(
+    p: murmur_core::gyrocal::CalParams,
+    motion: CalMotion,
+    bias: V3,
+    gyro_noise: f32,
+    accel_noise: f32,
+    grng: &mut Rng,
+    arng: &mut Rng,
+) -> murmur_core::gyrocal::CalOutcome {
+    const DT: f32 = 0.001;
+    let mut q = Quat::IDENTITY;
+    let mut cal = murmur_core::gyrocal::GyroCal::new(p);
+    for k in 0..p.samples {
+        let t = k as f32 * DT;
+        let (w_world, a_world) = match motion {
+            CalMotion::Still => (V3::ZERO, V3::ZERO),
+            CalMotion::Rotate(w) => (w, V3::ZERO),
+            CalMotion::PickUp { at, dur, rate, lift } => {
+                if t >= at && t < at + dur {
+                    let s = (core::f32::consts::PI * (t - at) / dur).sin();
+                    (rate * s, V3::new(0.0, 0.0, lift * s))
+                } else {
+                    (V3::ZERO, V3::ZERO)
+                }
+            }
+        };
+        let w_body = q.rotate_inv(w_world);
+        let gyro = w_body + bias + V3::new(grng.gauss(), grng.gauss(), grng.gauss()) * gyro_noise;
+        let accel = q.rotate_inv(a_world + V3::new(0.0, 0.0, GRAVITY))
+            + V3::new(arng.gauss(), arng.gauss(), arng.gauss()) * accel_noise;
+        cal.push(gyro, accel);
+        q = q.integrate(w_body, DT);
+    }
+    cal.outcome()
+}
+
+/// The gyro bias a flight sees after calibration: the true bias minus the estimate, since the estimate is subtracted
+/// from every later reading. `None` if the calibration was refused (the drone does not arm).
+pub fn calibrated_bias(true_bias: V3, outcome: murmur_core::gyrocal::CalOutcome) -> Option<V3> {
+    match outcome {
+        murmur_core::gyrocal::CalOutcome::Bias(b_hat) => Some(true_bias - b_hat),
+        _ => None,
+    }
+}
