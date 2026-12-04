@@ -368,3 +368,47 @@ Newest at the bottom. Failures stay in.
   not. I had read "fired" as "no rotation". Fixed in EXPERIMENTS and docs/sessions/09.md, and noted on #23.
 - Not yet true: real hands, real inertia, rotor momentum after release, lever arm before release, vibration, hardware. No code
   here arms a motor.
+
+## 2026-12-04 (session 10): sessions 08-09 arc post; a #26 write-up correction; D3, a precession-rate band for D2 (#25)
+
+- Relayed by murmur-dance-be, two items in order.
+- **Arc post.** murmur-dance/murmur.dance#26, weight 6, 1,899 words of prose, labels type:post and area:content, on the board.
+  It covers D1's FAIL, D2's PASS and every miss.
+  - `check-posts.sh` passed, both main's and site #20's. `sync-content` against murmur main 36caf6a and `zola check` passed.
+  - The site build check passed on 911d8b2; deploy was skipped, as on every PR.
+  - Not merged, no ready-to-publish label.
+  - Session 09 commits are cited as on #26.
+- **Finding while writing it.** Session 09's late spin-up diagnosis said that 7 of the 11 runs had no rotation; 4 did.
+  - Corrected at 620e358, on #26. #26's CI is green on it (run 47380955349, 10 steps, 35 suites).
+  - #23 has a correction comment.
+- **Wart, rule 3, again.** The #23 correction first cited "9b7ff0a": I wrote it in the same batch as the commit, before the
+  commit's output came back. The real SHA is 620e358. I edited the comment, with a note, in the next command.
+- Registered before code (c3b9d98): E9-sim-detect3.
+  - D3 = D2, but the residual is the distance to the nearest torque-free prediction turned about body z by up to
+    beta |w_z| t, with beta = 0.35. That accepts any precession rate within 0.35 of the detector's, which an axisymmetric
+    inertia-ratio error is.
+  - Lines: (a) and (b) at detector Izz x 0.8-1.2.
+  - Controls: D1, D2 (session 09's numbers), and D3 with no band = D2.
+- Code (280102a): core `TorqueBandDetector`, `arc_residual`, `D3_K_TOL`; sim `Detect3Trace`, `prerelease_detect3`.
+  - `throw_detect2` and `throw_detect` output is identical to 620e358 apart from the provenance line (108 and 96 lines).
+  - New test files `core/tests/band_detector.rs` (6) and `sim/tests/throw_detect3.rs` (4) (dd492c4, 06a57d1).
+  - `bin/throw_detect3` (75bb44c).
+- Probes:
+  - 12 code mutants plus a no-op. M9 survived (D3 always armed before release), because no test had near-0 g while not
+    held. I added one (06a57d1), and all 12 are killed.
+  - 6 void probes (C1, D1, D2 s=1, D2 x0.9, D2 iso, D3 beta 0): exit 2, 0 result rows. The registered run printed 9.
+- Result, run once at 06a57d1, clean, 14 s:
+  - (a) PASS at all five: 100 / 100 / 100 ms, the same as D2's at the true inertia in every throw. D2's 120 + 328
+    over-budget throws all came in at 95-100 ms.
+  - (b) PASS at all five: 0 + 0. The longest run at A 1 g, T_w 0.5 s was 67 (D2 64).
+  - (c) equal to D2's.
+  - Stress:
+    - outside the band, x 0.7 / x 1.3: 72 / 224 over budget;
+    - isotropic: 5.4% missed;
+    - D2 at x 0.8 / x 1.2: 7.2% / 7.9% missed;
+    - plant Ixx x 1.1: no change for either;
+    - #25's asymmetry: 120 = 120 at T_r 0, and x 1.1's extra 208 all at T_r 20 ms, the ramp, as registered.
+- Prediction: every count landed. One mechanism miss: I said D2 at +-20% would miss rather than delay, and more were delayed
+  (1,752 / 2,592) than missed (1,040 / 1,144).
+- Not yet true: a measured inertia; that the band costs nothing against real hands (it forgives a hand that turns the drone
+  about body z within the band); rotor momentum; vibration; hardware. No code here arms a motor.

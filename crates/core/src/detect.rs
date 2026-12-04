@@ -138,3 +138,80 @@ impl TorqueFreeDetector {
         self.fired
     }
 }
+
+// E9-sim-detect3 (session 10, #25): D3, D2 with a band on the precession rate. Every number is PLACEHOLDER, registered in
+// docs/EXPERIMENTS.md before this code.
+
+/// D3's band: the precession-rate coefficient k = Izz / Ixx - 1 may be off by up to this much (PLACEHOLDER). 0.35 covers
+/// a detector Izz within +-20% of the truth at micro45's ratio (|dk| <= 0.333).
+pub const D3_K_TOL: f32 = 0.35;
+
+/// Distance from `g` to the nearest point of the arc { R_z(theta) p : |theta| <= theta_max }, with R_z a rotation about
+/// body z (which keeps p_z and |p_xy|). At theta_max = 0 this is |g - p|, with the same arithmetic as D2.
+pub fn arc_residual(g: V3, p: V3, theta_max: f32) -> f32 {
+    let phi = libm::atan2f(p.x * g.y - p.y * g.x, p.x * g.x + p.y * g.y);
+    let th = phi.max(-theta_max).min(theta_max);
+    let q = if th == 0.0 {
+        p
+    } else {
+        let (s, c) = (libm::sinf(th), libm::cosf(th));
+        V3::new(c * p.x - s * p.y, s * p.x + c * p.y, p.z)
+    };
+    (g - q).norm()
+}
+
+/// D3. As D2 (`TorqueFreeDetector`), but a sample continues the run if the gyro is within `tq.max_residual` of the
+/// torque-free prediction turned about body z by any angle up to `k_tol |w_pred,z| t` (t: time since the run's first
+/// sample): every precession rate within `k_tol` of the detector's own. An axisymmetric inertia-ratio error only turns
+/// the prediction about body z, so it is absorbed; a hand that changes |w_xy| or w_z is not. `k_tol = 0` is D2.
+#[derive(Clone, Copy, Debug)]
+pub struct TorqueBandDetector {
+    pub mag: DetectParams,
+    pub tq: TorqueParams,
+    pub k_tol: f32,
+    run: u32,
+    w_pred: V3,
+    fired: bool,
+}
+
+impl TorqueBandDetector {
+    pub fn new(mag: DetectParams, tq: TorqueParams, k_tol: f32) -> Self {
+        TorqueBandDetector { mag, tq, k_tol, run: 0, w_pred: V3::ZERO, fired: false }
+    }
+    /// One IMU sample. `armed`: held mode. `gyro`: bias-corrected body rate, rad/s. True from the sample it fires on.
+    pub fn update(&mut self, armed: bool, accel: V3, gyro: V3) -> bool {
+        if self.fired {
+            return true;
+        }
+        if !(armed && accel.norm() < self.mag.max_accel) {
+            self.run = 0;
+            return false;
+        }
+        if self.run == 0 {
+            self.w_pred = gyro;
+            self.run = 1;
+        } else {
+            self.w_pred = torque_free_step(self.w_pred, self.tq.inertia, self.tq.dt);
+            // This is sample run + 1 of the run, run samples (run * dt) after its first.
+            let t = self.run as f32 * self.tq.dt;
+            let theta_max = (self.k_tol * self.w_pred.z.abs() * t).min(core::f32::consts::PI);
+            if arc_residual(gyro, self.w_pred, theta_max) < self.tq.max_residual {
+                self.run += 1;
+            } else {
+                self.w_pred = gyro;
+                self.run = 1;
+            }
+        }
+        if self.run >= self.mag.samples {
+            self.fired = true;
+        }
+        self.fired
+    }
+    /// Current run (consecutive armed sub-threshold samples inside the band).
+    pub fn run(&self) -> u32 {
+        self.run
+    }
+    pub fn fired(&self) -> bool {
+        self.fired
+    }
+}
