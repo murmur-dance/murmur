@@ -29,7 +29,7 @@ controller and mixer, not the estimator or the hardware.
 | E9-sim-hand a | Release tilt-estimate error from a PLACEHOLDER hand wind-up, current estimator (magnitude gate before release), swept over 24 hand conditions x b = 0, 0.05; IMU-model sim, PLACEHOLDER hand model | release tilt error p95 per condition | <= 0.20 rad (#13 spec) in every condition | FAIL in sim, PLACEHOLDER hand model: 4 of 48 conditions above 0.20 (all T_w 0.5 s, A 1 g), worst p95 0.253 rad (`bin/hand_throw`, d8b7558); #17 |
 | E9-sim-hand b | Same, with a pre-release (held) policy: innovation gate from the start of the wind-up; then the E9-sim-est2 throw end to end; estimated-attitude, ideal-position sim, PLACEHOLDER hand model | release error p95; throw success | release p95 <= 0.20 rad and >= 95% at every arm delay <= 150 ms, in every condition | PASS in sim, PLACEHOLDER hand model: worst release p95 0.032 rad; 99.7 / 99.3 / 97.7% at 50 / 100 / 150 ms in all 48 conditions (d8b7558); #17 |
 | E9-sim-trigger | E9-sim-hand (b) with the held policy entered by an onboard trigger (accepted stillness calibration) instead of by fiat, through table, pick-up, a hold of T_h = 0-30 s and the wind-up; estimated-attitude, ideal-position sim, PLACEHOLDER hand model | release tilt error p95; throw success | release p95 <= 0.20 rad and >= 95% at every arm delay <= 150 ms, in every one of 32 conditions | FAIL in sim, PLACEHOLDER hand model: release tilt passes (worst p95 0.163 rad) but 12.0-24.0% success at 150 ms in all 32; an unregistered diagnostic puts the failure on heading (yaw) error, not tilt (`bin/held_trigger`, be0e22a); #19, #2 |
-| E9-sim-detect | IMU-only release detector D1 (|a| < 0.3 g for 100 ms while held) in place of the arm-delay timer, over the session 05/06 PLACEHOLDER hand model plus a release ramp; IMU-model sim (a, b) and estimated-attitude, ideal-position sim with heading aligned (c) | (a) latency from contact end; (b) false triggers and near misses; (c) throw success | (a) every release detected, max latency <= 125 ms; (b) zero false triggers in 8,100 no-release and 14,400 throw sequences; (c) >= 95% in all 48 throw conditions | registered (session 08, #23); not run |
+| E9-sim-detect | IMU-only release detector D1 (|a| < 0.3 g for 100 ms while held) in place of the arm-delay timer, over the session 05/06 PLACEHOLDER hand model plus a release ramp; IMU-model sim (a, b) and estimated-attitude, ideal-position sim with heading aligned (c) | (a) latency from contact end; (b) false triggers and near misses; (c) throw success | (a) every release detected, max latency <= 125 ms; (b) zero false triggers in 8,100 no-release and 14,400 throw sequences; (c) >= 95% in all 48 throw conditions | (a) PASS: max latency 100 ms (budget 125), none missed; (b) FAIL: 30 false triggers in 8,100 no-release and 44 early fires in 14,400 throws, all early fires at A 1 g, T_w 0.5 s; (c) PASS: lowest 285 of 300 (`bin/throw_detect`, a597540); #23 |
 | E9 | Hand-throw recovery on hardware | success rate, altitude lost (p50/p95), time to hover | set after sim-vs-bench check | not started |
 | E10 | Show timing | clock offset between drones; LED sync error (camera-timed); trajectory tracking error | clock < 1 ms; LED < 1 frame at 60 fps | not started |
 | E11 | Human-reactive latency | dancer motion -> drone motor command latency, p50/p95 | set after first measurement | not started |
@@ -833,3 +833,47 @@ rerun at the base 03f1666.
 - Calibration: session 07's tolerance was off by about a factor of 2.5, optimistic, and session 06 missed. The false-trigger
   counts are the least certain numbers here. They depend on how often the draws land near vertical, which I estimated, not
   counted.
+
+## E9-sim-detect result (session 08; registration above unchanged)
+
+Run once: `cargo run --release -p murmur-sim --bin throw_detect` at a597540, tree clean, rustc 1.99.1, release, started
+2026-12-04T02:06:16Z, 7.7 s wall. Every hand, IMU, airframe and detector number is PLACEHOLDER. Controls reproduced: C1
+truth = E9-sim (ok 299 / 298 / 293, crash 1 / 2 / 7); C2 both session-06 rows (A 1: 0.002 / 0.005 / 0.006 rad, ok 62 / 61 / 60,
+crash 4 / 7 / 12; A 0.25: 0.006 / 0.016 / 0.026 rad, ok 62 / 61 / 60, crash 7 / 7 / 14). The calibration was accepted 300 / 300
+in all 48 throw conditions.
+
+**(a) PASS** (IMU-model sim, PLACEHOLDER hand model). Every release was detected (0 missed in 14,356 throws without an early
+fire). Latency was 100 / 100 / 100 ms (p50 / p95 / max) in every T_r = 0 condition, and 95 / 95 / 95 or 94 / 95 / 95 ms at
+T_r = 20 ms. The max is 100 ms, against a 125 ms budget.
+
+**(b) FAIL** (IMU-model sim, PLACEHOLDER hand model). D1 fired 30 times in the 8,100 no-release sequences and 44 times before
+contact end in the 14,400 throws. Per wind-up (Omega and T_r change no count by more than 2):
+
+| T_w | A (g) | throws: early fires / near misses (per 300) | pump fakes: fired / near misses (per 300) |
+|---|---|---|---|
+| 0.15 | 0.25 / 0.5 / 1 / 2 | 0 / 0-1, 0 / 0-1, 0 / 0, 0 / 0 | 0 / 1, 0 / 0, 0 / 0, 0 / 0 |
+| 0.3 | 0.25 / 0.5 / 1 / 2 | 0 / 1, 0 / 2, 0 / 12, 0 / 0 | 1 / 1, 1 / 2, 1 / 12, 1 / 0 |
+| 0.5 | 0.25 / 0.5 / 1 / 2 | 0 / 0, 0 / 0, 11 / 3-5, 0 / 0 | 0 / 0, 0 / 0, 11 / 5, 0 / 0 |
+
+- Every early fire is at A = 1 g, T_w = 0.5 s: 11 of 300 in each of the 4 conditions. The same 11 draws fire as pump fakes.
+- The 8 pump-fake fires at T_w = 0.3 are 1 per condition, at every A, so they come from the brake, not the swing. The throws
+  with the same wind-ups do not fire.
+- Carry and set-down at a_d = 0.3 and 0.6 g: 0 fires and 0 near misses. The longest sub-threshold run was 0 samples.
+- Stress set-down: at a_d = 0.8 g, 0 fires and a near miss in all 300 (longest run 99 samples, one short); at 0.9 g, 300 fires.
+- D1-50 (informational): 72 no-release fires and 126 early fires.
+
+**(c) PASS** (estimated-attitude, ideal-position sim, PLACEHOLDER hand model, heading at release = truth by construction).
+Success was at least 285 of 300 in all 48 conditions. The lowest are 285 (T_w 0.5, A 1, Omega 4) and 286 (Omega 0), exactly at
+and one above the 95% line; there, the 11 early fires count as failed throws. Every other condition is 296-298, against 298 for
+the 100 ms timer with true attitude. Crashes were 2-4 per condition.
+
+**Prediction scored.**
+- (a): hit. PASS; 100 ms at T_r = 0; 94-95 ms at T_r = 20 ms (predicted 94 within 1 ms); max 100.
+- (b): FAIL, a hit, and the counts fall inside the predicted ranges: 30 pump-fake fires (10-50) and 44 early fires (15-80).
+  Most were at A = 1, T_w = 0.5, and none were at T_w = 0.15. Carry and gentle set-downs gave 0 with no near misses. The
+  stress rows came out as predicted.
+- Miss: about 7 per 300 at A = 1, T_w = 0.5. It was 11.
+- Miss: D1-50 at 3-5 times D1. It was 2.7 times (198 vs 74).
+- Miss in detail: I put the T_w >= 0.3 extras on downward pushes and upward brakes. Only the brake fired; no throw's push did.
+- (c): PASS, a hit, and the lowest conditions are where I said. But I put the margin at about 10 throws, and it was 0 and 1.
+  The soft call held by one throw.
