@@ -111,6 +111,55 @@ Newest at the bottom. Failures stay in.
 - Not yet true: in-hand/throw-motion phase and throw detection unmodeled; position ideal; no vibration or accel bias;
   every IMU and airframe number is a guess. Nothing here has touched hardware.
 
+## 2026-12-03: blog moved to murmur.dance
+
+- The five drafts in `blog/` (posts 00-04) are open PRs in murmur-dance/murmur.dance (#8-#12, unmerged; Scott merges,
+  which publishes). `blog/` removed here; README points at the site. Historical entries above still say `blog/`.
+- CLAUDE.md still names `blog/` (rule text, layout, session-end checklist). The pointer block from murmur.dance
+  `editorial/PROMPTS.md` §1 was requested by the website session; CLAUDE.md is Scott's file, so the change is
+  proposed in the PR, not applied.
+
+## 2026-12-03 (session 03): release-estimate tolerance (#8), E9-sim-est3 passes, tolerance 0.20 rad
+
+- Same session as 02, launched in the repo root, now on main (67c46a5 after #6 and #9 merged). Work relayed from Scott by
+  murmur-dance-be.
+- E9-sim-est3 registered before code (8c60476). The estimate starts off by a pure world-frame tilt error e0 = 0-0.5 rad,
+  with policy and gate paired, b <= 0.05. Pass line: the E9-sim-est2 line holds with the policy at every e0 <= 0.10 rad.
+- Code (265a1d6): `Attitude::EstimatedFrom`, `tilt_error`, `estimate_start`, `bin/throw_est3` (three controls, void before
+  any e0 > 0 row). Tests in a new file (3). Mutants: body-frame error, error ignored and policy ignored each fail one test.
+  A wrong control count gives exit 2 with no e0 > 0 rows. `throw_est` and `throw_est2` still print their registered results.
+- Result, run once: **PASS.** Tolerance **0.20 rad** (96.3% at 150 ms). 0.30 gives 69.0-73.3%, 0.50 gives 0%. The gate holds
+  at no e0; the policy is at or above it everywhere up to 0.30.
+- I predicted 0.30. My physics said lockout costs time, not success, below 0.39 rad, and that the gate cleans up after the
+  window. Wrong: at 0.30 the tilt error at 8 s is larger than it started (p95 0.43 rad).
+- Diagnostic (not registered, d53c9b8, 20 s runs): beyond 0.2 rad a share of throws diverge (gate at 0.30: crashes 13 by
+  8 s, 62 by 20 s; tilt error p95 2.75 rad). Consistent with the accelerometer only saying "up" once the position loop
+  has stopped the acceleration, and the position loop saturating. Filed #12.
+- Filed #13: the 0.2 rad release spec, and how to learn what a real throw produces (hand model or IMU logs, Scott's call).
+- Not yet true: no in-hand phase or throw detector; release heading error not varied; position ideal; every IMU and airframe
+  number is a guess. Nothing here has touched hardware.
+
+## 2026-12-03 (session 04): stationary gyro-bias calibration (#15), E9-sim-cal passes, yaw blind spot measured
+
+- Same session as 02 and 03, repo root, off main (67c46a5). Work relayed from Scott by murmur-dance-be.
+- E9-sim-cal registered before code (3399961). 1.0 s window mean, with a stillness check: gyro std <= 0.10 rad/s,
+  accelerometer turn between half-windows <= 0.01 rad, |a| within 0.05 g. All PLACEHOLDER pending #5.
+- Code (2c5f825): `murmur_core::gyrocal` (no_std), `calibrate` / `CalMotion` / `calibrated_bias` in sim, `bin/gyro_cal`.
+  Ten new tests in new files, each killed by a mutant. Wart: my first mutant for the gyro-std check survived because the mutant itself
+  was wrong (`if false && a || b || c` still checks b and c). The test was fine. A surviving mutant has to be checked as
+  a mutant before it counts against the test.
+- Result, run once: **A, B, C PASS.** Max residual 0.0056 rad/s against the 0.05 spec. Tilt and pick-up windows 300/300
+  refused. Calibrated b = 0.2 (random direction and z-only) throws equal E9-sim throw for throw. These passes are what the
+  white-noise model guarantees; hardware noise decides them (#5).
+- Yaw blind spot, as predicted: a window taken while turning at 0.1 rad/s about vertical is accepted with a 0.10 rad/s
+  residual. Diagnostic (not registered, e72d4ca): that residual costs the throw line (89.0% at 150 ms); 0.05 rad/s costs
+  nothing within 8 s.
+- Miss: uncalibrated 0.2 rad/s on z alone is 0.0% at every delay, not the 35-50% I predicted. Session 01's z-only number
+  used the z component of a random direction.
+- Decided unless Scott objects: calibrate with the drone set down (pad or stack), never in the hand.
+- Not yet true: bias instability, 1/f noise, temperature drift and drift between calibration and throw are unmodeled; the
+  window and thresholds are guesses; no yaw reference for longer flights (#2). Nothing here has touched hardware.
+
 ## 2026-12-03 (session 05): PLACEHOLDER hand wind-up; the gate fails the release spec, a held policy passes
 
 - Scott picked #13 option 1 (relayed by murmur-dance-be). Issue #17. Branch off main 67c46a5, not stacked on #14 or #16.

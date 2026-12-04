@@ -211,10 +211,27 @@ pub enum Attitude {
     /// As `Estimated`, with the `murmur-core` throw-mode accelerometer policy deciding when the accelerometer is
     /// used (E9-sim-est2). Onboard inputs only. Throw mode applies only when `simulate` runs with `throw_mode`.
     EstimatedThrowPolicy { imu: ImuParams, gains: MahonyGains, policy: ThrowAccelPolicy },
+    /// As `Estimated` (`policy: None`, magnitude gate) or `EstimatedThrowPolicy` (`Some`), but the estimate starts at
+    /// `init_err * q_true` instead of the true attitude: an error applied in the world frame (E9-sim-est3).
+    EstimatedFrom { imu: ImuParams, gains: MahonyGains, policy: Option<ThrowAccelPolicy>, init_err: Quat },
     /// As `EstimatedThrowPolicy`, but the estimator starts from `start` (attitude *and* bias estimate, gains
     /// included) instead of the true attitude with zero bias: the state left by a hand phase (E9-sim-hand).
     /// With `start = Mahony::new(gains, s0.q)` it is `EstimatedThrowPolicy` exactly.
     EstimatedFromState { imu: ImuParams, policy: ThrowAccelPolicy, start: Mahony },
+}
+
+/// A pure tilt error of `e0` rad about the horizontal world axis (`axis.x`, `axis.y`, 0): applied in the world frame
+/// as `tilt_error(..) * q`, it moves "up" by exactly `e0` and adds no rotation about vertical. `e0 = 0` is exactly
+/// `Quat::IDENTITY`.
+pub fn tilt_error(axis: V3, e0: f32) -> Quat {
+    let h = V3::new(axis.x, axis.y, 0.0).normalized();
+    let (s, c) = ((0.5 * e0).sin(), (0.5 * e0).cos());
+    Quat { w: c, x: h.x * s, y: h.y * s, z: 0.0 }
+}
+
+/// Where `Attitude::EstimatedFrom` starts the estimate: `init_err` applied in the world frame to the true attitude.
+pub fn estimate_start(init_err: Quat, q_true: Quat) -> Quat {
+    init_err.hamilton(q_true)
 }
 
 /// Who decides whether the estimator uses an accelerometer sample.
@@ -265,6 +282,13 @@ pub fn simulate(
         }
         Attitude::EstimatedThrowPolicy { imu, gains, policy } => {
             Some((Mahony::new(gains, s.q), imu, Rng::new(imu.accel_seed), Gate::Throw(policy)))
+        }
+        Attitude::EstimatedFrom { imu, gains, policy, init_err } => {
+            let gate = match policy {
+                None => Gate::Magnitude,
+                Some(p) => Gate::Throw(p),
+            };
+            Some((Mahony::new(gains, estimate_start(init_err, s.q)), imu, Rng::new(imu.accel_seed), gate))
         }
         Attitude::EstimatedFromState { imu, policy, start } => {
             Some((start, imu, Rng::new(imu.accel_seed), Gate::Throw(policy)))
@@ -342,6 +366,65 @@ pub fn simulate(
         stats.bad_admit_frac = if win_n > 0 { bad_n as f32 / win_n as f32 } else { 0.0 };
     }
     (Report { trace, killed }, stats)
+}
+
+/// Motion of the drone during a calibration window (E9-sim-cal part B), world frame. PLACEHOLDER: no measured motion.
+#[derive(Clone, Copy, Debug)]
+pub enum CalMotion {
+    /// Sitting still, level.
+    Still,
+    /// Constant world-frame rotation, rad/s.
+    Rotate(V3),
+    /// A pick-up: from `at` for `dur` s, a half-sine pulse of world rotation peaking at `rate` (rad/s) and of vertical
+    /// acceleration peaking at `lift` (m/s^2).
+    PickUp { at: f32, dur: f32, rate: V3, lift: f32 },
+}
+
+/// One calibration window at 1 kHz: the drone starts level and moves as `motion`. IMU model as in flight
+/// (PLACEHOLDER): gyro = body rate + `bias` + white noise; accelerometer = specific force + white noise.
+pub fn calibrate(
+    p: murmur_core::gyrocal::CalParams,
+    motion: CalMotion,
+    bias: V3,
+    gyro_noise: f32,
+    accel_noise: f32,
+    grng: &mut Rng,
+    arng: &mut Rng,
+) -> murmur_core::gyrocal::CalOutcome {
+    const DT: f32 = 0.001;
+    let mut q = Quat::IDENTITY;
+    let mut cal = murmur_core::gyrocal::GyroCal::new(p);
+    for k in 0..p.samples {
+        let t = k as f32 * DT;
+        let (w_world, a_world) = match motion {
+            CalMotion::Still => (V3::ZERO, V3::ZERO),
+            CalMotion::Rotate(w) => (w, V3::ZERO),
+            CalMotion::PickUp { at, dur, rate, lift } => {
+                if t >= at && t < at + dur {
+                    let s = (core::f32::consts::PI * (t - at) / dur).sin();
+                    (rate * s, V3::new(0.0, 0.0, lift * s))
+                } else {
+                    (V3::ZERO, V3::ZERO)
+                }
+            }
+        };
+        let w_body = q.rotate_inv(w_world);
+        let gyro = w_body + bias + V3::new(grng.gauss(), grng.gauss(), grng.gauss()) * gyro_noise;
+        let accel = q.rotate_inv(a_world + V3::new(0.0, 0.0, GRAVITY))
+            + V3::new(arng.gauss(), arng.gauss(), arng.gauss()) * accel_noise;
+        cal.push(gyro, accel);
+        q = q.integrate(w_body, DT);
+    }
+    cal.outcome()
+}
+
+/// The gyro bias a flight sees after calibration: the true bias minus the estimate, since the estimate is subtracted
+/// from every later reading. `None` if the calibration was refused (the drone does not arm).
+pub fn calibrated_bias(true_bias: V3, outcome: murmur_core::gyrocal::CalOutcome) -> Option<V3> {
+    match outcome {
+        murmur_core::gyrocal::CalOutcome::Bias(b_hat) => Some(true_bias - b_hat),
+        _ => None,
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------
