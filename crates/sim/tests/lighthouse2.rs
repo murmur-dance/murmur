@@ -182,3 +182,34 @@ fn before_release_every_sweep_is_a_fix_or_a_counted_reject_and_session_11s_rule_
         }
     }
 }
+
+#[test]
+fn a_failed_inverse_near_the_start_is_caught_by_the_inverse_gate_itself() {
+    // Random attitudes, the sd and chi-square gates opened in both fits: sigma x 20 with the 30 x 15 mm receiver, and
+    // nominal noise with a 1 x 0.5 mm one. Session 11's fit returns sd 0 for a failed inverse (inverse <= 0 or NaN). The
+    // gated fit must never accept one: it rejects it at the prior (when the geometry already fails there) or by the inverse
+    // gate. An inverse reject must be one of session 11's sd-0 fits, or a +inf inverse, which session 11 refuses by its sd.
+    // At sigma x 20 every failed inverse lies more than MAX_JUMP from the start (the position gate would catch it too); the
+    // 1 mm receiver gives some within it, where only the inverse gate can reject.
+    let (mut inverse, mut near) = (0, 0);
+    for lh in [noisy(20.0), LhSim { rx: Receiver::rectangle(0.001, 0.0005), ..LhSim::placeholder() }] {
+        let fp = FixParams { max_sd: 1e30, max_chi2: 1e30, ..lh.fix };
+        let mut rng = Rng::new(3);
+        for t in 0..20000 {
+            let q = random_q(&mut rng);
+            let j = t % 2;
+            let sw = lh_sweep(&lh, j, p_hand(), q, &[false; MAX_SENSORS], &mut rng);
+            let old = yaw_fix(&lh.stations[j], &lh.rx, &sw, q, p_hand(), &fp);
+            let new = yaw_fix_gated(&lh.stations[j], &lh.rx, &sw, q, p_hand(), &fp);
+            let old_failed = old.is_some_and(|f| f.sd == 0.0);
+            let is_inverse = matches!(new, Err(Reject::Inverse));
+            assert!(!old_failed || matches!(new, Err(Reject::PriorSd) | Err(Reject::Inverse)), "sweep {t}: {old:?} gave {new:?}");
+            assert!(!is_inverse || old_failed || old.is_none(), "sweep {t}: gated {new:?}, session 11 {old:?}");
+            if old_failed && is_inverse {
+                inverse += 1;
+                near += old.is_some_and(|f| (f.p - p_hand()).norm() <= MAX_JUMP) as usize;
+            }
+        }
+    }
+    assert!(inverse >= 10 && near >= 1, "the probe needs failed inverses, one near the start: {inverse}, {near} near");
+}
