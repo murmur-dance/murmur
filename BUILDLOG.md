@@ -447,3 +447,10 @@ Newest at the bottom. Failures stay in.
 - The hover at HEAD reproduces session 00's BUILDLOG numbers: z peak 1.186 / 1.031 m, overshoot 18.6% / 3.1%.
 - Wart: my first split put `pub mod fig;` in a commit without `fig.rs`, so that commit did not build. I re-split the unpushed
   commits with a soft reset before pushing.
+- Items 2-3, after site #29 merged on Scott's instruction (5e3e289; the site run 47415899393 built and deployed):
+  - post 01 update: murmur-dance/murmur.dance#30, with 2 figures, the URL unchanged;
+  - drafts #22-#26: page bundles, with 5 figures in #22, #24 and #25, and 3 rows from the record added to the tables;
+  - post 00 left alone.
+  - Every site CI build is green on its head. None merged.
+- Wart: a `git stash` / `stash pop` turned post 01's `git mv` into an add plus an unstaged delete. b18d7a4 had the post twice,
+  and my local checks could not see it. I fixed it in 1669700 and re-checked on a clean tree.
