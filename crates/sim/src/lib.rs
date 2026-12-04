@@ -310,6 +310,30 @@ pub fn simulate_with_gains(
     attitude: Attitude,
     pos_gains: PositionGains,
 ) -> (Report, EstStats) {
+    simulate_split(qp, qp, V3::ZERO, sc, s0, arm_delay, throw_mode, attitude, pos_gains)
+}
+
+/// `a + b`, and exactly `a` when `b` is zero (so a zero bias leaves every existing stream bit-identical).
+fn plus_bias(a: V3, b: V3) -> V3 {
+    if b.x == 0.0 && b.y == 0.0 && b.z == 0.0 { a } else { a + b }
+}
+
+/// E9-sim-sens (session 14): `simulate_with_gains` with the truth split from what the firmware assumes. `plant` sets the
+/// dynamics and the specific force; `model` is what the position controller, rate controller, mixer and hover thrust
+/// use (the firmware's airframe). `accel_bias` (body frame, m/s^2) is added to every accelerometer reading. With
+/// `plant` = `model` and a zero bias it is `simulate_with_gains` exactly.
+#[allow(clippy::too_many_arguments)]
+pub fn simulate_split(
+    plant: &QuadParams,
+    model: &QuadParams,
+    accel_bias: V3,
+    sc: &Scenario,
+    s0: State,
+    arm_delay: f32,
+    throw_mode: bool,
+    attitude: Attitude,
+    pos_gains: PositionGains,
+) -> (Report, EstStats) {
     const DT: f32 = 0.001;
     let mut s = s0;
     let mut pos = PositionController::new(pos_gains);
@@ -340,7 +364,7 @@ pub fn simulate_with_gains(
     };
     let mut lh_f = if let Attitude::EstimatedFromStateLh { lh, dropout, .. } = attitude { Some((lh, Rng::new(lh.seed), dropout)) } else { None };
     let fixed_err = if let Attitude::TruthRotated { err } = attitude { err } else { Quat::IDENTITY };
-    let mut target = AttitudeTarget { q_des: Quat::IDENTITY, thrust: qp.af.mass * GRAVITY };
+    let mut target = AttitudeTarget { q_des: Quat::IDENTITY, thrust: model.af.mass * GRAVITY };
     let mut last_sat = false;
     let mut trace = Vec::new();
     let steps = (sc.duration / DT) as usize;
@@ -369,7 +393,7 @@ pub fn simulate_with_gains(
                 }
                 let gyro = s.w + imu.gyro_bias + gyro_noise;
                 let an = V3::new(arng.gauss(), arng.gauss(), arng.gauss()) * imu.accel_noise;
-                let accel = specific_force(qp, &s, (sc.disturbance)(t)) + an;
+                let accel = plus_bias(specific_force(plant, &s, (sc.disturbance)(t)) + an, accel_bias);
                 let up_true = s.q.rotate_inv(V3::new(0.0, 0.0, 1.0));
                 let used = match *gate {
                     Gate::Magnitude => m.update(gyro, accel, DT),
@@ -395,7 +419,7 @@ pub fn simulate_with_gains(
             }
         };
         if k % 10 == 0 {
-            target = pos.update(&qp.af, s.p, s.v, q_fb, p_des, V3::ZERO, sc.yaw, 0.01);
+            target = pos.update(&model.af, s.p, s.v, q_fb, p_des, V3::ZERO, sc.yaw, 0.01);
         }
         let limits = if throw_mode && t < arm_delay + 2.0 { Limits { kill_tilt: 4.0, ..Limits::default() } } else { Limits::default() };
         let action = evaluate(
@@ -409,12 +433,12 @@ pub fn simulate_with_gains(
             [0.0; 4]
         } else {
             let wc = att.update(q_fb, target.q_des);
-            let tq = rate.update(&qp.af, wc, rate_fb, DT, last_sat);
-            let m = mix(&qp.geom, target.thrust, tq);
+            let tq = rate.update(&model.af, wc, rate_fb, DT, last_sat);
+            let m = mix(&model.geom, target.thrust, tq);
             last_sat = m.saturated;
             m.thrust
         };
-        plant_step(qp, &mut s, &cmd, (sc.disturbance)(t), DT);
+        plant_step(plant, &mut s, &cmd, (sc.disturbance)(t), DT);
         if k % 10 == 0 {
             trace.push(Sample { t, p: s.p, p_des, tilt: s.q.tilt(), sat: last_sat });
         }
@@ -746,7 +770,7 @@ pub fn prerelease_phase(
     trigger: HeldTrigger,
     run: PreReleaseRun,
 ) -> PreReleaseOutcome {
-    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, &mut [], &mut [], &mut [], None, &mut LhStats::default())
+    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, &mut [], &mut [], &mut [], None, &mut LhStats::default(), V3::ZERO)
 }
 
 /// A release detector run alongside the pre-release estimator (E9-sim-detect, session 08).
@@ -778,7 +802,7 @@ pub fn prerelease_detect(
     run: PreReleaseRun,
     dets: &mut [DetectTrace],
 ) -> PreReleaseOutcome {
-    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, dets, &mut [], &mut [], None, &mut LhStats::default())
+    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, dets, &mut [], &mut [], None, &mut LhStats::default(), V3::ZERO)
 }
 
 /// D2 (E9-sim-detect2, session 09) run alongside the pre-release estimator, as `DetectTrace` for D1.
@@ -809,7 +833,7 @@ pub fn prerelease_detect2(
     dets: &mut [DetectTrace],
     dets2: &mut [Detect2Trace],
 ) -> PreReleaseOutcome {
-    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, dets, dets2, &mut [], None, &mut LhStats::default())
+    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, dets, dets2, &mut [], None, &mut LhStats::default(), V3::ZERO)
 }
 
 /// D3 (E9-sim-detect3, session 10) run alongside the pre-release estimator, as `Detect2Trace` for D2.
@@ -840,7 +864,7 @@ pub fn prerelease_detect3(
     dets2: &mut [Detect2Trace],
     dets3: &mut [Detect3Trace],
 ) -> PreReleaseOutcome {
-    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, dets, dets2, dets3, None, &mut LhStats::default())
+    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, dets, dets2, dets3, None, &mut LhStats::default(), V3::ZERO)
 }
 
 /// As `prerelease_detect3` (D1 in `dets`, D3 in `dets3`), plus Lighthouse yaw fixes from `lh` (E9-sim-lh, session 11).
@@ -861,7 +885,28 @@ pub fn prerelease_lh(
     lh: &LhPre,
 ) -> (PreReleaseOutcome, LhStats) {
     let mut st = LhStats::default();
-    let o = prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, dets, &mut [], dets3, Some(lh), &mut st);
+    let o = prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, dets, &mut [], dets3, Some(lh), &mut st, V3::ZERO);
+    (o, st)
+}
+
+/// E9-sim-sens (session 14): `prerelease_lh` with `accel_bias` (body frame, m/s^2) added to every accelerometer reading,
+/// the calibration window's included. With a zero bias it is `prerelease_lh` exactly.
+#[allow(clippy::too_many_arguments)]
+pub fn prerelease_lh_biased(
+    path: &PreReleasePath,
+    imu: &ImuParams,
+    gyro_noise: f32,
+    gyro_seed: u64,
+    gains: MahonyGains,
+    trigger: HeldTrigger,
+    run: PreReleaseRun,
+    dets: &mut [DetectTrace],
+    dets3: &mut [Detect3Trace],
+    lh: &LhPre,
+    accel_bias: V3,
+) -> (PreReleaseOutcome, LhStats) {
+    let mut st = LhStats::default();
+    let o = prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, dets, &mut [], dets3, Some(lh), &mut st, accel_bias);
     (o, st)
 }
 
@@ -879,6 +924,7 @@ fn prerelease_impl(
     dets3: &mut [Detect3Trace],
     lh: Option<&LhPre>,
     lhs: &mut LhStats,
+    accel_bias: V3,
 ) -> PreReleaseOutcome {
     use murmur_core::gyrocal::{CalOutcome, CalParams, GyroCal};
     let cp = CalParams::default();
@@ -899,8 +945,10 @@ fn prerelease_impl(
     let (mut entry_err, mut entered, mut hold_used) = (f32::NAN, false, 0usize);
     for (k, x) in path.samples.iter().enumerate() {
         let raw = x.w + true_bias + V3::new(grng.gauss(), grng.gauss(), grng.gauss()) * gyro_noise;
-        let accel = x.q.rotate_inv(x.a + V3::new(0.0, 0.0, GRAVITY))
-            + V3::new(arng.gauss(), arng.gauss(), arng.gauss()) * imu.accel_noise;
+        let accel = plus_bias(
+            x.q.rotate_inv(x.a + V3::new(0.0, 0.0, GRAVITY)) + V3::new(arng.gauss(), arng.gauss(), arng.gauss()) * imu.accel_noise,
+            accel_bias,
+        );
         let held = trig.state() == PreRelease::Held;
         let gyro = raw - trig.gyro_bias();
         for d in dets.iter_mut() {
@@ -1134,6 +1182,25 @@ pub fn free_flight_imu(
     gyro_noise: f32,
     gyro_seed: u64,
     max_steps: usize,
+    det: impl FnMut(V3, V3) -> bool,
+) -> Option<usize> {
+    free_flight_imu_biased(qp, s0, accel_noise, accel_seed, lever, gyro_bias, gyro_noise, gyro_seed, max_steps, V3::ZERO, det)
+}
+
+/// E9-sim-sens (session 14): `free_flight_imu` with `accel_bias` (body frame, m/s^2) added to every accelerometer
+/// reading. `qp` is the plant. With a zero bias it is `free_flight_imu` exactly.
+#[allow(clippy::too_many_arguments)]
+pub fn free_flight_imu_biased(
+    qp: &QuadParams,
+    s0: &State,
+    accel_noise: f32,
+    accel_seed: u64,
+    lever: V3,
+    gyro_bias: V3,
+    gyro_noise: f32,
+    gyro_seed: u64,
+    max_steps: usize,
+    accel_bias: V3,
     mut det: impl FnMut(V3, V3) -> bool,
 ) -> Option<usize> {
     const DT: f32 = 0.001;
@@ -1144,7 +1211,7 @@ pub fn free_flight_imu(
     for k in 0..max_steps {
         let wd = (torque_free_step(s.w, qp.af.inertia, DT) - s.w) * (1.0 / DT);
         let arm = wd.cross(lever) + s.w.cross(s.w.cross(lever));
-        let accel = specific_force(qp, &s, V3::ZERO) + arm + V3::new(arng.gauss(), arng.gauss(), arng.gauss()) * accel_noise;
+        let accel = plus_bias(specific_force(qp, &s, V3::ZERO) + arm + V3::new(arng.gauss(), arng.gauss(), arng.gauss()) * accel_noise, accel_bias);
         let gyro = s.w + gyro_bias + V3::new(grng.gauss(), grng.gauss(), grng.gauss()) * gyro_noise;
         if det(accel, gyro) {
             return Some(k);
