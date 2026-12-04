@@ -119,6 +119,7 @@ fn detector_is_armed_from_held_mode_and_does_not_change_the_estimator() {
     let r = prerelease_detect(&fall, &imu(), 0.05, 31, g, trig(), PreReleaseRun::default(), &mut d);
     assert!(r.residual.is_some(), "calibration refused on a still table");
     assert_eq!(d[0].fired_at, Some(10_099));
+    assert_eq!(d[0].max_run, 100, "the near-miss record misses the run");
     // The same fall with no table time: the calibration never runs, held mode never starts, nothing fires.
     let mut nohold = fall;
     nohold.table_end = 0;
