@@ -221,3 +221,36 @@ Newest at the bottom. Failures stay in.
 - Wart, caught while checking the blog post against the output: I had quoted 36-75 of 300 (the range over all delays) as the
   150 ms range. At 150 ms it is 36-72 (12.0-24.0%). Corrected in the result section, this entry, the session report, the PR
   body and the issue texts (#19, #20, #2) before review.
+
+## 2026-12-03 (session 08): IMU-only release detector (#23); latency and end to end pass, false triggers fail
+
+- Relayed by murmur-dance-be. Issue #23 quotes this log's "arm delay is an input, not a throw detector".
+- Base: asked to branch off main. Decided unless Scott objects: stacked on #21 (03f1666), because the hand model, `HeldTrigger`
+  and `prerelease_path` exist only there. The PR is retargeted when #21 merges.
+- Registered before code (537808e): E9-sim-detect, D1 = |a| < 0.3 g for 100 samples while held, latched.
+  - (a) Latency: budget 125 ms (150 - 5 arm - 20 spin-up; that counts the sim's spin-up twice, as margin).
+  - (b) Zero false triggers in 8,100 no-release and 14,400 throw sequences.
+  - (c) The throw line with heading set to truth by construction.
+- Code (ac5953b):
+  - core `detect::ReleaseDetector`;
+  - sim: `prerelease_detect` (session 06's loop shared, which gives the same estimator), the release ramp, pump fake, carry,
+    set-down, `detect_after_release`, and `bin/throw_detect`;
+  - new test files `core/tests/release_detector.rs` (4) and `sim/tests/throw_detect.rs` (4).
+- Probes: 12 code mutants; 11 killed, and 1 equivalent (removing the latch's early return changes nothing observable, since
+  `fired` is never cleared). 3 void probes exit 2 with 0 result rows. One test was strengthened first (a597540).
+- Harness wart: the failure parse matched `[a-z_]+`, so test names with digits never counted as failing, and 4 mutants looked
+  like survivors. I saw it in the raw output and fixed the regex; all 4 are killed.
+- Result, run once at a597540, clean, 7.7 s:
+  - Controls reproduced, including two session-06 rows through the refactored path.
+  - (a) PASS: 100 ms (T_r 0), 94-95 ms (T_r 20 ms), none missed.
+  - (b) FAIL: 30 no-release fires (22 at A 1 g, T_w 0.5 s; 8 from pump-fake brakes at T_w 0.3) and 44 early fires (all at
+    A 1 g, T_w 0.5 s). Carry and gentle set-downs never came near (longest run 0).
+  - (c) PASS: lowest 285 / 300, exactly the line, where early fires count as failures.
+- Prediction: the three pass/fail calls and most ranges hit. Misses: 11 per 300 at A 1, T_w 0.5 (I said about 7); D1-50 at
+  2.7x (I said 3-5x); the extras came from brakes, not pushes; the (c) margin was 0-1 throws, not about 10.
+- Physics, written before the run and borne out: an accelerometer cannot tell free fall from a hand accelerating the drone
+  down at about 1 g. Closing (b) needs a gyro/torque test (inertia, PLACEHOLDER), a longer window (the budget allows 125
+  samples, which still leaves the 127 ms swings and the long pushes), or a new input (grip, button). The last is Scott's call,
+  noted on #23.
+- Not yet true: real hands, IMU lever arm (spin centripetal), vibration, ESC latency, any detector change, hardware. No code here
+  arms a motor.
