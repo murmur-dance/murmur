@@ -1646,3 +1646,14 @@ number. The throws already succeed on the release estimate.
 - **Half miss: T_h 30 s.** 0.120 rad, in the range, but FAIL in all 48, not "some".
 - Calibration: I named sigma x 4 as the softest call; it missed by a factor of 3. The hand-visibility guess (58%) was not
   measured directly.
+
+**After the run (unregistered diagnostic, not a result; #30).**
+- A fit whose inverse failed got sd 0 and passed both gates (`inv.max(0.0)`); some fits put the receiver tens of millions of
+  metres away.
+- Rejecting those and gating the fitted position (variant B, scratch) moves sigma x 4 to 0.182 and rectangle / 3 to 0.192.
+  Both still fail (a).
+- The rest of the sigma x 4 miss is a per-pose bias. At a fixed pose with one photodiode covered, the mean fix error reaches
+  0.256 rad (p90 0.117) over 40 poses, so the filter converges onto it while the drone is held. Nominal: 0.006 at most.
+- The mechanism is a hypothesis, not checked: nonlinearity, and selection by the sd gate on a fitted range correlated with
+  delta.
+- The registered result above stands at d00a4e4.
