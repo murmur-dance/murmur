@@ -1853,3 +1853,133 @@ ratio of 1.007-1.025.
 and rectangle / 3 are inside the spec, and sigma x 20 is Lighthouse off. With the registered gain and gates, the fit holds
 (a) up to m = 5 and stops at m = 6. Above m = 2, the worst p95 tracks the 0.3 rad gate, not the noise (unchecked). Further
 reach would need a different fusion gain or gate, which is a new registration.
+
+## E9-sim-sens registration (session 14, committed before any E9-sim-sens code or run)
+
+**Question (#34).** E9-sim-lh2's throw line passes on PLACEHOLDER parameters. Which of those guesses could break it? Each
+is varied alone, the rest nominal, with the gated Lighthouse fit and D3 on. The result is a ranked "measure these first"
+list for the bench kit (#34).
+
+**Domain.** (a) IMU- and Lighthouse-model sim; (b1) estimated-attitude, ideal-position sim. Every number is PLACEHOLDER,
+including the plausible ranges below, which are my estimates, not measurements or datasheet values I checked. **Truth
+varies; the firmware does not.** The controller, mixer, estimator, calibration, D3 and the fit keep their nominal
+parameters, including micro45's mass and inertia and the fit's assumed sigma. This is the situation on the first
+hardware: unmeasured truth against fixed firmware.
+
+**Base.** E9-sim-lh2's main row (`bin/throw_lh2` at 0ebe283): the 48 conditions, 300 throws each, its draws, seeds and
+path; cover f 0.25, dropout 0.3 s, hold 2 s, the gated fit before release and in flight; (b1) D3-armed at latency + 5 ms.
+
+**Metric (per row).**
+- H = worst release heading p95 over the 48 conditions; T = worst tilt p95; B = lowest (b1) ok of 300 over the 48.
+- The line is E9-sim-lh2's (a) and (b1): H <= 0.1 rad, T <= 0.2 rad, B >= 285.
+- Margin M = min(1 - H / 0.1, 1 - T / 0.2, 1 - (300 - B) / 15). Each term is the fraction of that line's room left; M < 0
+  fails a line. Nominal: H 0.037, T 0.018, B 298, so M0 = 0.63, set by heading.
+
+**Ranking (per parameter).**
+- M is linear-interpolated between adjacent swept values, nominal included. Every parameter's sweep includes both ends of
+  its plausible range.
+- F = the fraction of the plausible range (linear in the swept unit) where the interpolated M < 0. This is the chance
+  the line fails if the true value is uniform over my range.
+- Rank by F, descending. Ties (F = 0) are ranked by M_plaus ascending, where M_plaus = the lowest M at a swept value
+  inside the plausible range (nominal included).
+- Reported for each parameter: F, M_plaus, M_all (the lowest over everything swept) and the break values (the
+  interpolated M = 0 crossings).
+- "Measure these first" is every parameter with F > 0, then those with M_plaus < 0.3 (more than half the nominal margin
+  eaten).
+
+**Parameters, swept values and plausible ranges** (truth only; nominal in brackets):
+
+| # | parameter | nominal | swept | plausible | why that range |
+|---|---|---|---|---|---|
+| 1 | gyro white noise, motors off (pre-release, D3 after release), rad/s per 1 kHz sample | 0.05 | 0.003, 0.01, 0.025, 0.075, 0.1, 0.15 | 0.003-0.05 | a still MEMS gyro is well under 0.05; nominal is the pessimistic end |
+| 2 | accelerometer white noise, motors off, m/s^2 | 0.05 | 0.01, 0.1, 0.2, 0.5 | 0.01-0.1 | still sensor, no vibration |
+| 3 | gyro bias magnitude (calibrated), rad/s | 0.2 | 0.01, 0.05, 0.4, 0.8 | 0.01-0.2 | turn-on bias; nominal is the pessimistic end |
+| 4 | accelerometer bias magnitude (new; constant, body frame, direction per throw from Rng(89)), m/s^2 | 0 | 0.1, 0.25, 0.4, 0.5, 0.6, 1.0 | 0-0.6 | an uncalibrated consumer part's offset |
+| 5 | gyro white noise, motors on (flight), rad/s | 0.05 | 0.01, 0.1, 0.2, 0.3, 0.5 | 0.01-0.3 | prop vibration |
+| 6 | accelerometer white noise, motors on (flight), m/s^2 | 0.05 | 0.2, 0.5, 1, 2, 4 | 0.05-2 | prop vibration, up to about 0.2 g |
+| 7 | plant Izz / Ixx (Izz varies) | 1.667 | 1.0, 1.2, 1.4, 1.9, 2.0, 2.2, 2.5 | 1.2-2.0 | a flat X frame is about 2; a battery and boards stacked on it lower it |
+| 8 | plant inertia, all axes, x | 1 | 0.5, 0.6, 0.8, 1.25, 1.6, 2.0 | 0.6-1.6 | never weighed or swung |
+| 9 | plant mass, x (max thrust fixed) | 1 | 0.8, 0.9, 1.15, 1.3, 1.5 | 0.9-1.3 | builds come in heavy |
+| 10 | plant max thrust per motor, x | 1 | 0.7, 0.8, 1.2 | 0.8-1.2 | prop, motor and battery sag |
+| 11 | plant motor time constant, s | 0.02 | 0.01, 0.03, 0.04, 0.05, 0.08 | 0.01-0.05 | small brushed and brushless motors |
+| 12 | arm latency, detection to first motor command (ESC start included), ms | 5 | 20, 50, 80, 100, 120, 150, 200 | 5-150 | from motors that are stopped in the hand: a brushed motor starts at once, and a sensorless brushless start can take 100 ms or more |
+| 13 | plant linear drag, x | 1 (0.01 /s) | 0, 10, 30 | 0-30 | rotor drag is not modelled |
+| 14 | plant yaw torque coefficient, x | 1 | 0.5, 2 | 0.5-2 | prop choice |
+| 15 | true sweep noise, x (the fit still assumes 5e-4 rad) | 1 | 0.2, 0.5, 2, 3, 4, 6 | 0.2-4 | unknown |
+| 16 | receiver baseline, x (a design value: truth and fit both) | 1 (30 x 15 mm) | 0.5, 1/3, 1/5, 1/6, 2 | 1/3-2 | 10-60 mm fits a 45 g frame |
+| 17 | photodiode field of view, half-angle from body +z, deg | 70 | 45, 50, 55, 60, 80 | 45-80 | the part and its window are not chosen |
+| 18 | one station's sweep period, ms | 20 | 30, 40, 60 | 20-40 | unknown |
+| 19 | hand cover fraction f | 0.25 | 0, 0.5, 0.75, 1.0 | 0-0.5 | a grip on the sides |
+| 20 | Lighthouse dropout after release, s | 0.3 | 0.1, 1, 2, 8 | 0.1-2 | sync loss in the tumble |
+| 21 | station field of view, x | 1 | 0.7, 0.85 | 0.85-1 | a product value |
+| 22 | time on the table, s | 10 | 1.5, 3, 30 | 1.5-30 | |
+| 23 | hold, s | 2 | 0.5, 5, 10, 30 | 0.5-10 | |
+| 24 | tremor rate amplitude, x | 1 (0.5 rad/s, 8 Hz) | 0, 0.5, 2, 4 | 0.5-2 | |
+| 25 | tremor acceleration, x | 1 (0.05 g) | 0, 0.5, 2, 4 | 0.5-2 | |
+| 26 | sway in the hold, g (1 Hz, horizontal) | 0 | 0.05, 0.1, 0.15, 0.2 | 0-0.15 | 0.15 g at 1 Hz is about 4 cm |
+| 27 | throw spin, max, rad/s | 8 | 4, 12, 16 | 4-12 | |
+| 28 | throw speed, max, m/s | 3 | 1, 4, 5, 6 | 1-5 | |
+| 29 | wind-up amplitude grid A, x | 1 (0.25-2 g) | 1.5, 2 | 1-2 | |
+| 30 | wind-up wobble grid Omega, x | 1 (0, 4 rad/s) | 2, 3 | 1-2 | |
+| 31 | release ramp grid T_r, x | 1 (0, 20 ms) | 2.5, 5 | 1-2.5 | |
+| 32 | wind-up time grid T_w, x | 1 (0.15-0.5 s) | 0.67, 0.33 | 0.67-1 | |
+
+**Plumbing (sim only).**
+- `simulate` gains a plant / model split: the plant (dynamics, specific force) is varied, and the model (position
+  controller, rate controller, mixer, hover thrust) stays micro45.
+- An accelerometer bias is added to the pre-release, flight and post-release (D3) streams.
+- The existing functions delegate with plant = model and zero bias. Every existing binary's output must be unchanged.
+- Motors off and on: the pre-release and D3 streams use rows 1-2; flight uses rows 5-6.
+
+**Excluded, and why.**
+- Firmware choices (gains, gates, thresholds, calibration and D3 parameters, the fit's gain and gates): they are designs,
+  not measurements.
+- Station placement and the room: an installation choice. Row 17's break depends on it.
+- LH2's slanted planes and timing, and sync loss: not modelled. Position: ideal, since E2 is not built.
+- Release height and setpoint: test design. Arm length and IMU lever arm: a ruler measures them. Tremor and sway
+  frequencies: amplitudes only.
+
+**Controls (VOID before any sweep row).**
+- C1: the nominal row = E9-sim-lh2 main: worst heading p95 0.037, (b1) lowest 298, sum 14,304, crash 96.
+- C2: baseline / 3 = E9-sim-lh2 rectangle / 3: 0.077, 14,304, 96.
+- C3: cover f 0.5 = E9-sim-lh2's f 0.5: 0.048, 14,304, 96.
+- C4: every existing binary's output equals 0f7b131's apart from provenance (the identity diff).
+- C5: every plant-only row (7-14 and flight noise 5-6) gives each throw's release heading and tilt bit-equal to nominal.
+  The pre-release does not see the plant.
+
+**Reported with the result.** Per row: H, T, B, (b1) sum ok and crash, calibration refusals, early fires, missed, fixes
+per throw, and whether (a) is bit-equal to nominal. Per parameter: F, M_plaus, M_all, the breaks. A tornado figure of M
+over each parameter's plausible range, if at least one M_plaus differs from M0 by more than 0.1. Every value also goes in
+a table.
+
+**What the physics suggests (the predictions).**
+- **Arm latency (12).** The total arm delay is D3's latency (100 ms) + this. E9-sim truth gives 293 of 300 at 150 ms and
+  283 at 200 ms. So the break is at 80-100 ms, inside 5-150: F 0.3-0.45. **Rank 1.**
+- **Accelerometer bias (4).**
+  - The calibration refuses a table window when | |mean a| - g | > 0.05 g = 0.49 m/s^2. On the level table that is
+    |b_z| > 0.49, a fraction 1 - 0.49 / |b| of uniform directions.
+  - So 0 refused up to 0.49; 2% (6 throws) at 0.5; 18% at 0.6; 51% at 1.0. Break 0.51-0.53, F 0.1-0.15.
+  - Before that, tilt p95 is about |b| / g (at most 0.06). Heading gains the fit's tilt alias, +0.01-0.03.
+  - **Rank 2 or 3.**
+- **Photodiode field of view (17).** The level table on its 1.2 m stand sees both stations 49.7 deg from body +z. Below
+  that the table gets no fix, and its 10 s of uncalibrated drift reach release (Lighthouse off: about 1.1 rad). Break
+  between 45 and 50 deg, F 0.1-0.14, H > 1 rad at 45. **Rank 2 or 3.**
+- **Sway (26).** Session 06 saw release tilt p95 up to 0.163 rad at 0.15 g (longer holds, no Lighthouse). In a 2 s hold,
+  tilt p95 is 0.05-0.10 at 0.15 g, and the tilt alias carries it into heading: H 0.07-0.12. F 0-0.2. **Rank 4.**
+- **Rank 5-7, F 0-0.1:**
+  - motor time constant (11): the rate loop crosses over near 25 rad/s, and a 0.05 s lag puts a pole at 20; B 280-292
+    at 0.05;
+  - true sweep noise (15): the chi-square gate passes about 60% at x 3 and 35-45% at x 4, and the prior gate no longer
+    caps per-fix noise; H 0.09-0.13 at x 4;
+  - throw speed (28): B 285-292 at 5 m/s, FAIL at 6.
+- **Everything else F = 0.**
+  - Gyro noise off (1) breaks only above the plausible range: the calibration refuses std > 0.10, so about half the
+    windows at 0.1 and all at 0.15.
+  - Izz / Ixx (7): M_plaus 0.3-0.6. D3's band covers 1.32-2.02; outside it, latency grows on the spinning throws (session
+    10: 72 and 224 of 14,400 over 125 ms at detector Izz x 0.7 and x 1.3).
+  - Mass (9): B 290-296 at x 1.3, 275-290 at x 1.5. Hold (23): H 0.07-0.11 at 30 s, 0.04-0.06 at 10 s.
+  - Within 0.01 of M0: rows 2, 3, 5, 6, 8, 10, 13, 14, 18-22, 24, 25, 27, 29, 30, 32.
+  - Rows 31 (T_r x 5: B 285-292) and 16 match E9-sim-lh2's m rows (/ 3: 0.077, / 5: 0.089, / 6: about 1.5).
+  - Rows bit-equal to nominal in (a): 5-14 (C5), 20.
+- **Predicted "measure these first":** motor start latency, the accelerometer bias (with the calibration's 0.05 g check),
+  the photodiode FOV (with the station placement), hand sway.
