@@ -12,6 +12,7 @@ use murmur_core::lighthouse::{fuse, wrap, yaw_fix, FixParams, Receiver, Station,
 use murmur_core::math::{Quat, V3};
 use murmur_core::mixer::*;
 
+pub mod fig;
 pub mod provenance;
 
 #[derive(Clone, Copy)]
@@ -295,9 +296,23 @@ pub fn simulate(
     throw_mode: bool,
     attitude: Attitude,
 ) -> (Report, EstStats) {
+    simulate_with_gains(qp, sc, s0, arm_delay, throw_mode, attitude, PositionGains::default())
+}
+
+/// `simulate` with the position controller's gains given (the figure generator's "before" row sets `i_zone` so the
+/// integrator never switches off, as session 00 did by hand).
+pub fn simulate_with_gains(
+    qp: &QuadParams,
+    sc: &Scenario,
+    s0: State,
+    arm_delay: f32,
+    throw_mode: bool,
+    attitude: Attitude,
+    pos_gains: PositionGains,
+) -> (Report, EstStats) {
     const DT: f32 = 0.001;
     let mut s = s0;
-    let mut pos = PositionController::new(PositionGains::default());
+    let mut pos = PositionController::new(pos_gains);
     let att = AttitudeController { kq: 15.0, max_rate: 12.0 };
     let mut rate = RateController::new(V3::new(25.0, 25.0, 12.0), V3::new(20.0, 20.0, 5.0));
     let mut rng = Rng::new(sc.seed);
