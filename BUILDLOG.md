@@ -296,3 +296,75 @@ Newest at the bottom. Failures stay in.
   noted on #23.
 - Not yet true: real hands, IMU lever arm (spin centripetal), vibration, ESC latency, any detector change, hardware. No code here
   arms a motor.
+
+## 2026-12-04 (session 09): merges of #21, #22, #24; arc posts; D2, a torque-free gyro check on the release detector (#23)
+
+- Merges, on Scott's direct "merge 21, 22, 24 when ready":
+  - Each was merged with a merge commit bound to a CI-green head SHA (`--match-head-commit`). No branch deleted.
+  - #21 merged as a7194a8 (head 03f1666). #24 was then retargeted to main before anything else.
+  - #22 merged as 82b6e8b. Its head eaf88f9 is main merged into e478e10.
+  - #24 merged as 36caf6a. Its head 832b6e3 is main merged into acdf4ba.
+  - Conflicts were appended BUILDLOG / EXPERIMENTS text only, kept in session order, plus one README sentence combined each
+    time. The lib.rs hunks auto-merged.
+  - Binary outputs are identical before and after each merge, apart from the provenance line: `throw_heading` (429 lines)
+    and `throw_detect` (96 lines).
+  - Main CI on all three merge commits is green: runs 47249931664, 47250886539 and 47251457503, 10/10 steps, 0 errors.
+- CI wart: `gh run view --log` returned truncated logs (34 lines) for two main runs, so the test counts read 0. The per-job
+  logs API (`gh api .../actions/jobs/ID/logs`, escape codes stripped) returned the whole log, and the counts were read from that.
+  The jobs API now lists steps, which it did not in session 07.
+- Arc posts (Scott accepted the regrouping on murmur-dance/murmur.dance#6). These are five PRs on murmur.dance, none labelled or merged:
+  - murmur-dance/murmur.dance#21: weight 1, 1,359 words of prose.
+  - murmur-dance/murmur.dance#22: weight 2, 1,886 words. Under the cap, so not split.
+  - murmur-dance/murmur.dance#23: weight 3, 1,315 words.
+  - murmur-dance/murmur.dance#24: weight 4, 1,810 words.
+  - murmur-dance/murmur.dance#25: weight 5, 1,643 words. It also covers session 07.
+  - murmur.dance PRs 9-16 were closed with links to their replacements; branches kept.
+- Arc-post finding: the brief's `@/blog/<file>.md` links break when publish-next renames a file to its publication date, and
+  a link to an unpublished post fails `zola check`. murmur-dance-be fixed it in murmur-dance/murmur.dance#20 (a2c8cef): posts now link by
+  `/blog/<slug>/` URL, and only to lower weights.
+- zsh word splitting hit three more times in ad hoc loops (an old-post loop, a SHA loop, `$shas`). All reruns used bash.
+- Session 09 work was relayed by murmur-dance-be: way out 1 on #23, an IMU-only gyro/torque check. Scott: "proceed as
+  indicated". The base was meant to stack on #24, but #24 was merged first, so this branch starts from main (36caf6a).
+- Registered before code (cc5be9a): E9-sim-detect2. D2 = D1's magnitude run, plus the gyro has to follow a torque-free
+  prediction (explicit Euler, J = micro45's, PLACEHOLDER) within 0.5 rad/s, with a restart on a break.
+  - Same sequences and pass lines as E9-sim-detect. D1 runs as a control, which voids the run unless 30 / 44 reproduce.
+  - New stress rows: late spin-up, detector Izz x 0.9 / x 1.1 / isotropic, and lever arm 10 / 30 mm after release.
+- Code (0d10d66, 6ea8a91):
+  - core: `detect::TorqueFreeDetector`, `torque_free_step`;
+  - sim: `prerelease_detect2`, `free_flight_imu` (lever arm, gyro seed 71) and `late_spin_path`. Two refactors, after which
+    `throw_detect` output is identical;
+  - `bin/throw_detect2`;
+  - new test files `core/tests/torque_detector.rs` (5) and `sim/tests/throw_detect2.rs` (5).
+- Warts:
+  - I committed a test failing, at 4539e1e: an f32 exact-zero compare that came out 2.4e-7. Fixed at e2052c7 with a 1e-6
+    tolerance. The gate pipeline I used to block that commit did not block it.
+  - A test of my own had wrong arithmetic: a lever arm nearly parallel to w gives 0.18 m/s^2, not 0.9.
+  - `quat_angle`'s f32 acos floor (about 7e-4 rad, the session 06 wart) again; that comparison now goes by component.
+  - zsh has no `PIPESTATUS`, and `$?` after a pipe is tail's, so the first gate check's exit codes were empty or wrong. Rerun
+    under bash: clippy 0, thumbv7em 0.
+- Probes, in fresh `~/.xtmp` worktrees:
+  - 13 code mutants plus a no-op. The first pass killed 11. M9 (the gyro noise drawn from the accel Rng) and M12 (the wrong
+    `q_release` in `prerelease_from`) survived, because the tests pinned only `fired_at` and the attitude landing. After
+    strengthening the tests (e364015), both are killed.
+  - 4 void probes (C1, D1 false, D1 (c), D1 latency): exit 2, 0 result rows. The registered run printed 35 rows that the same
+    regex counts.
+- Result, run once at e364015, clean:
+  - Controls reproduced.
+  - (a) PASS: D2 latency equals D1's in every throw, max 100 ms, 0 missed of 14,400.
+  - (b) PASS: 0 + 0 (D1 30 + 44).
+  - (c) PASS: lowest 296. A 1 g, T_w 0.5 s went from 285-286 to 296-297.
+  - Stress: set-down 0.9 g still fires 300 / 300. Late spin-up 7 of D1's 11. Izz x 0.9 / x 1.1: 0 missed, but 120 / 328 over
+    125 ms (max 194 / 250), filed as #25. Isotropic J: 46.8% missed. Lever arm: no change.
+- Prediction: (a), (b), (c), set-down, isotropic and lever arm hit. Two misses:
+  - Late spin-up: 7, not 11. My physics put the A = 1 g near-0 g phase at tau 0.12-0.38 only, but 8 of the 11 D1 early-fire
+    windows are at tau 0.60-0.84 (an upward swing direction). I diagnosed it after the run with a scratch `eprintln` copy.
+  - Izz: I predicted misses, but a restart is a ~100 ms delay, not a miss.
+- The pass rests on the PLACEHOLDER hand turning the drone while it accelerates it. A hand that does not turn it still fools
+  D2, and the detector needs the inertia ratio to better than 10% (#25). Way out 3 (a new input) stays Scott's call.
+- PR wart: the body's own disclaimer, "does not close #23", parsed as a closing keyword (`closingIssuesReferences` = 1).
+  Reworded and rechecked: 0.
+- Correction (2026-12-04, found while writing the sessions 08-09 post): the late spin-up diagnosis said that 7 of the 11
+  runs had no rotation in them. 4 did. 3 caught 6-12 ms of the spin-up and D2 still fired; the 4 that caught 14-20 ms did
+  not. I had read "fired" as "no rotation". Fixed in EXPERIMENTS and docs/sessions/09.md, and noted on #23.
+- Not yet true: real hands, real inertia, rotor momentum after release, lever arm before release, vibration, hardware. No code
+  here arms a motor.

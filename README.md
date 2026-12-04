@@ -37,7 +37,9 @@ PLACEHOLDER hand wind-up, the plain gate exceeds that 0.2 rad before release in 
 ("held") policy stays under 0.04 rad (#17). Entered by an IMU-only trigger over a longer pre-release, it keeps tilt inside
 the spec but the throws fail on heading, which nothing measures yet (#20). The release *heading* estimate has to be within
 0.2 rad, or 0.1 rad with the tilt error at its 0.2 rad limit (#20). An IMU-only release detector fires 100 ms after
-release, inside its budget, but also fires on some PLACEHOLDER wind-ups that hold the drone near 0 g (#23). They say
+release, inside its budget, but also fires on some PLACEHOLDER wind-ups that hold the drone near 0 g (#23). Adding a gyro check that the motion
+is torque-free removes those false fires, because the PLACEHOLDER hand turns the drone while it accelerates it; a hand that
+does not turn it still fools both, and the check needs the airframe's inertia to better than 10% (#25). They say
 nothing about flight, or about real throws, until E1 and E9 run on hardware.
 The architecture and plan document is not public yet; experiments and their pass lines are in
 [`docs/EXPERIMENTS.md`](docs/EXPERIMENTS.md).
