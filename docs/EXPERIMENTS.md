@@ -851,11 +851,12 @@ contact end in the 14,400 throws. Per wind-up (Omega and T_r change no count by 
 
 | T_w | A (g) | throws: early fires / near misses (per 300) | pump fakes: fired / near misses (per 300) |
 |---|---|---|---|
-| 0.15 | 0.25 / 0.5 / 1 / 2 | 0 / 0-1, 0 / 0-1, 0 / 0, 0 / 0 | 0 / 1, 0 / 0, 0 / 0, 0 / 0 |
+| 0.15 | 0.25 / 0.5 / 1 / 2 | 0 / 1, 0 / 0-1, 0 / 0, 0 / 0 | 0 / 1, 0 / 0, 0 / 0, 0 / 0 |
 | 0.3 | 0.25 / 0.5 / 1 / 2 | 0 / 1, 0 / 2, 0 / 12, 0 / 0 | 1 / 1, 1 / 2, 1 / 12, 1 / 0 |
 | 0.5 | 0.25 / 0.5 / 1 / 2 | 0 / 0, 0 / 0, 11 / 3-5, 0 / 0 | 0 / 0, 0 / 0, 11 / 5, 0 / 0 |
 
-- Every early fire is at A = 1 g, T_w = 0.5 s: 11 of 300 in each of the 4 conditions. The same 11 draws fire as pump fakes.
+- Every early fire is at A = 1 g, T_w = 0.5 s: 11 of 300 in each of the 4 conditions. The pump fakes there also fire 11. Their samples are identical to the throws' up
+  to the brake, so a wind-up fire happens in both by construction, and the brake added none.
 - The 8 pump-fake fires at T_w = 0.3 are 1 per condition, at every A, so they come from the brake, not the swing. The throws
   with the same wind-ups do not fire.
 - Carry and set-down at a_d = 0.3 and 0.6 g: 0 fires and 0 near misses. The longest sub-threshold run was 0 samples.
