@@ -40,7 +40,10 @@ the spec but the throws fail on heading, which nothing measures yet (#20). The r
 release, inside its budget, but also fires on some PLACEHOLDER wind-ups that hold the drone near 0 g (#23). Adding a gyro check that the motion
 is torque-free removes those false fires, because the PLACEHOLDER hand turns the drone while it accelerates it; a hand that
 does not turn it still fools both. As first built, the check needed the airframe's inertia to better than 10%. With a band on
-the precession rate it holds its latency and false-trigger lines with the inertia ratio off by 20% either way (#25). They say
+the precession rate it holds its latency and false-trigger lines with the inertia ratio off by 20% either way (#25). With
+a PLACEHOLDER two-station Lighthouse model, a yaw fix fused into the estimator puts the release heading within 0.04 rad (p95),
+and the throw line holds with the band detector deciding when to arm (#29). At 4 times the sweep noise, or with the photodiodes a
+third as far apart, the heading misses its spec. They say
 nothing about flight, or about real throws, until E1 and E9 run on hardware.
 The architecture and plan document is not public yet; experiments and their pass lines are in
 [`docs/EXPERIMENTS.md`](docs/EXPERIMENTS.md).

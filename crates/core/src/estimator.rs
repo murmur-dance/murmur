@@ -10,6 +10,8 @@
 //! gyro integration alone. The gate cannot tell thrust from gravity when thrust happens to be ~1 g while the
 //! airframe is tilted: a multirotor accelerometer reads specific force along body z, not gravity.
 //! Yaw is not observable from gravity, so z-axis gyro bias is never corrected (no magnetometer).
+//! `turn_heading` lets an external heading reference (the Lighthouse yaw fix, `crate::lighthouse`) turn the estimate
+//! about world vertical; it changes neither the tilt estimate nor the bias.
 //! `ThrowAccelPolicy` adds a throw-mode decision on top of the gate; `Mahony::update` itself is unchanged.
 
 use crate::control::GRAVITY;
@@ -86,6 +88,12 @@ impl Mahony {
         }
         self.q = self.q.integrate(w, dt);
         used
+    }
+    /// Turn the estimate by `angle` rad about world vertical: q <- R_z(angle) q (E9-sim-lh, session 11). "Up" in the
+    /// body frame, and so the tilt estimate and everything gated on it, is unchanged; so is the bias estimate.
+    pub fn turn_heading(&mut self, angle: f32) {
+        let (s, c) = (libm::sinf(0.5 * angle), libm::cosf(0.5 * angle));
+        self.q = Quat { w: c, x: 0.0, y: 0.0, z: s }.hamilton(self.q).normalized();
     }
     /// Angle between the measured specific force and the *estimated* "up", both body frame, rad. Under thrust
     /// the reading lies along body z, so this is the estimator's own tilt, not the true one. PI for a zero reading.

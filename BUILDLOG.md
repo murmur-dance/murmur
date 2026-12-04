@@ -413,6 +413,61 @@ Newest at the bottom. Failures stay in.
 - Not yet true: a measured inertia; that the band costs nothing against real hands (it forgives a hand that turns the drone
   about body z within the band); rotor momentum; vibration; hardware. No code here arms a motor.
 
+## 2026-12-04 (session 11): merge of murmur.dance#27; E9-sim-lh, Lighthouse as the heading source (#29)
+
+- **Merge, on Scott's direct instruction ("merge 27").** murmur-dance/murmur.dance#27 (publish.yml cadence on manual runs),
+  merge commit d6a5283; the site run 47398288622 built and deployed. Reported to murmur-dance-be.
+- Relayed by murmur-dance-be: Lighthouse is the heading source (Scott, on #20). Issue #29, refs #20 and #2.
+- Registered before code (1dbf65f): E9-sim-lh.
+  - (a) Release heading p95 <= 0.1 rad with tilt p95 <= 0.2 rad, in all 48 conditions.
+  - (b) >= 285 of 300, D3-armed and at 50 / 100 / 150 ms.
+  - Controls C1-C6, VOID before any Lighthouse row. 11 stress rows, each with a prediction.
+- **Decided unless you object: the table is now level.** Sessions 06-10 put the drone on the table at the release attitude
+  run backward, upside down in some throws. With the photodiodes on top, that alone decides what a station sees. So the table
+  is level, and a 1.0 s turn reaches the old table attitude before pick-up. From pick-up on, the path is unchanged.
+  Heading-by-construction baselines on the new path are reported next to the result.
+- Code:
+  - core `lighthouse` (a6a7d0a): a 4-unknown Gauss-Newton yaw fit, with chi-square and sd gates, and `Mahony::turn_heading`;
+  - sim (10ae670): a PLACEHOLDER two-station model, occlusion, dropout, the level-table path, and Lighthouse in the
+    pre-release and in flight;
+  - tests: new files `core/tests/lighthouse.rs` (7) and `sim/tests/lighthouse.rs` (6) (eaf23c3, d00a4e4);
+  - `bin/throw_lh` (d1ecd79).
+- Refactor identity: the 13 existing binaries' output at 10ae670 equals e0317d4's apart from the provenance line. 12 print
+  sha=10ae670 tree=clean; `throw` prints no provenance line, as before.
+- Probes:
+  - 19 code mutants plus a no-op. M17 (boot heading ignored), M18 (cover from t = 0) and M20 (the fix after the estimator
+    update) survived the first pass; I strengthened the tests (d00a4e4) and all 19 are killed.
+  - 6 void probes (C1-C6), each exit 2 with 0 result rows.
+  - Pass-line probes in a scratch worktree (both predicted before running; the tree prints dirty):
+    - at heading 0.035 rad and 299 of 300, both lines print FAIL;
+    - at tilt 0.015 rad and 293, (a) prints FAIL from tilt alone and (b) PASS at its boundary (lowest 293).
+- **Result, run once at d00a4e4, clean, 147 s.**
+  - (a) PASS: heading p95 0.032-0.037 rad, tilt p95 at most 0.018.
+  - (b) PASS: (b1) 298 of 300 in every condition; (b2) 299 / 298 / 293, C1's truth row.
+  - Lighthouse off fails as session 06 did: 58-60 of 300.
+- **Stress misses.**
+  - sigma x 4: 0.282 rad, FAIL in all 48 (said 0.07-0.11).
+  - Rectangle / 3: 0.210 (said 0.06-0.09).
+  - sigma x 20: not identical to Lighthouse off; about 6 fixes per throw passed.
+  - Rectangle x 2: 0.021 (said 0.03-0.05).
+  - f 0: 0.008 from main (said 0.005).
+  - T_h 30 s: FAIL in all 48, not "some".
+- **Unregistered diagnostic of the misses** (scratch, not a result), filed as #30 and not fixed:
+  - `yaw_fix` clamps a failed inverse to sd 0, so a fit 3.7e7 m away passed both gates. Rejecting that and gating the fitted
+    position moves sigma x 4 to 0.182 and makes sigma x 20 equal to Lighthouse off.
+  - The rest is a per-pose bias: at a fixed pose with sigma x 4 and one photodiode covered, the mean fix error reaches 0.256 rad.
+- **Warts.**
+  - Five bugs in my own new tests, each caught by its first run: an aliased tilt in the fix test, a wrong sd-constancy
+    assumption, a noise-draw count off by one, an expected D1 fire that the pre-release never produces, and a 0.4 rad
+    threshold I guessed (the observed value was 0.353; the threshold is now 0.25).
+  - Two compile errors in the binary, and three clippy lints.
+  - In-flight Lighthouse changed nothing measurable: dropout 8 s equals main.
+- Not yet true:
+  - a measured Lighthouse: noise, photodiode baseline, FOV, sync loss in a tumble, LH2's slanted planes;
+  - a position estimator (E2): position is ideal here;
+  - real hands covering real photodiodes;
+  - hardware. No code here arms a motor.
+
 ## 2026-12-04 (session 12): a figure generator for the posts (#32)
 
 - Relayed by murmur-dance-be: Scott asked for graphs and tables in the posts, both published and drafted. The site contract
