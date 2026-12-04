@@ -221,3 +221,45 @@ Newest at the bottom. Failures stay in.
 - Wart, caught while checking the blog post against the output: I had quoted 36-75 of 300 (the range over all delays) as the
   150 ms range. At 150 ms it is 36-72 (12.0-24.0%). Corrected in the result section, this entry, the session report, the PR
   body and the issue texts (#19, #20, #2) before review.
+
+## 2026-12-03 (session 07): release heading tolerance (#20); pass line passes, tolerance 0.20 rad, half my prediction
+
+- Relayed by murmur-dance-be. Issue #20 (not closed: it also asks for a heading source and the frame question).
+- Branch off main b469311, as asked. PR #21 (session 06) is unmerged, so this branch lacks session 06's docs; expect a docs conflict.
+- Registered before code (3a93cc6): E9-sim-heading, E9-sim-est3 with a world-vertical heading error psi0 = 0-1.5 rad.
+  - Main grid: no tilt error, policy and gate.
+  - Combined grid: tilt 0.20 rad, policy, reported.
+  - Pass line: the throw line at every psi0 <= 0.20 rad. Prediction: tolerance 0.50.
+- Code (4b42e57):
+  - `release_error` in sim, which is R_z(psi) * the session 03 tilt error, and `bin/throw_heading`.
+  - New test file `sim/tests/heading_error.rs` (3 tests). Inherited tests were not edited.
+- Probes: 6 code mutants against the tests, plus a no-op; all killed, and the no-op passes.
+  - 3 void probes (control counts, grid swap) exit 2 with 0 psi0 > 0 rows.
+  - M3, a heading sign flip, also failed the flight test on *tilt*: an effective psi of -0.5 left 0.068 rad of tilt error
+    after 3 s. My physics section had said tilt doesn't depend on heading. I saw this before the run and did not edit the
+    registration.
+- Result, run once at 4b42e57, clean, 130 s:
+  - Controls reproduced, including E9-sim-est3's e0 = 0.20 rows (constants from a `throw_est3` rerun at 3a93cc6).
+  - **PASS**, tolerance **0.20 rad** (lowest cell 289; 244 at 0.30).
+  - Combined: **0.10 rad** (288; 279 at 0.20). The gate holds at no psi0.
+  - Policy at b = 0: 293 at 0.30, 255 at 0.40, 4 at 0.50.
+  - Tilt p95 at 8 s rises from 0.005 to 0.169 rad by psi0 = 0.50.
+- Prediction: 3 hits (PASS, gate none, < 50% at 1.0 and 1.5) and 5 misses:
+  - tolerance 0.20, not 0.50;
+  - combined 0.10, not 0.20;
+  - the gate and the combined grid crash;
+  - 2 cells have the policy below the gate;
+  - mechanism: heading does corrupt tilt.
+- Diagnostic, not registered (6dfc582): `Attitude::TruthRotated`, with exact tilt and a fixed heading error, holds through
+  0.75 rad and fails at 1.00, as the linear analysis said. Most of the lost margin is in the estimator.
+- Spec written in #20: release heading within 0.1 rad together with tilt within 0.2 rad. Choosing a heading source is Scott's call.
+- Session 06 close-out, the same session: CI on #21 (03f1666) and site #16 (f52a495) was confirmed from the run logs, because
+  the jobs API returned 0 steps.
+- Warts:
+  - zsh word splitting bit twice more outside the probes, in a check-posts loop and a CI query. Both times the output was
+    plainly wrong (an empty file name, a 404).
+  - Session 06 wrote that E9-sim-hand's hand phase "was 0.5 s"; it was 0.15-0.5 s. Fixed in EXPERIMENTS (03f1666) and #20.
+  - My regrouping proposal on murmur.dance #6 used bare `#N` for murmur items, which linked to murmur.dance items. Site #20, the
+    arc-rule PR, showed as "the finding". Fixed by PATCH once the peer asked about other fields.
+  - Session 06 scratch scripts used system `python3`; CLAUDE.md says Python only via `uv`. This session uses `uv run`.
+- Not yet true: a heading source, a real heading error, a real position frame, an estimator change, hardware.
