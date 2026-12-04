@@ -130,4 +130,11 @@ impl ThrowAccelPolicy {
             _ => m.accel_admitted(accel),
         }
     }
+    /// Pre-release ("held") use, E9-sim-hand (b), registered before this code existed: while the drone is in the
+    /// hand during a wind-up, the same decision as inside the throw window (magnitude gate AND within
+    /// `max_innovation` of the estimated "up"), with no time limit. How firmware knows a wind-up has begun is not
+    /// decided here; the sim applies it from the start of the modeled wind-up.
+    pub fn admit_held(&self, m: &Mahony, accel: V3) -> bool {
+        m.accel_admitted(accel) && m.accel_innovation(accel) <= self.max_innovation
+    }
 }

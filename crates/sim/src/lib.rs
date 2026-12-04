@@ -214,6 +214,10 @@ pub enum Attitude {
     /// As `Estimated` (`policy: None`, magnitude gate) or `EstimatedThrowPolicy` (`Some`), but the estimate starts at
     /// `init_err * q_true` instead of the true attitude: an error applied in the world frame (E9-sim-est3).
     EstimatedFrom { imu: ImuParams, gains: MahonyGains, policy: Option<ThrowAccelPolicy>, init_err: Quat },
+    /// As `EstimatedThrowPolicy`, but the estimator starts from `start` (attitude *and* bias estimate, gains
+    /// included) instead of the true attitude with zero bias: the state left by a hand phase (E9-sim-hand).
+    /// With `start = Mahony::new(gains, s0.q)` it is `EstimatedThrowPolicy` exactly.
+    EstimatedFromState { imu: ImuParams, policy: ThrowAccelPolicy, start: Mahony },
 }
 
 /// A pure tilt error of `e0` rad about the horizontal world axis (`axis.x`, `axis.y`, 0): applied in the world frame
@@ -285,6 +289,9 @@ pub fn simulate(
                 Some(p) => Gate::Throw(p),
             };
             Some((Mahony::new(gains, estimate_start(init_err, s.q)), imu, Rng::new(imu.accel_seed), gate))
+        }
+        Attitude::EstimatedFromState { imu, policy, start } => {
+            Some((start, imu, Rng::new(imu.accel_seed), Gate::Throw(policy)))
         }
     };
     let mut target = AttitudeTarget { q_des: Quat::IDENTITY, thrust: qp.af.mass * GRAVITY };
@@ -417,5 +424,141 @@ pub fn calibrated_bias(true_bias: V3, outcome: murmur_core::gyrocal::CalOutcome)
     match outcome {
         murmur_core::gyrocal::CalOutcome::Bias(b_hat) => Some(true_bias - b_hat),
         _ => None,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// E9-sim-hand (session 05): a PLACEHOLDER hand wind-up before release. Nothing here is measured; the shape,
+// duration, swing, wobble and directions are guesses registered in docs/EXPERIMENTS.md before this code.
+
+/// PLACEHOLDER hand wind-up. Every field is a guess, not a measurement of any real throw.
+#[derive(Clone, Copy, Debug)]
+pub struct HandParams {
+    /// Wind-up duration T_w, s. PLACEHOLDER.
+    pub duration: f32,
+    /// Peak of the back-and-forth swing, in g. PLACEHOLDER.
+    pub swing: f32,
+    /// Peak hand wobble rate, rad/s. PLACEHOLDER.
+    pub wobble: f32,
+    /// Unit direction of the swing, world frame. PLACEHOLDER (drawn per throw).
+    pub swing_dir: V3,
+    /// Unit axis of the wobble, body frame. PLACEHOLDER (drawn per throw).
+    pub wobble_axis: V3,
+}
+
+/// One step of the wind-up truth, taken at the start of the step: attitude, body rate, world acceleration.
+#[derive(Clone, Copy, Debug)]
+pub struct HandSample {
+    pub q: Quat,
+    pub w: V3,
+    pub a: V3,
+}
+
+/// Wind-up steps (1 ms nominal).
+pub fn hand_steps(h: &HandParams) -> usize {
+    ((h.duration / 0.001).round() as usize).max(1)
+}
+
+/// Wind-up step, s: `duration / hand_steps` (1 ms for the registered durations).
+pub fn hand_dt(h: &HandParams) -> f32 {
+    h.duration / hand_steps(h) as f32
+}
+
+/// World hand acceleration at tau in [0, 1]: (pi v0 / 2T) sin(pi tau) brings the drone from rest to v0; the
+/// swing A g d sin(2 pi tau) adds no net velocity.
+pub fn hand_accel(h: &HandParams, v0: V3, tau: f32) -> V3 {
+    let pi = core::f32::consts::PI;
+    v0 * (pi / (2.0 * h.duration) * (pi * tau).sin()) + h.swing_dir * (h.swing * GRAVITY * (2.0 * pi * tau).sin())
+}
+
+/// Body rate at tau in [0, 1]: a spin-up w0 tau plus a wobble peaking at `wobble` about `wobble_axis`.
+pub fn hand_rate(h: &HandParams, w0: V3, tau: f32) -> V3 {
+    w0 * tau + h.wobble_axis * (h.wobble * (core::f32::consts::PI * tau).sin())
+}
+
+/// The wind-up truth: one sample per step of `dt`, then release at attitude `q_release`.
+pub struct HandPath {
+    pub samples: Vec<HandSample>,
+    pub dt: f32,
+    pub q_release: Quat,
+}
+
+/// The wind-up truth ending at the release state (q0, w0, v0): the step after the last sample is release.
+/// The attitude is integrated backward from q0, so the forward pass lands on q0.
+pub fn hand_path(h: &HandParams, q0: Quat, w0: V3, v0: V3) -> HandPath {
+    let n = hand_steps(h);
+    let dt = hand_dt(h);
+    let mut out = vec![HandSample { q: q0, w: V3::ZERO, a: V3::ZERO }; n];
+    let mut q = q0;
+    for k in (0..n).rev() {
+        let tau = k as f32 / n as f32;
+        let w = hand_rate(h, w0, tau);
+        // Forward step k is q_{k+1} = q_k.integrate(w_k, dt); invert it.
+        q = q.integrate(-w, dt);
+        out[k] = HandSample { q, w, a: hand_accel(h, v0, tau) };
+    }
+    HandPath { samples: out, dt, q_release: q0 }
+}
+
+/// Who decides accelerometer use in the hand phase.
+#[derive(Clone, Copy, Debug)]
+pub enum HandPolicy {
+    /// The magnitude gate (`Mahony::update`): what the current code does before release.
+    Magnitude,
+    /// `ThrowAccelPolicy::admit_held` from the start of the wind-up (E9-sim-hand (b)).
+    Held(ThrowAccelPolicy),
+    /// No accelerometer (gyro only). Informational.
+    Freeze,
+}
+
+/// Estimator state and errors at release.
+#[derive(Clone, Copy, Debug)]
+pub struct HandOutcome {
+    pub est: Mahony,
+    /// Angle between estimated and true "up" at release, rad.
+    pub tilt_err: f32,
+    /// |bias estimate - true gyro bias| at release, rad/s (z bias is unobservable from gravity).
+    pub bias_err: f32,
+    /// Fraction of wind-up steps where the accelerometer was used.
+    pub admit_frac: f32,
+}
+
+/// Run the estimator through the wind-up `path`. Starts at the true attitude with zero bias estimate (a still
+/// moment before the wind-up is assumed). IMU: true rate + `imu.gyro_bias` + white noise `gyro_noise` from
+/// `Rng(gyro_seed)`; specific force R^T (a + g z) + white noise from `Rng(imu.accel_seed)`. Pass hand-phase
+/// seeds, not the flight's.
+pub fn hand_phase(
+    path: &HandPath,
+    imu: &ImuParams,
+    gyro_noise: f32,
+    gyro_seed: u64,
+    gains: MahonyGains,
+    policy: HandPolicy,
+) -> HandOutcome {
+    let (dt, n) = (path.dt, path.samples.len());
+    let mut m = Mahony::new(gains, path.samples[0].q);
+    let mut grng = Rng::new(gyro_seed);
+    let mut arng = Rng::new(imu.accel_seed);
+    let mut used_n = 0usize;
+    for x in &path.samples {
+        let gyro = x.w + imu.gyro_bias + V3::new(grng.gauss(), grng.gauss(), grng.gauss()) * gyro_noise;
+        let an = V3::new(arng.gauss(), arng.gauss(), arng.gauss()) * imu.accel_noise;
+        let accel = x.q.rotate_inv(x.a + V3::new(0.0, 0.0, GRAVITY)) + an;
+        let used = match policy {
+            HandPolicy::Magnitude => m.update(gyro, accel, dt),
+            HandPolicy::Held(p) => {
+                let admit = p.admit_held(&m, accel);
+                m.update_with(gyro, accel, dt, admit)
+            }
+            HandPolicy::Freeze => m.update_with(gyro, accel, dt, false),
+        };
+        used_n += used as usize;
+    }
+    let up = V3::new(0.0, 0.0, 1.0);
+    HandOutcome {
+        est: m,
+        tilt_err: vec_angle(m.q().rotate_inv(up), path.q_release.rotate_inv(up)),
+        bias_err: (m.bias() - imu.gyro_bias).norm(),
+        admit_frac: used_n as f32 / n as f32,
     }
 }
