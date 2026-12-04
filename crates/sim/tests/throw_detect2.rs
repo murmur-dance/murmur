@@ -58,6 +58,21 @@ fn free_flight_imu_at_the_centre_is_session_08s_stream_and_d2_fires_100_samples_
         let new = free_flight_imu(&qp, &s0, 0.05, seed, V3::ZERO, V3::ZERO, 0.05, 71, 1000, |acc, _| b.det.update(true, acc));
         assert_eq!(old, new);
     }
+    // The accelerometer stream is bit-identical whatever the gyro noise or its seed (the gyro has its own Rng), and the
+    // gyro noise is exactly Rng(gyro_seed)'s triplets: changing the gyro must not move a D1 row.
+    let stream = |gn: f32, gs: u64| {
+        let mut out = Vec::new();
+        free_flight_imu(&qp, &s0, 0.05, 13, V3::ZERO, V3::ZERO, gn, gs, 300, |a, g| { out.push((a, g)); false });
+        out
+    };
+    let (quiet, noisy, other) = (stream(0.0, 71), stream(0.05, 71), stream(0.05, 72));
+    let mut grng = Rng::new(71);
+    for k in 0..300 {
+        assert!(quiet[k].0 == noisy[k].0 && noisy[k].0 == other[k].0, "accel sample {k} moved with the gyro noise");
+        let n = V3::new(grng.gauss(), grng.gauss(), grng.gauss()) * 0.05;
+        assert!((noisy[k].1 - quiet[k].1 - n).norm() < 1e-6, "gyro noise at {k} is not Rng(71)'s");
+    }
+    assert!((0..300).any(|k| noisy[k].1 != other[k].1), "gyro seed 72 gave seed 71's noise");
     // D2 with the plant's inertia fires on sample 99 (100 ms); with an isotropic inertia it never does: the gyro reaches it.
     let mut d = Detect2Trace::new(DetectParams::default(), TorqueParams::default());
     let resid = V3::new(0.003, -0.002, 0.004);
@@ -159,6 +174,7 @@ fn late_spin_up_lands_on_the_release_state_with_no_rate_before_tau_08_and_the_sa
     let base = prerelease_path(&params(), &still, q0, w0, v0);
     let late = late_spin_path(&params(), &still, q0, w0, v0, 0.2);
     assert_eq!(late.samples.len(), base.samples.len());
+    assert!(late.q_release == q0 && base.q_release == q0, "q_release is not the release attitude");
     assert!(late.samples.iter().zip(&base.samples).all(|(a, b)| a.a == b.a), "accelerations differ");
     let n = late.samples.len() - late.wind_start;
     for (k, x) in late.samples[late.wind_start..].iter().enumerate() {
