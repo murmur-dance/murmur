@@ -453,4 +453,5 @@ Newest at the bottom. Failures stay in.
   - post 00 left alone.
   - Every site CI build is green on its head. None merged.
 - Wart: a `git stash` / `stash pop` turned post 01's `git mv` into an add plus an unstaged delete. b18d7a4 had the post twice,
-  and my local checks could not see it. I fixed it in 1669700 and re-checked on a clean tree.
+  and my local checks could not see it. Site CI did (run 47416676439, Build: "Found path collisions"). Fixed in 1669700, and
+  re-checked on a clean tree.
