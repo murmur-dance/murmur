@@ -73,6 +73,12 @@ fn the_plant_sets_the_dynamics_and_the_model_sets_what_the_firmware_assumes() {
             assert!(!same(&truth_only, &plain(&v, Attitude::Truth).0), "{name}: the firmware side reads the plant");
         } else {
             assert!(same(&model_only, &base), "{name}: the firmware side reads a plant-only field");
+            // With the estimator on, the accelerometer is read too: the model's copy of a plant-only field is unused, so
+            // split(v, n) = split(v, v). If the specific force read the model, they would differ.
+            let att = Attitude::EstimatedFromState { imu: ImuParams { gyro_bias: V3::ZERO, accel_noise: 0.05, accel_seed: 13 }, policy: ThrowAccelPolicy::default(), start: Mahony::new(MahonyGains::default(), Quat::IDENTITY) };
+            let (a, sa) = split(&v, &n, V3::ZERO, att);
+            let (b, sb) = split(&v, &v, V3::ZERO, att);
+            assert!(same(&a, &b) && sa.tilt_err_end == sb.tilt_err_end, "{name}: the accelerometer reads the model");
         }
     }
 }
