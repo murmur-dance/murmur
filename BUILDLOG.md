@@ -110,3 +110,26 @@ Newest at the bottom. Failures stay in.
 - Filed #8: the pass depends on a correct estimate at release, which the sim hands over (no in-hand phase).
 - Not yet true: in-hand/throw-motion phase and throw detection unmodeled; position ideal; no vibration or accel bias;
   every IMU and airframe number is a guess. Nothing here has touched hardware.
+
+## 2026-12-03 (session 05): PLACEHOLDER hand wind-up; the gate fails the release spec, a held policy passes
+
+- Scott picked #13 option 1 (relayed by murmur-dance-be). Issue #17. Branch off main 67c46a5, not stacked on #14 or #16.
+- Registered before code (d3ab269): (a) the current magnitude gate through the wind-up, and (b) a "held" policy.
+  - Held policy: the throw-window innovation gate, applied from the start of the wind-up.
+  - Hand model: a push to v0 plus a zero-net-velocity swing and a wobble, ending exactly at the E9-sim release state.
+  - Sweep: T_w 0.15-0.5 s, A 0.25-2 g, Ω 0-4 rad/s; b = 0, 0.05. All of it PLACEHOLDER.
+  - Pass line (a): release p95 <= 0.2 rad (#13 spec). Pass line (b): the same, plus the throw line end to end.
+- Code (f5db95b): `ThrowAccelPolicy::admit_held` in core, which is the throw-window decision without a time limit.
+  `hand_path` / `hand_phase` / `Attitude::EstimatedFromState` in sim, and `bin/hand_throw`. New test files only.
+- Probes: 9 of 10 mutants killed on the first pass.
+  - M8 survived: a flipped gravity sign is invisible to a still Mahony estimate, because the cross product of antiparallel
+    vectors is zero. I strengthened my new test (d8b7558); M8 is now killed.
+  - M12 survived: the count control can't see a swapped flight noise seed.
+- Wart: probe M12's output showed the hand rows before the registered run. Same code, and registration first; recorded.
+- Result, run once at d8b7558, clean:
+  - **(a) FAIL**: 4 of 48 conditions above 0.20 rad, worst p95 0.253 (T_w 0.5 s, A 1 g). The bias estimate is corrupted up to
+    0.131 rad/s p95. End to end, below 95% at 150 ms in 8 of 48 (all at T_w 0.5 s).
+  - **(b) PASS**: worst p95 0.032 rad. 99.7 / 99.3 / 97.7% in all 48 conditions, identical to the no-hand control.
+- Prediction: the pass and fail calls and 7 more hit. Misses: the T_w 0.5 range, bias corruption (2.3x), and A, my flagged soft
+  call. A is first order and non-monotonic: worst at 1 g, best at 2 g, where most of the push is outside the gate.
+- Not yet true: real hand motion, an onboard trigger for the held policy, pick-up and carry, vibration, position, hardware.
