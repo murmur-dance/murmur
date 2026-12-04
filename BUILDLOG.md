@@ -110,3 +110,11 @@ Newest at the bottom. Failures stay in.
 - Filed #8: the pass depends on a correct estimate at release, which the sim hands over (no in-hand phase).
 - Not yet true: in-hand/throw-motion phase and throw detection unmodeled; position ideal; no vibration or accel bias;
   every IMU and airframe number is a guess. Nothing here has touched hardware.
+
+## 2026-12-03: blog moved to murmur.dance
+
+- The five drafts in `blog/` (posts 00-04) are open PRs in murmur-dance/murmur.dance (#8-#12, unmerged; Scott merges,
+  which publishes). `blog/` removed here; README points at the site. Historical entries above still say `blog/`.
+- CLAUDE.md still names `blog/` (rule text, layout, session-end checklist). The pointer block from murmur.dance
+  `editorial/PROMPTS.md` §1 was requested by the website session; CLAUDE.md is Scott's file, so the change is
+  proposed in the PR, not applied.
