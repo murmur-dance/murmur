@@ -5,7 +5,7 @@
 //! each result does and does not show.
 
 use murmur_core::control::*;
-use murmur_core::detect::{torque_free_step, DetectParams, ReleaseDetector, TorqueFreeDetector, TorqueParams};
+use murmur_core::detect::{torque_free_step, DetectParams, ReleaseDetector, TorqueBandDetector, TorqueFreeDetector, TorqueParams};
 use murmur_core::estimator::{HeldTrigger, Mahony, MahonyGains, PreRelease, ThrowAccelPolicy};
 use murmur_core::failsafe::{evaluate, Action, Inputs, Limits};
 use murmur_core::math::{Quat, V3};
@@ -703,7 +703,7 @@ pub fn prerelease_phase(
     trigger: HeldTrigger,
     run: PreReleaseRun,
 ) -> PreReleaseOutcome {
-    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, &mut [], &mut [])
+    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, &mut [], &mut [], &mut [])
 }
 
 /// A release detector run alongside the pre-release estimator (E9-sim-detect, session 08).
@@ -735,7 +735,7 @@ pub fn prerelease_detect(
     run: PreReleaseRun,
     dets: &mut [DetectTrace],
 ) -> PreReleaseOutcome {
-    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, dets, &mut [])
+    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, dets, &mut [], &mut [])
 }
 
 /// D2 (E9-sim-detect2, session 09) run alongside the pre-release estimator, as `DetectTrace` for D1.
@@ -766,7 +766,38 @@ pub fn prerelease_detect2(
     dets: &mut [DetectTrace],
     dets2: &mut [Detect2Trace],
 ) -> PreReleaseOutcome {
-    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, dets, dets2)
+    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, dets, dets2, &mut [])
+}
+
+/// D3 (E9-sim-detect3, session 10) run alongside the pre-release estimator, as `Detect2Trace` for D2.
+#[derive(Clone, Copy, Debug)]
+pub struct Detect3Trace {
+    pub det: TorqueBandDetector,
+    pub fired_at: Option<usize>,
+    pub max_run: u32,
+}
+
+impl Detect3Trace {
+    pub fn new(mag: DetectParams, tq: TorqueParams, k_tol: f32) -> Self {
+        Detect3Trace { det: TorqueBandDetector::new(mag, tq, k_tol), fired_at: None, max_run: 0 }
+    }
+}
+
+/// As `prerelease_detect2`, plus D3 detectors in `dets3`, fed the same samples and the same bias-corrected gyro as D2.
+#[allow(clippy::too_many_arguments)]
+pub fn prerelease_detect3(
+    path: &PreReleasePath,
+    imu: &ImuParams,
+    gyro_noise: f32,
+    gyro_seed: u64,
+    gains: MahonyGains,
+    trigger: HeldTrigger,
+    run: PreReleaseRun,
+    dets: &mut [DetectTrace],
+    dets2: &mut [Detect2Trace],
+    dets3: &mut [Detect3Trace],
+) -> PreReleaseOutcome {
+    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, dets, dets2, dets3)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -780,6 +811,7 @@ fn prerelease_impl(
     run: PreReleaseRun,
     dets: &mut [DetectTrace],
     dets2: &mut [Detect2Trace],
+    dets3: &mut [Detect3Trace],
 ) -> PreReleaseOutcome {
     use murmur_core::gyrocal::{CalOutcome, CalParams, GyroCal};
     let cp = CalParams::default();
@@ -810,6 +842,16 @@ fn prerelease_impl(
             }
         }
         for d in dets2.iter_mut() {
+            if d.det.fired() {
+                continue;
+            }
+            let fired = d.det.update(held, accel, gyro);
+            d.max_run = d.max_run.max(d.det.run());
+            if fired {
+                d.fired_at = Some(k);
+            }
+        }
+        for d in dets3.iter_mut() {
             if d.det.fired() {
                 continue;
             }
