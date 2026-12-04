@@ -31,7 +31,7 @@ controller and mixer, not the estimator or the hardware.
 | E9-sim-trigger | E9-sim-hand (b) with the held policy entered by an onboard trigger (accepted stillness calibration) instead of by fiat, through table, pick-up, a hold of T_h = 0-30 s and the wind-up; estimated-attitude, ideal-position sim, PLACEHOLDER hand model | release tilt error p95; throw success | release p95 <= 0.20 rad and >= 95% at every arm delay <= 150 ms, in every one of 32 conditions | FAIL in sim, PLACEHOLDER hand model: release tilt passes (worst p95 0.163 rad) but 12.0-24.0% success at 150 ms in all 32; an unregistered diagnostic puts the failure on heading (yaw) error, not tilt (`bin/held_trigger`, be0e22a); #19, #2 |
 | E9-sim-heading | E9-sim-est3 with a release *heading*-estimate error psi0 = 0-1.5 rad instead of tilt (tilt error 0; and 0.20 rad, reported), policy and gate, paired; estimated-attitude, ideal-position sim | success rate; tolerance (largest psi0 that holds) | policy, tilt error 0: >= 95% at every arm delay <= 150 ms, every b <= 0.05, at every psi0 <= 0.20 rad | PASS in sim: tolerance 0.20 rad (lowest cell 289; 244 at 0.30); 0.10 rad with tilt error 0.20 (288; 279 at 0.20); the gate holds at no psi0. A heading error corrupts the tilt estimate; a diagnostic with exact tilt holds through 0.75 rad (`bin/throw_heading`, 4b42e57; `bin/throw_heading_diag`, 6dfc582); #20 |
 | E9-sim-detect | IMU-only release detector D1 (|a| < 0.3 g for 100 ms while held) in place of the arm-delay timer, over the session 05/06 PLACEHOLDER hand model plus a release ramp; IMU-model sim (a, b) and estimated-attitude, ideal-position sim with heading aligned (c) | (a) latency from contact end; (b) false triggers and near misses; (c) throw success | (a) every release detected, max latency <= 125 ms; (b) zero false triggers in 8,100 no-release and 14,400 throw sequences; (c) >= 95% in all 48 throw conditions | (a) PASS: max latency 100 ms (budget 125), none missed; (b) FAIL: 30 false triggers in 8,100 no-release and 44 early fires in 14,400 throws, all early fires at A 1 g, T_w 0.5 s; (c) PASS: lowest 285 of 300 (`bin/throw_detect`, a597540); #23 |
-| E9-sim-detect2 | D2: D1's magnitude run plus a gyro check that the motion is torque-free over the run (detector inertia PLACEHOLDER), same sequences as E9-sim-detect; IMU-model sim (a, b) and estimated-attitude, ideal-position sim with heading aligned (c) | as E9-sim-detect | as E9-sim-detect, with D2 | registered (session 09), not run |
+| E9-sim-detect2 | D2: D1's magnitude run plus a gyro check that the motion is torque-free over the run (detector inertia PLACEHOLDER), same sequences as E9-sim-detect; IMU-model sim (a, b) and estimated-attitude, ideal-position sim with heading aligned (c) | as E9-sim-detect | as E9-sim-detect, with D2 | (a) PASS: D2 latency equals D1's in every throw, max 100 ms, none missed; (b) PASS: 0 false triggers in 8,100 no-release and 0 early fires in 14,400 throws (D1 control: 30 + 44); (c) PASS: lowest 296 of 300. Rests on the PLACEHOLDER hand rotating the drone during its 0 g phase; detector Izz off 10% puts up to 328 of 14,400 latencies past 125 ms (`bin/throw_detect2`, e364015); #23, #25 |
 | E9 | Hand-throw recovery on hardware | success rate, altitude lost (p50/p95), time to hover | set after sim-vs-bench check | not started |
 | E10 | Show timing | clock offset between drones; LED sync error (camera-timed); trajectory tracking error | clock < 1 ms; LED < 1 frame at 60 fps | not started |
 | E11 | Human-reactive latency | dancer motion -> drone motor command latency, p50/p95 | set after first measurement | not started |
@@ -1099,3 +1099,76 @@ Before release, D2 reads the pre-release gyro stream (seed 31), the same one the
   - lever arm: at 10 mm, every latency equals r = 0's; at 30 mm, at most 2 per condition delayed past 100 ms or missed.
 - Calibration: sessions 03 and 07 were optimistic by 1.5-2.5x on tolerances; session 08's counts fell inside their ranges.
   The soft spots here are the Omega = 4 cancellation estimate and the isotropic range.
+
+## E9-sim-detect2 result (session 09; registration above unchanged)
+
+Run once: `cargo run --release -p murmur-sim --bin throw_detect2` at e364015, tree clean, rustc 1.99.1, release, output file
+written 2026-12-04T16:39:11Z (wall time not recorded). Every hand, IMU, airframe and detector number is PLACEHOLDER. Controls
+reproduced before any D2 row:
+- C1 truth = E9-sim (ok 299 / 298 / 293, crash 1 / 2 / 7).
+- C2 both session-06 rows.
+- D1 = session 08: 30 false, 44 early, 42 no-release near misses; latency 100 / 100 / 100 ms over 14,356; (c) sum ok 14,212,
+  lowest 285, crashes 144.
+
+The calibration was accepted 300 / 300 in all 48 throw conditions.
+
+**(a) PASS** (IMU-model sim, PLACEHOLDER hand model). D2 detected every one of the 14,400 releases (D1's 44 early fires
+included), with 0 missed and 0 early. Latency was 100 / 100 / 100 ms (p50 / p95 / max) over all of them. It differed from D1's in
+0 of the throws both detected after release.
+
+**(b) PASS** (IMU-model sim, PLACEHOLDER hand model). 0 false triggers in the 8,100 no-release sequences and 0 early fires in the
+14,400 throws.
+- The 44 D1 early fires and the 22 matching pump-fake fires (A 1 g, T_w 0.5 s) are gone.
+  - The longest D2 run there was 64 samples (Omega 0) and 63 (Omega 4).
+  - D2 near misses (run >= 50) were 8 / 7 / 1 / 0 in the four throw conditions (Omega 0 T_r 0, Omega 0 T_r 0.02, Omega 4 T_r 0,
+    Omega 4 T_r 0.02), and 8 / 1 in the pump fakes. Every other throw and pump condition had 0.
+- The 8 brake fires at T_w 0.3 s are gone (longest run there 33-42).
+- Set-down stress: a_d 0.8 g, 0 fires and 300 near misses (longest 99); 0.9 g, 300 fires. This is D1's result, as the physics
+  said: a hand that does not rotate the drone looks like free fall to D2 as well.
+
+**(c) PASS** (estimated-attitude, ideal-position sim, PLACEHOLDER hand model, heading at release = truth by construction). Every
+condition had at least 296 of 300. At A 1 g, T_w 0.5 s the four conditions went from 286 / 286 / 285 / 285 to
+297 / 297 / 296 / 296. Every other condition equals D1's. Sum ok was 14,256 (D1 14,212), and crashes were 144 in both.
+
+**Stress rows (no line).**
+- Late spin-up (A 1 g, T_w 0.5 s, Omega 0, T_r 0; w = 0 before tau 0.8): D1 fired early 11, D2 7 (near 8, missed 0, latency
+  100 / 100 / 100).
+- Detector inertia:
+  - Izz x 0.9: missed 0, latency max 194 ms, 120 of 14,400 over 125 ms.
+  - Izz x 1.1: missed 0, latency max 250 ms, 328 over 125 ms. Filed as #25.
+  - Isotropic J: 6,736 of 14,400 missed (46.8%; worst condition 142 of 300), p95 513 ms. None fired early or in a
+    no-release sequence.
+- Lever arm, after release only:
+  - 10 mm: D1 and D2 missed 0, latency unchanged in every throw;
+  - 30 mm: the same.
+
+**Diagnosis of the late spin-up miss** (scratch copy of the binary with one `eprintln`, not in the tree; same SHA, same seeds).
+D1's 11 early-fire runs in the base condition cover tau 0.128-0.332 in 3 draws and tau 0.600-0.840 in 8.
+- The registration put the A = 1 g near-0 g phase at tau 0.12-0.38 only. With an upward swing direction, sin(2 pi tau) < 0
+  puts it in the second half.
+- In the late path the spin-up starts at tau 0.8 (40-80 rad/s^2 over the last 0.1 s), inside those second-half windows. D2
+  still fired on every run that reached 100 samples by tau 0.824, and on none that needed tau 0.828-0.840 (D2's longest run
+  88-96).
+- So, of the 11: 7 had no rotation through their 100 samples, and D2 fired on all 7. The other 4 had the spin-up inside the
+  window, and D2 separated them.
+
+**Prediction scored.**
+- (a) Hit. PASS, latency equal to D1's in all but 0 (I allowed 3), max 100 ms.
+- (b) Hit. PASS, 0 + 0. Omega 4 held: longest run 63.
+- (c) Hit. PASS: lowest 296 (said >= 290); A 1 g, T_w 0.5 s at 296-297 (said >= 294); the others equal to D1's.
+- Set-down: hit (0 at 0.8 g with longest 99; 300 at 0.9 g).
+- Late spin-up: **miss**. 7, not 11 within 1. The physics behind it was wrong about where the 0 g phase falls (above). The
+  Omega 4 cancellation estimate used the same wrong window. It came out 0 anyway, but its 0.1-draw figure is not supported.
+- Izz x 0.9 / x 1.1: **miss**. Missed was 0 (said at most 3 per condition), but I also said the rest stay within 125 ms, and
+  120 and 328 did not. Each restart costs a whole new 100-sample run, so a restart is a delay, not a miss. I predicted misses
+  only. The 2.7 times asymmetry between x 0.9 and x 1.1 is unexplained.
+- Isotropic J: hit (46.8%, said 20-50%).
+- Lever arm: hit (10 mm identical; 30 mm 0 changed, allowed 2 per condition).
+
+**What this does NOT show.**
+- That a real hand rotates the drone during a near-0 g phase. D2's (b) pass rests on the PLACEHOLDER hand doing so. A hand
+  that pushes down without turning the drone (set-down 0.9 g; 7 of the late spin-up's 11) fires D2 exactly as it fires D1.
+- A real inertia. In sim the detector's J is the plant's. A 10% error delays 0.8-2.3% of releases past budget (#25).
+- Rotor angular momentum after release, angular drag, gyro scale and misalignment, vibration, and the lever arm before release
+  or in (b).
+- Hardware of any kind. No code here arms a motor.
