@@ -438,6 +438,9 @@ pub fn simulate_split(
             last_sat = m.saturated;
             m.thrust
         };
+        // The motors' own limit: the mixer clamps to the model's max thrust, a weaker plant saturates first. With
+        // plant = model every command is already at most this, and `min` returns it unchanged.
+        let cmd = cmd.map(|c| c.min(plant.geom.max_thrust));
         plant_step(plant, &mut s, &cmd, (sc.disturbance)(t), DT);
         if k % 10 == 0 {
             trace.push(Sample { t, p: s.p, p_des, tilt: s.q.tilt(), sat: last_sat });
