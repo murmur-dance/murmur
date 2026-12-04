@@ -10,5 +10,6 @@ pub mod detect;
 pub mod estimator;
 pub mod failsafe;
 pub mod gyrocal;
+pub mod lighthouse;
 pub mod math;
 pub mod mixer;
