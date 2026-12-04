@@ -584,3 +584,52 @@ and spirals, not crashes. Session 06's 12-24% at 150 ms with release heading p50
 - Combined grid (e_t = 0.20): tolerance 0.20 rad. It starts with 4 throws of margin at 150 ms (289 of 300).
 - Calibration: session 03's tolerance missed by one grid step, optimistic; session 06 missed outright. The softest
   prediction is the combined tolerance, then 0.50 holding.
+
+## E9-sim-heading result (session 07; registration above unchanged)
+
+Domain: estimated-attitude, ideal-position sim. `cargo run --release -p murmur-sim --bin throw_heading`, sha 4b42e57, tree
+clean, rustc 1.99.1, 300 throws per cell, run once (130 s). All controls reproduced: truth = E9-sim; at psi0 = 0 the policy =
+E9-sim-est2, the gate = E9-sim-est, and the policy with tilt 0.20 = E9-sim-est3's e0 = 0.20 rows (ok and crash, 3 b x 5 delays).
+
+Success at 150 ms arm delay (b = 0.01 is within 3 points of b = 0 at every psi0 <= 0.30):
+
+| psi0 (rad) | policy b=0 | policy b=0.05 | gate b=0 | gate b=0.05 | policy, tilt 0.20, b=0 | policy, tilt 0.20, b=0.05 |
+|---|---|---|---|---|---|---|
+| 0 | 97.7% | 97.7% | 93.3% | 92.3% | 96.3% | 96.3% |
+| 0.1 | 97.7% | 97.7% | 93.3% | 93.0% | 96.0% | 96.0% |
+| 0.2 | 97.7% | 96.3% | 91.0% | 87.7% | 95.7% | 93.0% |
+| 0.3 | 97.7% | 81.3% | 88.0% | 68.7% | 91.3% | 76.3% |
+| 0.4 | 85.0% | 60.3% | 34.7% | 41.7% | 80.0% | 51.7% |
+| 0.5 | 1.3% | 38.7% | 2.0% | 14.7% | 6.0% | 36.3% |
+| 0.75 | 0.0% | 0.0% | 0.0% | 0.3% | 0.0% | 0.0% |
+| 1 | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% |
+| 1.5 | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% |
+
+**Pass line: PASS** (the policy, tilt 0, holds the E9-sim-est2 line at psi0 = 0, 0.10 and 0.20; lowest cell 289 of 300).
+**Tolerance: 0.20 rad** with the policy (lowest line cell 289 at 0.20; 244 at 0.30, which is b = 0.05 at 150 ms). By bias,
+b = 0 and 0.01 hold through 0.30 (lowest 293 and 292) and fail at 0.40 (255 and 225); b = 0.05 binds. The gate holds at no
+psi0 (lowest 277 at 0). **Combined (tilt 0.20): tolerance 0.10 rad** (lowest 288 at 0.10, 279 at 0.20).
+
+The cliff is steep: at b = 0 the policy goes from 293 at 0.30 to 255 at 0.40 and 4 at 0.50. At 0.50, b = 0.05 does better
+than b = 0 (116 vs 4): with a random sign per throw, the bias drift takes heading back toward zero in some throws.
+
+Where the failures are, at delays <= 150 ms (crash change against psi0 = 0, over b and delay):
+- Policy: -1 to +2 through psi0 = 1.00, -4 to +1 at 1.50. The added failures are unsettled.
+- Gate: +1 to +4 at 0.50, +18 to +38 at 0.75, +146 to +168 at 1.00, +229 to +273 at 1.50.
+- Combined: +2 to +5 at 0.75, +57 to +72 at 1.00, +215 to +225 at 1.50.
+
+The tilt estimate does not stay put. Tilt-estimate error p95 at 8 s, b = 0, 150 ms, by psi0 = 0 ... 1.50: policy 0.005,
+0.006, 0.010, 0.021, 0.063, 0.169, 0.979, 1.171, 1.097 rad; gate 0.017, 0.034, 0.316, 0.482, 0.931, 1.214, 1.480, 2.063,
+1.995 rad. A heading error that starts with no tilt error ends with one.
+
+**Prediction scored.**
+- Hit: PASS at psi0 <= 0.20. Gate tolerance none. Below 50% at 1.00 and 1.50 (0.0%).
+- Miss: tolerance 0.20, not 0.50. At 0.50 the lowest cell is 4 of 300.
+- Miss: combined tolerance 0.10, not 0.20.
+- Miss, in part: crashes stay within +-2 only for the policy through 1.00. The gate and the combined grid crash.
+- Miss: the policy is below the gate in 2 cells with psi0 <= 0.75 (0.50, b = 0, 150 ms: 4 vs 6; 0.75, b = 0.05,
+  150 ms: 0 vs 1).
+- Miss on mechanism: the physics section said heading does not enter the tilt estimate, so tilt and altitude would not
+  depend on it. They do (the tilt p95 above). The linear analysis put the loss of stability near 0.9 rad; the success cliff
+  is at 0.4-0.5, about half that. I first saw the coupling in a test mutant before the run (M3, a sign flip: a 3 s hover
+  from a tumble at effective psi = -0.5 ended with 0.068 rad of tilt error). The registration was not edited.
