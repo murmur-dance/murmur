@@ -32,6 +32,7 @@ controller and mixer, not the estimator or the hardware.
 | E9-sim-heading | E9-sim-est3 with a release *heading*-estimate error psi0 = 0-1.5 rad instead of tilt (tilt error 0; and 0.20 rad, reported), policy and gate, paired; estimated-attitude, ideal-position sim | success rate; tolerance (largest psi0 that holds) | policy, tilt error 0: >= 95% at every arm delay <= 150 ms, every b <= 0.05, at every psi0 <= 0.20 rad | PASS in sim: tolerance 0.20 rad (lowest cell 289; 244 at 0.30); 0.10 rad with tilt error 0.20 (288; 279 at 0.20); the gate holds at no psi0. A heading error corrupts the tilt estimate; a diagnostic with exact tilt holds through 0.75 rad (`bin/throw_heading`, 4b42e57; `bin/throw_heading_diag`, 6dfc582); #20 |
 | E9-sim-detect | IMU-only release detector D1 (|a| < 0.3 g for 100 ms while held) in place of the arm-delay timer, over the session 05/06 PLACEHOLDER hand model plus a release ramp; IMU-model sim (a, b) and estimated-attitude, ideal-position sim with heading aligned (c) | (a) latency from contact end; (b) false triggers and near misses; (c) throw success | (a) every release detected, max latency <= 125 ms; (b) zero false triggers in 8,100 no-release and 14,400 throw sequences; (c) >= 95% in all 48 throw conditions | (a) PASS: max latency 100 ms (budget 125), none missed; (b) FAIL: 30 false triggers in 8,100 no-release and 44 early fires in 14,400 throws, all early fires at A 1 g, T_w 0.5 s; (c) PASS: lowest 285 of 300 (`bin/throw_detect`, a597540); #23 |
 | E9-sim-detect2 | D2: D1's magnitude run plus a gyro check that the motion is torque-free over the run (detector inertia PLACEHOLDER), same sequences as E9-sim-detect; IMU-model sim (a, b) and estimated-attitude, ideal-position sim with heading aligned (c) | as E9-sim-detect | as E9-sim-detect, with D2 | (a) PASS: D2 latency equals D1's in every throw, max 100 ms, none missed; (b) PASS: 0 false triggers in 8,100 no-release and 0 early fires in 14,400 throws (D1 control: 30 + 44); (c) PASS: lowest 296 of 300. Rests on the PLACEHOLDER hand rotating the drone during its 0 g phase; detector Izz off 10% puts up to 328 of 14,400 latencies past 125 ms (`bin/throw_detect2`, e364015); #23, #25 |
+| E9-sim-detect3 | D3: D2 with any precession rate within +-beta of the detector's accepted (an inertia-ratio band, beta PLACEHOLDER), detector Izz x0.8-x1.2, same sequences as E9-sim-detect2; IMU-model sim | (a) latency; (b) false triggers, at each detector Izz scale | (a) every release detected, max latency <= 125 ms in all 48, at each of Izz x0.8, x0.9, x1.0, x1.1, x1.2; (b) zero false triggers in 8,100 no-release and 14,400 throw sequences at each | registered (session 10), not run |
 | E9 | Hand-throw recovery on hardware | success rate, altitude lost (p50/p95), time to hover | set after sim-vs-bench check | not started |
 | E10 | Show timing | clock offset between drones; LED sync error (camera-timed); trajectory tracking error | clock < 1 ms; LED < 1 frame at 60 fps | not started |
 | E11 | Human-reactive latency | dancer motion -> drone motor command latency, p50/p95 | set after first measurement | not started |
@@ -1174,3 +1175,117 @@ D1's 11 early-fire runs in the base condition cover tau 0.128-0.332 in 3 draws a
 - Rotor angular momentum after release, angular drag, gyro scale and misalignment, vibration, and the lever arm before release
   or in (b).
 - Hardware of any kind. No code here arms a motor.
+
+## E9-sim-detect3 registration (session 10, committed before any E9-sim-detect3 code or run)
+
+**Question (#25).** D2 predicts the gyro with the airframe inertia. In E9-sim-detect2, with the detector's Izz off by 10%,
+nothing was missed, but 120 (x 0.9) and 328 (x 1.1) of 14,400 latencies went past 125 ms (max 194 / 250 ms). micro45's
+inertia is itself a guess. Can D2 be made robust to an inertia-ratio error of at least 10%, IMU only, and still reject the
+hand?
+
+**Domain.** As E9-sim-detect2: (a), (b) IMU-model sim, PLACEHOLDER hand model; (c) estimated-attitude, ideal-position sim,
+heading at release = truth by construction (`heading_aligned`), reported only.
+
+**What an inertia error does.** micro45 is axisymmetric (Ixx = Iyy).
+- Torque-free motion, for any Izz, keeps w_z and |w_xy| constant. w_xy precesses about body z at k w_z, with
+  k = Izz / Ixx - 1 = 0.667.
+- A detector whose Izz is s times the truth predicts k' = 1.667 s - 1, so dk = k' - k = 1.667 (s - 1). That is +-0.167 at
+  +-10%, +-0.333 at +-20% and +-0.5 at +-30%. An isotropic J gives k' = 0 (dk = -0.667).
+- So the error rotates the prediction about body z by dk w_z t, and changes neither w_z nor |w_xy|.
+- Explicit Euler drifts |w_xy| by (k'^2 - k^2) w_z^2 dt^2 / 2 per step, at most 0.02 rad/s over 100 ms.
+- **Session 09's x 1.1 / x 0.9 asymmetry** (unexplained in #25). On the T_r = 20 ms ramp the run starts about 6 samples
+  before contact end, while the hand holds w0 and nothing precesses. The prediction precesses at k' from the start. The
+  angle error after release is (k - k') t - 0.006 k (times w_z).
+  - For k' > k (x 1.1) the two terms add; for k' < k (x 0.9) they partly cancel.
+  - So the excess at x 1.1 should be in the T_r = 20 ms rows.
+  - Testable on the D2 control rows split by T_r (no line).
+
+**The detector D3 (IMU only, every number PLACEHOLDER).** D2, with one change: the comparison.
+- The residual is the distance from the gyro to the nearest point of the arc {R_z(theta) w_p : |theta| <= theta_max}.
+  R_z is a rotation about body z, and theta_max = min(beta |w_p,z| t, pi), where t is the time since the run's first
+  sample.
+  - Nearest point: theta = clamp(atan2((w_p x g)_z, w_p,xy . g_xy), +-theta_max).
+  - That accepts, exactly (not to first order), every precession rate within +-beta of the detector's k' over the run.
+- beta = 0.35 covers |dk| <= 0.333 (Izz +-20% at micro45's ratio) with a 5% slope margin.
+- Everything else is D2's: 0.5 rad/s, 100 samples, a restart on a break, latched, the bias-corrected gyro, and the detector
+  J = micro45's.
+- With beta = 0, D3 does D2's arithmetic exactly; that is a control.
+
+**What the physics suggests.**
+- **Inertia error inside the band (|dk| <= beta): absorbed.** What is left is D2's own residual at the true inertia: noise,
+  and the ramp offset at T_r = 20 ms.
+  - The ramp angle beyond the band is |(k - k') t - 0.006 k| - beta t, at most 0.006 k at the start of the run, at every s
+    in 0.8-1.2. That is 0.13 rad/s at |w_xy| |w_z| = 32, the same as D2 at the true inertia, where D2 had 0 latencies
+    different from D1's.
+  - So at s = 0.8-1.2, D3's latency should be D2's at s = 1.
+- **Outside the band (stress).**
+  - s = 0.7 and 1.3 (|dk| = 0.5): the excess slope is 0.15 |w_xy| |w_z|, close to D2's 0.167 at +-10%. So D3 x 0.7 should
+    look like D2 x 0.9, and D3 x 1.3 like D2 x 1.1, the ramp asymmetry included.
+  - D3 with an isotropic J: excess slope 0.317, like D2 at +-20%.
+  - D2 at s = 0.8 / 1.2: a restart whenever 0.333 |w_xy| |w_z| t passes about 0.5 rad/s within 100 ms. That needs
+    |w|^2 sin(2 phi) > 30 (phi from body z), so |w| > 5.5 rad/s, which is 27% of draws (|w| = 8 (0.5 + 0.5 min(|N|/3, 1))).
+    Each restarted run crosses again at the same time, so it is a miss, not a delay.
+- **What D3 gives up in (b).** D2 rejects the hand in two ways.
+  - (1) The hand changes |w| (the wind-up's spin-up along w, the pump fake's brake).
+  - (2) The hand does not precess, while the prediction precesses at k' |w_xy| |w_z|.
+  - D3 keeps (1) whole. R_z preserves |w_xy| and w_z, so the residual is at least the change in (|w_xy|, w_z), and at
+    least ||g| - |w_p||. At Omega = 0, T_w = 0.5 s, that is at least 8 rad/s^2 x t, past 0.5 rad/s within 62 ms as for D2.
+    Brakes are at least 13 rad/s^2.
+  - D3 gives up (2) up to beta. At s = 1 about half remains, (0.667 - 0.35) / 0.667. At s = 1.2 (k' = 1.0), 65%
+    remains. At s = 0.8 (k' = 0.333 < beta), none does.
+  - So the Omega = 0 and brake cases stay separated by (1).
+  - Omega = 4 is the soft spot, where the wobble can cancel the spin-up in |w|. Over a 100-sample run in the second-half
+    window (tau about 0.6-0.84) at T_w = 0.5 s, the hand's net change is about 0.2 w0 - 1.5 a. Cancelling it needs the
+    wobble axis a within about 20 degrees of w0 (3% of axes) and |w0| of about 7-8 rad/s (about 4% of draws). Over the 11
+    draws on which D1 fires there, that is well under 0.1 expected.
+- **Late spin-up.** Before tau = 0.8, w = 0, so the run's prediction starts at w_p of about 0, the arc is a point, and D3
+  is D2: 7.
+- **Set-down.** There is no rotation: 0.8 g gives 0 fires (longest run 99), 0.9 g gives 300.
+- **Plant asymmetry (stress, after release only).** The true Ixx is 1.1 times micro45's, while the detector stays
+  axisymmetric at the nominal values.
+  - w_z drifts as w_z' = 0.06 w_x w_y: at most 0.19 rad/s over 100 ms at |w| = 8.
+  - w_xy traces an ellipse, with an asymmetric part of at most 0.02 |w_xy| |w_z| t (0.06 rad/s).
+  - The mean precession shifts by dk = -0.08, which D3's band absorbs and D2's does not.
+
+**Unchanged from E9-sim-detect2.** The hand model, sequences, seeds and draw order; the 48 throw conditions and 8,100 no-release
+sequences plus the stress set-downs and the late spin-up; the arming, the 5 ms arm and the 125 ms budget; the pre-release gyro
+(seed 31) and the post-release gyro (`Rng(71)`) for every detector; C1 and C2. The lever-arm rows are dropped.
+
+**Pass lines (D3, beta = 0.35).**
+- (a) At each detector Izz scale s = 0.8, 0.9, 1.0, 1.1 and 1.2 separately: every release is detected after contact end,
+  and the max latency is <= 125 ms in all 48 throw conditions. This includes D2's 120 and 328 over-budget throws at
+  s = 0.9 and 1.1; their D3 latencies are reported by name.
+- (b) At each of those s: zero false triggers in the 8,100 no-release and 14,400 throw sequences.
+- (c) is reported at s = 1 with no line. A detector reaches (c) only through its latency.
+- The stress rows have no line: s = 0.7, 1.3 and isotropic for D3; D2 at s = 0.8 and 1.2; the plant with Ixx x 1.1 for
+  D2 and D3; D2 at s = 0.9 / 1.1 split by T_r.
+
+**Controls (VOID before any D3 row).**
+- C1, C2 and D1 as in E9-sim-detect2.
+- D2 reproduces E9-sim-detect2 (run at e364015):
+  - at s = 1: 0 + 0, latency 100 / 100 / 100 ms over 14,400, (c) sum ok 14,256, lowest 296, crashes 144, late spin-up 7;
+  - at s = 0.9 / 1.1: 0 / 0 missed, 120 / 328 over 125 ms, max 194 / 250 ms;
+  - isotropic: 6,736 missed.
+- D3 with beta = 0 at s = 1 equals D2 on every sequence (pre-release fired_at and max run, post-release latency):
+  0 mismatches.
+
+**Prediction.**
+- (a) **PASS** at all five s. D3's latency equals D2's at s = 1 in all but at most 3 throws per s; max 100 ms; 0 over
+  125 ms. D2's 120 / 328 over-budget throws come in at 100 ms (94-95 at T_r = 20 ms).
+- (b) **PASS** at all five, 0 + 0.
+  - Longest D3 run at A 1 g, T_w 0.5 s: at Omega 0, <= 72 at every s (D2: 64); at Omega 4, <= 95, highest at s = 0.8.
+  - Softest call: A 1 g, T_w 0.5 s, Omega 4, at s = 0.8. Anything that fires will be there, in the same draw for both
+    T_r and the pump fake.
+- (c) at s = 1: equal to D2's (14,256 / 296 / 144).
+- Stress:
+  - late spin-up: 7 at every s;
+  - set-down: 0.8 g gives 0 fires (longest 99), 0.9 g gives 300;
+  - D3 x 0.7: 50-150 over budget; x 1.3: 150-400 over budget; missed <= 10 each;
+  - D3 isotropic: 5-20% missed;
+  - D2 at s = 0.8 / 1.2: 5-20% missed each;
+  - plant Ixx x 1.1: D3 at most 10 over budget in all; D2 at s = 1: 0-100 over budget;
+  - D2 x 1.1's over-budget throws: more at T_r = 20 ms than at T_r = 0. D2 x 0.9's: the reverse. The T_r = 0 counts at
+    x 0.9 and x 1.1 within a factor of 1.5 of each other.
+- Calibration: session 09 missed both stress rows that depended on the hand model's timing and on how restarts cost
+  latency. The soft spots here are Omega 4 at s = 0.8 and the stress ranges, which rest on rough estimates of the spin
+  distribution.
