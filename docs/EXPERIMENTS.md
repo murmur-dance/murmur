@@ -33,7 +33,7 @@ controller and mixer, not the estimator or the hardware.
 | E9-sim-detect | IMU-only release detector D1 (|a| < 0.3 g for 100 ms while held) in place of the arm-delay timer, over the session 05/06 PLACEHOLDER hand model plus a release ramp; IMU-model sim (a, b) and estimated-attitude, ideal-position sim with heading aligned (c) | (a) latency from contact end; (b) false triggers and near misses; (c) throw success | (a) every release detected, max latency <= 125 ms; (b) zero false triggers in 8,100 no-release and 14,400 throw sequences; (c) >= 95% in all 48 throw conditions | (a) PASS: max latency 100 ms (budget 125), none missed; (b) FAIL: 30 false triggers in 8,100 no-release and 44 early fires in 14,400 throws, all early fires at A 1 g, T_w 0.5 s; (c) PASS: lowest 285 of 300 (`bin/throw_detect`, a597540); #23 |
 | E9-sim-detect2 | D2: D1's magnitude run plus a gyro check that the motion is torque-free over the run (detector inertia PLACEHOLDER), same sequences as E9-sim-detect; IMU-model sim (a, b) and estimated-attitude, ideal-position sim with heading aligned (c) | as E9-sim-detect | as E9-sim-detect, with D2 | (a) PASS: D2 latency equals D1's in every throw, max 100 ms, none missed; (b) PASS: 0 false triggers in 8,100 no-release and 0 early fires in 14,400 throws (D1 control: 30 + 44); (c) PASS: lowest 296 of 300. Rests on the PLACEHOLDER hand rotating the drone during its 0 g phase; detector Izz off 10% puts up to 328 of 14,400 latencies past 125 ms (`bin/throw_detect2`, e364015); #23, #25 |
 | E9-sim-detect3 | D3: D2 with any precession rate within +-beta of the detector's accepted (an inertia-ratio band, beta PLACEHOLDER), detector Izz x0.8-x1.2, same sequences as E9-sim-detect2; IMU-model sim | (a) latency; (b) false triggers, at each detector Izz scale | (a) every release detected, max latency <= 125 ms in all 48, at each of Izz x0.8, x0.9, x1.0, x1.1, x1.2; (b) zero false triggers in 8,100 no-release and 14,400 throw sequences at each | (a) PASS at all five: latency 100 / 100 / 100 ms, equal to D2's at the true inertia in every throw, D2's 120 + 328 over-budget throws inside 100 ms; (b) PASS at all five: 0 + 0. Outside the band (Izz x0.7 / x1.3) restarts return (72 / 224 over budget). Rests on the PLACEHOLDER hand changing \|w\| (`bin/throw_detect3`, 06a57d1); #25 |
-| E9-sim-lh | Lighthouse yaw fix (PLACEHOLDER two-station model, 4 photodiodes on top, the hand covering some while held) fused into the Mahony estimator, over the session 08 hand range with a level table; IMU- and Lighthouse-model sim (a), estimated-attitude, ideal-position sim (b) | (a) release heading and tilt error p95; (b) throw success, D3-armed and on the timer | (a) heading p95 <= 0.1 rad and tilt p95 <= 0.2 rad in all 48; (b) >= 95% in all 48, D3-armed and at 50 / 100 / 150 ms | registered (session 11), not run; #29 |
+| E9-sim-lh | Lighthouse yaw fix (PLACEHOLDER two-station model, 4 photodiodes on top, the hand covering some while held) fused into the Mahony estimator, over the session 08 hand range with a level table; IMU- and Lighthouse-model sim (a), estimated-attitude, ideal-position sim (b) | (a) release heading and tilt error p95; (b) throw success, D3-armed and on the timer | (a) heading p95 <= 0.1 rad and tilt p95 <= 0.2 rad in all 48; (b) >= 95% in all 48, D3-armed and at 50 / 100 / 150 ms | run (session 11): (a) PASS, (b) PASS; stress misses at sigma x 4 and rectangle / 3 (both FAIL (a)); #29 |
 | E9 | Hand-throw recovery on hardware | success rate, altitude lost (p50/p95), time to hover | set after sim-vs-bench check | not started |
 | E10 | Show timing | clock offset between drones; LED sync error (camera-timed); trajectory tracking error | clock < 1 ms; LED < 1 frame at 60 fps | not started |
 | E11 | Human-reactive latency | dancer motion -> drone motor command latency, p50/p95 | set after first measurement | not started |
@@ -1568,3 +1568,81 @@ least 3 photodiodes.
 - Calibration:
   - Session 10's counts all landed; sessions 06 and 07 missed on mechanism.
   - The softest calls here are the hand visibility (the 58% rests on a guessed FOV) and the sigma x 4 row.
+
+## E9-sim-lh result (session 11; registration above unchanged)
+
+Run once: `cargo run --release -p murmur-sim --bin throw_lh` at d00a4e4, tree clean, rustc 1.99.1, release, started
+2026-12-04T19:08:36Z, 147 s wall, exit 0. Every hand, IMU, airframe, detector and Lighthouse number is PLACEHOLDER. Position
+is ideal. Controls reproduced before any Lighthouse row:
+- C1 truth = E9-sim: ok 299 / 298 / 293, crash 1 / 2 / 7.
+- C2 both session-06 rows; C5, the Lighthouse paths with both stations off, equal to C2 in tilt, ok and crash.
+- C3 on the session 08 path: D1 14,212 / 285 / 144; D3 at s = 1 14,256 / 296 / 144.
+- C4 all six session-07 policy rows, as registered.
+- C6: 0 mismatches in D1 and D3 (fired_at, longest run) with and without Lighthouse, in every sequence.
+
+**(a) PASS** (IMU- and Lighthouse-model sim). Over the 48 conditions:
+- heading p95 0.032-0.037 rad (p50 0.007-0.011, max 0.057-0.095);
+- tilt p95 0.004-0.018 rad;
+- the calibration accepted 300 of 300 in every condition.
+
+**(b) PASS** (estimated-attitude, ideal-position sim).
+- (b1) D3-armed: 298 ok, 2 crash, 0 early, 0 missed in every condition. Sum 14,304 ok, 96 crash.
+- (b2) timer: ok 299 / 298 / 293 at 50 / 100 / 150 ms (crash 1 / 2 / 7) in every condition. That is C1's truth row.
+- Heading at 8 s: p95 0.006-0.007 rad.
+
+**Reported (no line).**
+- Fixes per throw: 1,000 on the table, 152-162 while held, 769 in flight.
+- Table fixes: median predicted sd 0.0501-0.0512 rad; the RMS of delta minus the true turn is 0.0508-0.0518 rad, a ratio of
+  1.011-1.016.
+- Heading by construction with D3, level-table path: (b1) 14,256 / 297 / 144; (b2) lowest 299 / 297 / 294. Lighthouse minus
+  it is the same in every condition: (b1) +1; (b2) 0 / +1 / -1 at 50 / 100 / 150 ms. It minus C3's D3 row (session 08
+  path), per condition: -1 to +1.
+- Lighthouse off, level-table path: release heading p50 1.140-1.145 rad; (b1) 58-60 of 300; 150 ms 58. Tilt p95, Lighthouse
+  minus off: 0.0000 rad at most.
+
+**Stress rows (no line; all 48 conditions).** Worst heading p95 / conditions failing (a) / (b1) lowest, sum ok, sum crash /
+fixes per throw (table / held / flight) / median predicted table sd.
+
+| row | heading p95 (rad) | fail (a) | (b1) lowest / sum / crash | fixes | sd (rad) |
+|---|---|---|---|---|---|
+| main | 0.037 | 0 | 298 / 14,304 / 96 | 1000 / 156 / 769 | 0.0501-0.0512 |
+| dropout 1, 2, 8 s | = main | 0 | 298 / 14,304 / 96 | | |
+| sigma x 4 | 0.282 | 48 | 297 / 14,308 / 92 | 957 / 84 / 714 | 0.1957-0.1983 |
+| sigma x 20 | 1.942 | 48 | 68 / 3,720 / 374 | 6 / 1 / 6 | 0.2687-0.2714 |
+| rectangle / 3 | 0.210 | 48 | 297 / 14,300 / 100 | 997 / 122 / 766 | 0.1498-0.1520 |
+| rectangle x 2 | 0.021 | 0 | 298 / 14,304 / 96 | 1000 / 156 / 769 | 0.0249-0.0257 |
+| cover f 0 | 0.029 | 0 | 298 / 14,304 / 96 | 1000 / 157 / 769 | |
+| cover f 0.5 | 0.048 | 0 | 298 / 14,304 / 96 | 1000 / 0 / 769 | |
+| cover f 1.0 | 0.048 | 0 | 298 / 14,304 / 96 | 1000 / 0 / 769 | |
+| hold 10 s, f 0.5 | 0.063 | 0 | 298 / 14,304 / 96 | 1000 / 0 / 769 | |
+| hold 30 s, f 0.5 | 0.120 | 48 | 298 / 14,304 / 96 | 1000 / 0 / 769 | |
+| boot heading U(-pi, pi] | 0.037 | 0 | 298 / 14,304 / 96 | 1000 / 156 / 769 | |
+| one station | 0.045 | 0 | 298 / 14,305 / 95 | 500 / 80 / 384 | |
+
+Worst tilt p95 is 0.017-0.018 rad in every row. No row had an early fire or a missed release.
+
+In-flight Lighthouse changed nothing measurable here: dropout 8 s (no Lighthouse in flight) equals main in every printed
+number. The throws already succeed on the release estimate.
+
+**Prediction scored.**
+- Controls: hit, all six.
+- (a) Hit: PASS, heading p95 0.032-0.037 (said 0.03-0.06). Tilt within 0.001 of Lighthouse off: hit (0.0000). That the table
+  lag dominates was not checked.
+- (b) Hit: PASS. (b1) lowest 298 (said >= 290); (b2) 293 at 150 ms (said >= 288), within 1 of heading by construction at each
+  delay (said 3).
+- Reported rows: by construction on the level path within 3 of C3's D3 (-1 to 1), hit. Lighthouse off p50 1.14 rad and 58 of
+  300 (19%) at 150 ms (said 0.9-1.7 rad, 10-30%), hit. Table RMS / predicted sd 1.011-1.016 with sd 0.050-0.051 (said within
+  15%, 0.044-0.057), hit.
+- Stress, hits: f 0.5 (no fixes in the hand, 0.048); f 1.0 equal to f 0.5 in every printed number (bit identity not checked);
+  dropout rows; T_h 10 s (0.063); boot heading (= main); one station (0.045, 298); sigma x 4's (b1) (297).
+- **Miss: sigma x 4.** Worst p95 0.282 rad, FAIL in all 48 (said 0.07-0.11, borderline). The per-fix sd landed (0.196-0.198,
+  said 0.20). The filter's 0.16 x sd would give about 0.03 rad of noise, so the shortfall is not the per-fix scatter.
+- **Miss: rectangle / 3.** 0.210 rad, FAIL in all 48 (said 0.06-0.09). Its per-fix sd landed too (0.150-0.152, said 0.15).
+- **Miss: sigma x 20.** Not identical to Lighthouse off: about 6 table fixes per throw passed both gates, with a median
+  predicted sd of 0.27 rad, not the 1 rad I said every fix would have. (b1) lowest 68, against Lighthouse off's 58-60.
+- **Miss: rectangle x 2.** 0.021 rad (said 0.03-0.05, "the lag dominates"). Main falls to 0.021 when the baseline doubles, so
+  per-fix noise is a larger part of main than I said.
+- **Miss: f 0.** 0.029 rad, 0.008 from main (said within 0.005).
+- **Half miss: T_h 30 s.** 0.120 rad, in the range, but FAIL in all 48, not "some".
+- Calibration: I named sigma x 4 as the softest call; it missed by a factor of 3. The hand-visibility guess (58%) was not
+  measured directly.
