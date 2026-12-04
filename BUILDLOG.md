@@ -111,6 +111,14 @@ Newest at the bottom. Failures stay in.
 - Not yet true: in-hand/throw-motion phase and throw detection unmodeled; position ideal; no vibration or accel bias;
   every IMU and airframe number is a guess. Nothing here has touched hardware.
 
+## 2026-12-03: blog moved to murmur.dance
+
+- The five drafts in `blog/` (posts 00-04) are open PRs in murmur-dance/murmur.dance (#8-#12, unmerged; Scott merges,
+  which publishes). `blog/` removed here; README points at the site. Historical entries above still say `blog/`.
+- CLAUDE.md still names `blog/` (rule text, layout, session-end checklist). The pointer block from murmur.dance
+  `editorial/PROMPTS.md` §1 was requested by the website session; CLAUDE.md is Scott's file, so the change is
+  proposed in the PR, not applied.
+
 ## 2026-12-03 (session 03): release-estimate tolerance (#8), E9-sim-est3 passes, tolerance 0.20 rad
 
 - Same session as 02, launched in the repo root, now on main (67c46a5 after #6 and #9 merged). Work relayed from Scott by

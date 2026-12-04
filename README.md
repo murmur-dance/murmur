@@ -2,7 +2,8 @@
 
 Indoor micro-drone ecosystem built from COTS parts and 3D-printed frames, with a from-scratch flight
 controller, indoor localization and swarm coordination. This is a learning project, documented in
-public, warts included: see `BUILDLOG.md` and `blog/`.
+public, warts included: see `BUILDLOG.md` and the blog at [murmur.dance](https://murmur.dance)
+(source: [murmur-dance/murmur.dance](https://github.com/murmur-dance/murmur.dance)).
 
 ## Layout
 
@@ -14,7 +15,6 @@ public, warts included: see `BUILDLOG.md` and `blog/`.
 | `BUILDLOG.md` | Dated engineering log. Failures stay in. |
 | `CLAUDE.md`, `.claude/`, `scripts/hooks/` | Claude Code practices, settings and the acceptance-test guard. |
 | `docs/KICKOFF-01.md` | First Claude Code session prompt. |
-| `blog/` | Draft blog posts. |
 
 ## Run
 
@@ -34,7 +34,8 @@ IMU numbers. No position estimator, no hardware, no radio yet. The sim numbers s
 mixer are sane, that the estimator's plain accelerometer gate fails the throw-recovery pass line (#1),
 and that a throw-mode accelerometer policy passes it with up to 0.2 rad of release tilt error (#13). They say
 nothing about flight until E1 runs on hardware.
-Architecture and plan: `drone-ecosystem-architecture.md` in the Claude project.
+The architecture and plan document is not public yet; experiments and their pass lines are in
+[`docs/EXPERIMENTS.md`](docs/EXPERIMENTS.md).
 
 ## License
 

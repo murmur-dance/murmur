@@ -1,7 +1,7 @@
 # CLAUDE.md: standing practices for murmur (murmur.dance)
 
 Owner: Scott Friedman. License: Apache-2.0, "Copyright 2026 Scott Friedman" (never MIT). Public repo, warts included:
-failures, misses and wrong turns go in `BUILDLOG.md` and the blog drafts, not around them.
+failures, misses and wrong turns go in `BUILDLOG.md` and the blog, not around them.
 
 ## Read first, every session
 1. Tail of `BUILDLOG.md` (state, open items), `docs/EXPERIMENTS.md` (pass lines + status), then this file.
@@ -47,9 +47,17 @@ failures, misses and wrong turns go in `BUILDLOG.md` and the blog drafts, not ar
 ## Layout
 `crates/core` no_std flight logic (same code in sim and firmware) · `crates/sim` simulator + acceptance tests ·
 `docs/EXPERIMENTS.md` experiments and pass lines · `docs/sessions/NN.md` one-page session reports · `BUILDLOG.md`
-dated log · `blog/` warts-and-all drafts · `scripts/hooks/guard-tests.sh` the test guard.
+dated log · `scripts/hooks/guard-tests.sh` the test guard.
+
+## Blog posts
+murmur.dance (repo murmur-dance/murmur.dance), not this repo, owns the blog.
+1. Read https://github.com/murmur-dance/murmur.dance/blob/main/editorial/AUTHOR_BRIEF.md. It sets the voice
+   (first person, signed by Scott, warts included), the ten required sections and the 2,000-word prose cap.
+2. In a throwaway clone of murmur.dance (never a shared working tree), branch `blog-<short-slug>`, copy
+   `editorial/_template.md` to `content/blog/<YYYY-MM-DD>-<short-slug>.md`, and run `scripts/check-posts.sh`.
+3. Open a PR against murmur-dance/murmur.dance titled `blog: <title>`. Do not merge it; Scott reviews and merges.
 
 ## Session end checklist
 Tests + clippy + `cargo build -p murmur-core --target thumbv7em-none-eabihf` green; `BUILDLOG.md` entry; one-page
-`docs/sessions/NN.md` (state, numbers with provenance, forecast scored, what is NOT shown, next); blog draft updated
-if there was a finding; tree clean.
+`docs/sessions/NN.md` (state, numbers with provenance, forecast scored, what is NOT shown, next); blog post opened
+as a PR against murmur.dance (editorial/PROMPTS.md §2) if there was a finding; tree clean.
