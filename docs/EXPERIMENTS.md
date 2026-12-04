@@ -28,7 +28,7 @@ controller and mixer, not the estimator or the hardware.
 | E9-sim-cal C | E9-sim-est2 throws flown after the calibration, b = 0.05, 0.2, 0.2 z-only; estimated-attitude, ideal-position sim | as E9-sim-est | >= 95% at every arm delay <= 150 ms, each b | PASS in sim: 99.7 / 99.3 / 97.7% at each b (= E9-sim); uncalibrated 0.2 z-only 0.0%; #15, #2 |
 | E9-sim-hand a | Release tilt-estimate error from a PLACEHOLDER hand wind-up, current estimator (magnitude gate before release), swept over 24 hand conditions x b = 0, 0.05; IMU-model sim, PLACEHOLDER hand model | release tilt error p95 per condition | <= 0.20 rad (#13 spec) in every condition | FAIL in sim, PLACEHOLDER hand model: 4 of 48 conditions above 0.20 (all T_w 0.5 s, A 1 g), worst p95 0.253 rad (`bin/hand_throw`, d8b7558); #17 |
 | E9-sim-hand b | Same, with a pre-release (held) policy: innovation gate from the start of the wind-up; then the E9-sim-est2 throw end to end; estimated-attitude, ideal-position sim, PLACEHOLDER hand model | release error p95; throw success | release p95 <= 0.20 rad and >= 95% at every arm delay <= 150 ms, in every condition | PASS in sim, PLACEHOLDER hand model: worst release p95 0.032 rad; 99.7 / 99.3 / 97.7% at 50 / 100 / 150 ms in all 48 conditions (d8b7558); #17 |
-| E9-sim-trigger | E9-sim-hand (b) with the held policy entered by an onboard trigger (accepted stillness calibration) instead of by fiat, through table, pick-up, a hold of T_h = 0-30 s and the wind-up; estimated-attitude, ideal-position sim, PLACEHOLDER hand model | release tilt error p95; throw success | release p95 <= 0.20 rad and >= 95% at every arm delay <= 150 ms, in every one of 32 conditions | registered (session 06), not run; #19 |
+| E9-sim-trigger | E9-sim-hand (b) with the held policy entered by an onboard trigger (accepted stillness calibration) instead of by fiat, through table, pick-up, a hold of T_h = 0-30 s and the wind-up; estimated-attitude, ideal-position sim, PLACEHOLDER hand model | release tilt error p95; throw success | release p95 <= 0.20 rad and >= 95% at every arm delay <= 150 ms, in every one of 32 conditions | FAIL in sim, PLACEHOLDER hand model: release tilt passes (worst p95 0.163 rad) but 12.0-25.0% success at 150 ms in all 32; an unregistered diagnostic puts the failure on heading (yaw) error, not tilt (`bin/held_trigger`, be0e22a); #19, #2 |
 | E9 | Hand-throw recovery on hardware | success rate, altitude lost (p50/p95), time to hover | set after sim-vs-bench check | not started |
 | E10 | Show timing | clock offset between drones; LED sync error (camera-timed); trajectory tracking error | clock < 1 ms; LED < 1 frame at 60 fps | not started |
 | E11 | Human-reactive latency | dancer motion -> drone motor command latency, p50/p95 | set after first measurement | not started |
@@ -648,3 +648,92 @@ Axes and directions come from `Rng(53)`, the off-estimate axis from `Rng(59)`. F
   | 30 s | > 1 rad | 0.08-0.17 rad |
 
 - Softest call: that sway does not drag the estimate (no creep), and that e0 = 0.10 converges rather than locks out.
+
+## E9-sim-trigger result (session 06; registration above unchanged)
+
+Run once: `cargo run --release --bin held_trigger` at be0e22a (code 5b8d5b8, plus one test strengthened in be0e22a), tree
+clean, rustc 1.99.1 (rustup stable), release, started 2026-12-04T00:57:30Z, 14.0 s wall. Every hand, IMU and airframe
+parameter is PLACEHOLDER.
+
+Controls reproduced:
+- truth = E9-sim: ok 299 / 298 / 293, crash 1 / 2 / 7;
+- from-state = E9-sim-est2 at b = 0 and 0.05;
+- the E9-sim-hand (b) row: release 0.019 / 0.030 / 0.045 rad, ok 299 / 298 / 293.
+
+Calibration accepted 300 / 300 in every condition, and the tilt error at entry was 0.000 rad (p95).
+
+**Pass line: FAIL, end to end; the release part passes.**
+- Release tilt error p95 is at most 0.163 rad across the 32 main conditions:
+  - tremor holds: 0.005-0.041 rad;
+  - sway holds (T_h > 0): 0.052-0.163 rad.
+- Every one of the 32 conditions is below 95% at every arm delay. Success is 36-75 of 300 at 150 ms (12.0-25.0%).
+- Domains: release error is IMU-model sim, PLACEHOLDER hand model. End to end is estimated-attitude, ideal-position sim, PLACEHOLDER hand model.
+
+**Diagnostic, not registered** (`bin/held_trigger_diag`, e503a76, clean; written after the run). Six main conditions were
+re-flown with the same draws. Its as-run counts equal the registered rows. In each, the yaw part of the estimate error at
+release, and the success when the release truth is turned about vertical to the estimate's heading (estimator untouched, so the
+remaining error is pure tilt):
+
+| condition | heading error p50 / p95 | success at 150 ms, heading aligned |
+|---|---|---|
+| cal, T_h 0 | 0.940 / 1.928 rad | 295 / 300 |
+| spec, T_h 30 s | 1.675 / 3.055 rad | 292 / 300 |
+
+The other four conditions fall between these. Aligned success is 292-299 at every delay, against 36-75 as run.
+
+The cause: there is no heading reference. On the table, the bias component along body up (0.2 rad/s total) is unobservable
+from gravity and integrates into heading for 10 s before calibration. After calibration, the residual's vertical component keeps
+integrating through the hold. Ideal position is given in the true world frame, so a heading error rotates the position loop.
+E9-sim-hand (b) never showed this: its hand phase was 0.5 s and started from the true attitude. The #13 release spec (0.2 rad)
+is a tilt spec. Heading at release was never measured, and it is the binding constraint here.
+
+**Stress rows (no line).**
+
+| condition | release tilt p95 | success at 150 ms |
+|---|---|---|
+| late start f = 0.25, A = 0.25 / 1 g | 0.061 / 0.142 rad | |
+| late start f = 0.5, A = 0.25 / 1 g | 0.152 / 0.259 rad (A = 1 above the spec) | |
+| already off e0 = 0.05 / 0.10 / 0.15 / 0.20, T_h = 0 | 0.047 / 0.084 / 0.154 / 0.204 rad | |
+| already off, same e0, T_h = 10 s | 0.016 / 0.016 / 0.178 / 0.228 rad | |
+| gyro-only hold, cal residual, T_h 2 / 10 / 30 s | 0.017 / 0.034 / 0.098 rad | not flown |
+| gyro-only hold, spec residual, T_h 2 / 10 / 30 s | 0.134 / 0.528 / 1.516 rad | not flown |
+
+- Already off: entries at 0.10 rad or less converge; 0.15 and 0.20 lock out. The admitted fraction of the hold was 0.17 at 0.15
+  and 0.00 at 0.20.
+- Throw success in the late and off rows is low as well (53-67 at 150 ms), with the same heading confound.
+
+**Prediction scored.**
+
+| Prediction | Observed | Score |
+|---|---|---|
+| Main grid PASS | FAIL (end to end) | miss |
+| Release p95 <= 0.05 in all 32 | tremor yes; sway up to 0.163 | miss |
+| T_h = 30 within 0.01 of T_h = 2 | tremor yes; sway cal 0.053 → 0.099 | miss for sway |
+| 299 / 298 / 293 ok in all 32 | 36-75 | large miss |
+| Calibration 300 / 300 | 300 / 300 | hit |
+| Late, f = 0.25 | A = 0.25 0.061 (outside 0.03-0.06); A = 1 0.142 (outside 0.04-0.09) | miss |
+| Late, f = 0.5 | A = 0.25 0.152 (outside 0.08-0.12); A = 1 0.259 (outside 0.12-0.18) | miss |
+| Late, >= 95% at 150 ms | 53-57 | miss |
+| Already off, T_h 0, e0 + 0-0.03 | 0.047, 0.084 (below e0), 0.154, 0.204 | 2 hits, 2 misses |
+| Already off, T_h 10 | <= 0.05, <= 0.05, 0.12-0.18, 0.20-0.23 all as predicted | hit (4 of 4) |
+| Gyro-only hold | all in range except spec T_h 2 s (0.134, above 0.08-0.13) | 5 hits, 1 miss |
+
+The two soft calls: e0 = 0.10 converging was a hit. No sway creep was a miss. The held gate admits sway readings selectively:
+those on the side the estimate already leans toward are admitted more, so the estimate is pulled toward the edge of the
+0.1 rad cone (a hypothesis, not tested).
+
+**Probes, before the run.**
+- Thirteen code mutants against the tests only. The first batch of my harness reported nothing usable: zsh does not word-split
+  an unquoted `$T`, so cargo ran no tests. I fixed it and made it report the suite count.
+- Ten were killed on the first valid pass. S2 (hold rotation sign), S8 (no pick-up lift) and S9 (no sway) survived. I
+  strengthened my new test with a per-step attitude/rate check and the accelerations (be0e22a), and all three are killed now.
+- The per-step check first used `quat_angle`, whose f32 `acos` cannot resolve below about 7e-4 rad. It now uses component distance.
+- The binary's void probe exits 2 with no trigger rows. It was filtered to control lines, so no result was seen.
+- The pass-line branch probe ran after this result. A mutant with the success threshold lowered to 10% prints PASS, so both branches are reachable.
+
+**What this does not show.**
+- Real hands: every motion is a guess.
+- Whether a real system would have this heading problem. That depends on the position system and its frame, which is not
+  modeled. A heading reset at calibration would not fix it unless the position frame is also defined at calibration.
+- The heading tolerance at release, which was never measured.
+- Position is ideal, and nothing here has touched hardware.

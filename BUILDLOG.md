@@ -187,3 +187,32 @@ Newest at the bottom. Failures stay in.
   - Scott then asked directly, and all four merged with merge commits (final main 7f4a94a, CI 10/10).
   - Conflicts were appended BUILDLOG / EXPERIMENTS text only, resolved by merging main into each branch in session order.
   - This branch also got three `lib.rs` hunks, all additions, all kept. `hand_throw` output was unchanged at 53d80f0.
+
+## 2026-12-03 (session 06): IMU-only held-mode trigger; tilt holds, the throw line fails on heading
+
+- #19, relayed from Scott by murmur-dance-be. The branch was stacked on #18; Scott then had #18 merged (b469311), so the PR
+  targets main.
+- Registered before code (76ce3de). Trigger T1, IMU only:
+  - Held mode begins when the stillness calibration accepts.
+  - At that moment the bias is subtracted and the estimator's bias estimate is reset (attitude kept).
+  - Phases: 10 s on the table, then the session-04 pick-up, a 0-30 s hold (tremor or sway), then the session-05 wind-up.
+  - Plus late-start, already-off and gyro-only stress rows, and the drift bound 0.1 / |r| (17.9 s and 2.0 s).
+  - Triggers needing a new input are noted on #19 for Scott and not built.
+- Code (5b8d5b8): `HeldTrigger` in core; `prerelease_path` and `prerelease_phase` in sim; `bin/held_trigger`.
+- Probes:
+  - My harness first ran no tests at all: zsh does not word-split an unquoted `$T`. Fixed, and it now reports the suite count.
+  - 10 of 13 mutants killed. Hold sign, pick-up lift and sway survived. I strengthened my new test (be0e22a); all killed.
+  - The binary's void probe was filtered to control lines; the pass-line probe ran after the run.
+  - Nothing showed me a result early this time.
+- Result, run once at be0e22a, clean: **FAIL.**
+  - Release tilt is inside the spec everywhere: worst p95 0.163 rad, tremor holds at most 0.041.
+  - But throws succeed only 36-75 of 300 at 150 ms in all 32 conditions.
+- Unregistered diagnostic (e503a76): the heading error at release is 0.94-1.68 rad at p50. With heading aligned, 292-299 / 300.
+  The pre-release interval integrates unobservable bias into heading, and the #13 spec only covers tilt. Filed #20; commented
+  on #2.
+- Prediction: the main-grid PASS was a large miss (heading never entered my reasoning). Other misses:
+  - sway creep (up to 0.163 rad);
+  - every late-start value;
+  - two of the four T_h = 0 already-off values.
+  Hits: the already-off lockout threshold, the gyro-only bound, and calibration 300 / 300.
+- Not yet true: a heading source; a measured heading tolerance; real hand motion; a position system and its frame; hardware.
