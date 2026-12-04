@@ -164,3 +164,20 @@ fn a_gyro_only_hold_drifts_at_the_residual() {
     assert!(blind.hold_admit == 0.0 && (blind.tilt_err - 0.5).abs() < 0.05, "blind {} {}", blind.tilt_err, blind.hold_admit);
     assert!(seeing.hold_admit > 0.99 && seeing.tilt_err < 0.03, "seeing {} {}", seeing.tilt_err, seeing.hold_admit);
 }
+
+#[test]
+fn heading_alignment_removes_only_the_twist_about_vertical() {
+    // Diagnostic helper (unregistered). Fails if the aligned state keeps a heading error, changes the tilt error, or
+    // reports the wrong heading angle.
+    let q = Quat { w: 0.3, x: -0.7, y: 0.5, z: 0.4 }.normalized();
+    let yaw = Quat { w: (0.6f32).cos(), x: 0.0, y: 0.0, z: (0.6f32).sin() }; // 1.2 rad about world z
+    let est = tilt_error(V3::new(0.6, 0.8, 0.0), 0.1).hamilton(yaw.hamilton(q));
+    let s = State { p: V3::new(0.0, 0.0, 2.0), v: V3::new(1.0, 2.0, 0.5), q, w: V3::new(1.0, 0.0, 0.0), thrust: [0.0; 4] };
+    let (a, ang) = heading_aligned(&s, est);
+    assert!((ang - 1.2).abs() < 0.01, "heading removed {ang}");
+    let up = V3::new(0.0, 0.0, 1.0);
+    let tilt = |x: Quat, y: Quat| x.rotate_inv(up).dot(y.rotate_inv(up)).clamp(-1.0, 1.0).acos();
+    assert!((tilt(est, a.q) - tilt(est, q)).abs() < 2e-3, "tilt error changed");
+    assert!(quat_angle(est, a.q) < 0.1 + 2e-3, "heading left: {}", quat_angle(est, a.q));
+    assert!((a.v.norm() - s.v.norm()).abs() < 1e-5 && (a.v.z - s.v.z).abs() < 1e-5 && a.p.z == 2.0);
+}

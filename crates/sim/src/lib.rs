@@ -731,3 +731,14 @@ pub fn prerelease_phase(
         hold_admit: if path.hold.is_empty() { 0.0 } else { hold_used as f32 / path.hold.len() as f32 },
     }
 }
+
+/// Diagnostic only (session 06, unregistered): the release state turned about world vertical so that its heading matches
+/// the attitude estimate `est`. Attitude, velocity and position are rotated by the same twist; the body rate is
+/// unchanged; the remaining estimate error is pure tilt. Returns the state and the heading error removed, rad.
+/// Flying from it, with the estimator untouched, shows what a correct heading would have given.
+pub fn heading_aligned(s: &State, est: Quat) -> (State, f32) {
+    let d = est.hamilton(s.q.conj());
+    let twist = Quat { w: d.w, x: 0.0, y: 0.0, z: d.z }.normalized();
+    let angle = 2.0 * d.z.abs().atan2(d.w.abs());
+    (State { p: twist.rotate(s.p), v: twist.rotate(s.v), q: twist.hamilton(s.q).normalized(), w: s.w, thrust: s.thrust }, angle)
+}
