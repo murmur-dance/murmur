@@ -31,6 +31,7 @@ controller and mixer, not the estimator or the hardware.
 | E9-sim-trigger | E9-sim-hand (b) with the held policy entered by an onboard trigger (accepted stillness calibration) instead of by fiat, through table, pick-up, a hold of T_h = 0-30 s and the wind-up; estimated-attitude, ideal-position sim, PLACEHOLDER hand model | release tilt error p95; throw success | release p95 <= 0.20 rad and >= 95% at every arm delay <= 150 ms, in every one of 32 conditions | FAIL in sim, PLACEHOLDER hand model: release tilt passes (worst p95 0.163 rad) but 12.0-24.0% success at 150 ms in all 32; an unregistered diagnostic puts the failure on heading (yaw) error, not tilt (`bin/held_trigger`, be0e22a); #19, #2 |
 | E9-sim-heading | E9-sim-est3 with a release *heading*-estimate error psi0 = 0-1.5 rad instead of tilt (tilt error 0; and 0.20 rad, reported), policy and gate, paired; estimated-attitude, ideal-position sim | success rate; tolerance (largest psi0 that holds) | policy, tilt error 0: >= 95% at every arm delay <= 150 ms, every b <= 0.05, at every psi0 <= 0.20 rad | PASS in sim: tolerance 0.20 rad (lowest cell 289; 244 at 0.30); 0.10 rad with tilt error 0.20 (288; 279 at 0.20); the gate holds at no psi0. A heading error corrupts the tilt estimate; a diagnostic with exact tilt holds through 0.75 rad (`bin/throw_heading`, 4b42e57; `bin/throw_heading_diag`, 6dfc582); #20 |
 | E9-sim-detect | IMU-only release detector D1 (|a| < 0.3 g for 100 ms while held) in place of the arm-delay timer, over the session 05/06 PLACEHOLDER hand model plus a release ramp; IMU-model sim (a, b) and estimated-attitude, ideal-position sim with heading aligned (c) | (a) latency from contact end; (b) false triggers and near misses; (c) throw success | (a) every release detected, max latency <= 125 ms; (b) zero false triggers in 8,100 no-release and 14,400 throw sequences; (c) >= 95% in all 48 throw conditions | (a) PASS: max latency 100 ms (budget 125), none missed; (b) FAIL: 30 false triggers in 8,100 no-release and 44 early fires in 14,400 throws, all early fires at A 1 g, T_w 0.5 s; (c) PASS: lowest 285 of 300 (`bin/throw_detect`, a597540); #23 |
+| E9-sim-detect2 | D2: D1's magnitude run plus a gyro check that the motion is torque-free over the run (detector inertia PLACEHOLDER), same sequences as E9-sim-detect; IMU-model sim (a, b) and estimated-attitude, ideal-position sim with heading aligned (c) | as E9-sim-detect | as E9-sim-detect, with D2 | registered (session 09), not run |
 | E9 | Hand-throw recovery on hardware | success rate, altitude lost (p50/p95), time to hover | set after sim-vs-bench check | not started |
 | E10 | Show timing | clock offset between drones; LED sync error (camera-timed); trajectory tracking error | clock < 1 ms; LED < 1 frame at 60 fps | not started |
 | E11 | Human-reactive latency | dancer motion -> drone motor command latency, p50/p95 | set after first measurement | not started |
@@ -998,3 +999,103 @@ the 100 ms timer with true attitude. Crashes were 2-4 per condition.
 - Miss in detail: I put the T_w >= 0.3 extras on downward pushes and upward brakes. Only the brake fired; no throw's push did.
 - (c): PASS, a hit, and the lowest conditions are where I said. But I put the margin at about 10 throws, and it was 0 and 1.
   The soft call held by one throw.
+
+## E9-sim-detect2 registration (session 09, committed before any E9-sim-detect2 code or run)
+
+**Question (#23, way out 1).** D1 cannot tell free fall from a hand that accelerates the drone downward at about 1 g:
+E9-sim-detect (b) failed with 30 no-release fires and 44 early fires. Free flight with the motors off is torque-free and a
+hand is not. Does adding a gyro test of that (D2) remove the false triggers without costing latency or the throw line? IMU
+only. A new input (grip, button: way out 3 on #23) stays Scott's call.
+
+**Domain.** As E9-sim-detect. (a), (b): IMU-model sim, PLACEHOLDER hand model. (c): estimated-attitude, ideal-position sim,
+PLACEHOLDER hand model, heading at release = truth by construction (`heading_aligned`).
+
+**The detector D2 (IMU only, every number PLACEHOLDER).** D1's magnitude run with a torque-free check on the gyro over the
+same run.
+- Inputs per 1 kHz sample: armed (held mode, as D1), the accelerometer, and the bias-corrected gyro (raw minus the calibrated
+  bias, the gyro the estimator uses).
+- A sample with |accel| >= 0.3 g, or not armed, resets the run (as D1).
+- The first sample of a run sets the prediction w_p = gyro. Each later sample first steps w_p as a torque-free rigid body,
+  w_p <- w_p - dt J^-1 (w_p x J w_p) (explicit Euler, dt = 1 ms, the step the sim plant takes), then compares. If
+  |gyro - w_p| < 0.5 rad/s, the run continues. Otherwise the run restarts at this sample (w_p = gyro, run = 1).
+- It fires when the run reaches 100 samples, and latches.
+- Detector inertia J = diag(2.4e-5, 2.4e-5, 4.0e-5) kg m^2, micro45's, so in sim the model matches the plant exactly.
+  PLACEHOLDER twice over: the plant's inertia is itself a guess.
+- By construction, D2 fires only on a sample where D1's run is at least 100. So D2 cannot fire in a sequence where D1 does
+  not, and it is never earlier than D1 in the same run.
+
+**What the physics suggests.**
+- **What a hand looks like.** With the motors off, J w' + w x J w = 0 (the sim has no angular drag). A hand changes that by
+  tau_hand = J (w' - w'_tf). The detector sees it as the gyro leaving the torque-free path, by about |w' - w'_tf| t after t.
+  At the 0.5 rad/s threshold that takes 62 ms at 8 rad/s^2 and 100 ms at 5.
+  - micro45 is axisymmetric (Ixx = Iyy). Torque-free motion keeps w_z constant, and w_xy precesses at k w_z, with
+    k = (Izz - Ixx) / Ixx = 0.667. w'_tf is perpendicular to w, with magnitude at most k |w|^2 / 2: 21 rad/s^2 at
+    8 rad/s, 6.8 at 4.5.
+  - The PLACEHOLDER wind-up spins the drone up linearly: w = w0 tau + Omega a sin(pi tau), so
+    w' = (w0 + pi Omega cos(pi tau) a) / T_w. At Omega = 0, w' = w0 / T_w lies along w and w'_tf is perpendicular, so
+    |w' - w'_tf| >= |w0| / T_w >= 8 rad/s^2 at T_w = 0.5 s (every |w0| >= 4 rad/s). The residual passes 0.5 rad/s within
+    62 ms of any start, so no 100-sample run survives. All 22 Omega = 0 early fires go, and so do their 11 pump fakes.
+  - Pump-fake brake: w = w0 (1 - tau), so w' = -w0 / T_b along w, at least 13 rad/s^2 at T_b = 0.3 s. The 8 brake fires go.
+  - At Omega = 4 rad/s, the wobble's w' along a (up to 25 rad/s^2 at T_w 0.5) can cancel the spin-up along a. That needs a
+    nearly anti-parallel to w0, around tau* with cos(pi tau*) = |w0| / (4 pi). The A = 1 g swing's near-0 g phase is
+    tau of about 0.12-0.38. tau* falls inside it only for |w0| of about 5.5 rad/s or more, and the perpendicular part keeps
+    the residual under 0.5 only within about 20 degrees of anti-parallel. About 26% of spins are that fast and about 3% of
+    axes that close: roughly 0.8% of draws, or about 0.1 of the 11 draws on which D1 fires. Those draws are shared by both
+    throw T_r and the pump fake.
+  - **Not separable at all:** a hand that accelerates the drone without changing its rotation. w = 0, or any torque-free
+    spin, is free flight to a gyro. The set-down has no rotation, so the a_d = 0.9 g stress row should still fire 300 of 300.
+    Whether D2 helps therefore rests on the PLACEHOLDER hand spinning the drone up during its near-0 g phase. New stress row
+    (no line), **late spin-up**: the A = 1 g, T_w = 0.5 s, Omega = 0 wind-up with the spin-up moved into its last 0.1 s
+    (w = 0 before tau = 0.8, then linear to w0), at T_r = 0. Its accelerometer magnitude stream is identical, so D1 fires on
+    the same 11 draws, and D2 should too.
+- **Noise.** Gyro white noise is 0.05 rad/s per axis per sample. The residual is the difference of two noisy samples (start
+  and now): sigma 0.071 per axis, typically 0.11 rad/s in norm. 0.5 rad/s is 7 sigma per axis, so free fall restarts by noise
+  at about 1e-6 per sample. On the release ramp (T_r = 20 ms) the run starts about 6 samples before contact end, while the hand
+  holds w = w0 (not torque-free). That offset is at most w'_tf x 6 ms <= 0.13 rad/s. So D2's latency should equal D1's.
+- **Inertia.** In sim J is exact. For an axisymmetric body only k matters. A detector k off by dk gives a residual of about
+  |w_xy| |w_z| dk t <= |w|^2 dk t / 2.
+  - Izz off by 10% (dk = 0.167): at most 0.53 rad/s at 100 ms for |w| = 8 rad/s in the worst direction, and 0.17 at 4.5.
+  - An isotropic detector J (no gyroscopic term, dk = 0.667): the residual exceeds 0.5 rad/s at 100 ms when
+    |w|^2 sin(2 phi) > 15, with phi the spin's angle from body z. That is 25% of directions at 4 rad/s and 51% at 4.5, and
+    those releases restart every window and are missed.
+  - Stress rows (no line), through the same sequences: detector Izz x 0.9, Izz x 1.1, and J isotropic (2.4e-5 per axis).
+- **Lever arm.** A real board's IMU is not at the centre of mass, but the sim's stays there for every registered row.
+  - An IMU at r reads f_cg + w' x r + w x (w x r). The gyro is unaffected (rigid body).
+  - In free fall f_cg is about 0, so the accelerometer reads at most (|w'| + |w|^2) |r|: at 8 rad/s, 0.85 m/s^2 at
+    r = 10 mm and 2.55 m/s^2 at 30 mm, against D1's and D2's 2.94 m/s^2.
+  - Stress rows (no line), after release only: r = 10 and 30 mm in a random body direction per throw (`Rng(73)`), for D1 and
+    D2, from the released state.
+  - Not modeled in the hand, where the wobble takes |w| to about 12 rad/s (1.4 m/s^2 of centripetal at 10 mm), and not in (b).
+
+**Unchanged from E9-sim-detect.** The hand model, sequences, seeds and draw order; the 48 throw conditions and the 8,100 +
+stress no-release sequences; the arming, the 5 ms arm and the 125 ms budget; `heading_aligned` for (c); C1 and C2. New seeds:
+D2's gyro after release, `Rng(71)` (0.05 rad/s white noise plus the calibration residual), and lever-arm directions, `Rng(73)`.
+Before release, D2 reads the pre-release gyro stream (seed 31), the same one the estimator reads.
+
+**Pass lines (as E9-sim-detect, with D2 in place of D1).**
+- (a) Every release is detected after contact end, and D2's max latency is <= 125 ms in all 48 throw conditions.
+- (b) Zero D2 false triggers in the 8,100 no-release and 14,400 throw sequences.
+- (c) >= 95% success in every one of the 48 throw conditions, with D2 setting the arm time.
+- The stress rows have no line.
+
+**Controls (VOID before any D2 row).**
+- C1 and C2 as in session 08.
+- D1, run in the same binary on the same sequences, reproduces session 08 (run at a597540; rerun identical at 832b6e3):
+  - (b): 30 false triggers in 8,100, 44 early fires in 14,400, 42 no-release near misses;
+  - (a): latency p50 / p95 / max 100 / 100 / 100 ms over 14,356 detected releases;
+  - (c): 14,212 successes over the 48 conditions (lowest 285), 144 crashes.
+
+**Prediction.**
+- (a) **PASS.** D2's latency equals D1's for every detected throw except at most 3 of 14,400 (noise restarts). Max 100 ms.
+- (b) **PASS**, 0 + 0. The Omega = 0 and brake fires go by the bound above. Softest call: A 1 g, T_w 0.5 s, Omega 4 rad/s,
+  where an anti-parallel wobble can hide the spin-up. I expect 0 there. Anything that does fire will be there, in the same
+  draws for both T_r and the pump fake.
+- (c) **PASS.** Every condition >= 290. A 1 g, T_w 0.5 s rises from 285-286 to >= 294. Every other condition equals D1's.
+- Stress:
+  - set-down: 0.8 g, 0 fires (max run <= 99); 0.9 g, 300 fires;
+  - late spin-up: D2 early fires = D1's 11, within 1;
+  - Izz x 0.9 and x 1.1: at most 3 missed per condition, and the rest have max latency <= 125 ms;
+  - isotropic J: 20-50% of throws missed;
+  - lever arm: at 10 mm, every latency equals r = 0's; at 30 mm, at most 2 per condition delayed past 100 ms or missed.
+- Calibration: sessions 03 and 07 were optimistic by 1.5-2.5x on tolerances; session 08's counts fell inside their ranges.
+  The soft spots here are the Omega = 4 cancellation estimate and the isotropic range.
