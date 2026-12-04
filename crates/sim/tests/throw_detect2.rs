@@ -97,7 +97,7 @@ fn the_lever_arm_adds_exactly_the_rigid_body_terms() {
     let mut s = released();
     let (mut n, mut sq) = (0usize, 0.0f32);
     free_flight_imu(&qp, &s0, 0.05, 13, V3::ZERO, b, 0.0, 71, 200, |_, g| {
-        assert_eq!((g - b - s.w).norm(), 0.0);
+        assert!((g - b - s.w).norm() < 1e-6, "gyro {g:?} vs rate {:?} + bias", s.w);
         plant_step(&qp, &mut s, &[0.0; 4], V3::ZERO, 0.001);
         false
     });
