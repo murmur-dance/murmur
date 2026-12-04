@@ -1,13 +1,13 @@
 //! Figure generator for the posts (#32): `fig --list`, `fig <name> <outdir>`, `fig all <outdir>`. Writes
 //! `<outdir>/<name>.svg` and `<name>.md` (the table view: every plotted value) and prints the provenance line. Exit 2 on
 //! bad arguments, 1 if a figure cannot be built from the record (fail closed).
-use murmur_sim::fig::{build, Prov, DEFS, MORE};
+use murmur_sim::fig::{all_defs, build, Prov};
 use std::{env, fs, path::Path, process::exit};
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.first().map(|a| a == "--list").unwrap_or(false) {
-        for d in DEFS.iter().chain(MORE.iter()) {
+        for d in all_defs() {
             println!("{:<22} {}", d.name, d.about);
         }
         return;
@@ -18,7 +18,7 @@ fn main() {
     };
     println!("fig | {}", murmur_sim::provenance::line());
     let prov = Prov::from_git();
-    let names: Vec<&str> = if name == "all" { DEFS.iter().chain(MORE.iter()).map(|d| d.name).collect() } else { vec![name.as_str()] };
+    let names: Vec<&str> = if name == "all" { all_defs().map(|d| d.name).collect() } else { vec![name.as_str()] };
     if fs::create_dir_all(out).is_err() {
         eprintln!("cannot create {out}");
         exit(2);
