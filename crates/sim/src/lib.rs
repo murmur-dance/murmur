@@ -201,6 +201,9 @@ fn vec_angle(a: V3, b: V3) -> f32 {
 pub enum Attitude {
     /// True attitude and true rate + gyro noise (ideal-state sim; E1-sim, E9-sim).
     Truth,
+    /// DIAGNOSTIC (E9-sim-heading, session 07, not registered): the true attitude seen through a fixed world-frame
+    /// error, `err * q_true`, and the true rate + gyro noise. No estimator. With `err = Quat::IDENTITY` it is `Truth`.
+    TruthRotated { err: Quat },
     /// `murmur-core` Mahony estimator fed by the IMU model, initialized to the true attitude at t = 0
     /// with zero bias estimate (estimated-attitude, ideal-position sim; E9-sim-est).
     Estimated { imu: ImuParams, gains: MahonyGains },
@@ -285,7 +288,7 @@ pub fn simulate(
     let mut rate = RateController::new(V3::new(25.0, 25.0, 12.0), V3::new(20.0, 20.0, 5.0));
     let mut rng = Rng::new(sc.seed);
     let mut est = match attitude {
-        Attitude::Truth => None,
+        Attitude::Truth | Attitude::TruthRotated { .. } => None,
         Attitude::Estimated { imu, gains } => {
             Some((Mahony::new(gains, s.q), imu, Rng::new(imu.accel_seed), Gate::Magnitude))
         }
@@ -306,6 +309,7 @@ pub fn simulate(
             Some((start, imu, Rng::new(imu.accel_seed), Gate::Throw(policy)))
         }
     };
+    let fixed_err = if let Attitude::TruthRotated { err } = attitude { err } else { Quat::IDENTITY };
     let mut target = AttitudeTarget { q_des: Quat::IDENTITY, thrust: qp.af.mass * GRAVITY };
     let mut last_sat = false;
     let mut trace = Vec::new();
@@ -318,7 +322,7 @@ pub fn simulate(
         let p_des = (sc.setpoint)(t);
         let gyro_noise = V3::new(rng.gauss(), rng.gauss(), rng.gauss()) * sc.gyro_noise;
         let (q_fb, rate_fb) = match est.as_mut() {
-            None => (s.q, s.w + gyro_noise),
+            None => (fixed_err.hamilton(s.q), s.w + gyro_noise),
             Some((m, imu, arng, gate)) => {
                 let gyro = s.w + imu.gyro_bias + gyro_noise;
                 let an = V3::new(arng.gauss(), arng.gauss(), arng.gauss()) * imu.accel_noise;
