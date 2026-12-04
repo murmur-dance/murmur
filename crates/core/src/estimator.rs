@@ -13,6 +13,7 @@
 //! `ThrowAccelPolicy` adds a throw-mode decision on top of the gate; `Mahony::update` itself is unchanged.
 
 use crate::control::GRAVITY;
+use crate::gyrocal::CalOutcome;
 use crate::math::{Quat, V3};
 
 #[derive(Clone, Copy, Debug)]
@@ -136,5 +137,58 @@ impl ThrowAccelPolicy {
     /// decided here; the sim applies it from the start of the modeled wind-up.
     pub fn admit_held(&self, m: &Mahony, accel: V3) -> bool {
         m.accel_admitted(accel) && m.accel_innovation(accel) <= self.max_innovation
+    }
+}
+
+/// Pre-release accelerometer mode (E9-sim-trigger, #19, registered in docs/EXPERIMENTS.md before this code existed).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PreRelease {
+    /// No accepted calibration yet: the magnitude gate decides.
+    Waiting,
+    /// A calibration was accepted: `ThrowAccelPolicy::admit_held` decides until release.
+    Held,
+}
+
+/// The IMU-only trigger for held mode: an accepted stillness calibration (`GyroCal`) starts it. At that moment the
+/// calibrated bias is taken for every later gyro reading and the estimator's own bias estimate is reset (attitude kept),
+/// so the bias is not removed twice. Later calibrations are ignored. Release hands over to the throw-mode policy
+/// (`ThrowAccelPolicy::admit`), outside this type.
+#[derive(Clone, Copy, Debug)]
+pub struct HeldTrigger {
+    pub policy: ThrowAccelPolicy,
+    state: PreRelease,
+    gyro_bias: V3,
+}
+
+impl HeldTrigger {
+    pub fn new(policy: ThrowAccelPolicy) -> Self {
+        HeldTrigger { policy, state: PreRelease::Waiting, gyro_bias: V3::ZERO }
+    }
+    pub fn state(&self) -> PreRelease {
+        self.state
+    }
+    /// Gyro bias to subtract from every reading, rad/s: the accepted calibration's estimate, zero before.
+    pub fn gyro_bias(&self) -> V3 {
+        self.gyro_bias
+    }
+    /// A calibration window finished with `outcome`. If it was accepted while waiting: take its bias, reset `m`'s bias
+    /// estimate (attitude kept) and enter held mode. Returns whether held mode began.
+    pub fn on_calibration(&mut self, outcome: CalOutcome, m: &mut Mahony) -> bool {
+        match (self.state, outcome) {
+            (PreRelease::Waiting, CalOutcome::Bias(b)) => {
+                self.gyro_bias = b;
+                *m = Mahony::new(m.g, m.q());
+                self.state = PreRelease::Held;
+                true
+            }
+            _ => false,
+        }
+    }
+    /// Whether to use this accelerometer reading before release: magnitude gate while waiting, held policy after.
+    pub fn admit(&self, m: &Mahony, accel: V3) -> bool {
+        match self.state {
+            PreRelease::Waiting => m.accel_admitted(accel),
+            PreRelease::Held => self.policy.admit_held(m, accel),
+        }
     }
 }
