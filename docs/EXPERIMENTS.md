@@ -684,7 +684,7 @@ The other four conditions fall between these. Aligned success is 292-299 at ever
 The cause: there is no heading reference. On the table, the bias component along body up (0.2 rad/s total) is unobservable
 from gravity and integrates into heading for 10 s before calibration. After calibration, the residual's vertical component keeps
 integrating through the hold. Ideal position is given in the true world frame, so a heading error rotates the position loop.
-E9-sim-hand (b) never showed this: its hand phase was 0.5 s and started from the true attitude. The #13 release spec (0.2 rad)
+E9-sim-hand (b) never showed this: its hand phase was at most 0.5 s (T_w = 0.15-0.5 s) and started from the true attitude. The #13 release spec (0.2 rad)
 is a tilt spec. Heading at release was never given a spec or a measurement, and it is the binding constraint here. The
 mechanism itself was not new: E9-sim-est (session 01) found that a z-axis bias collapses throws through yaw drift (#2), and
 E9-sim-cal (session 04) measured 0.0% with an uncalibrated yaw-only bias. My prediction did not apply either.
