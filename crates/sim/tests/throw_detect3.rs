@@ -1,5 +1,6 @@
 //! E9-sim-detect3 plumbing (session 10, new file, #25): D3 before and after release, and the asymmetric plant used by the
 //! plant-asymmetry stress row. Closed-form or still motion; no PLACEHOLDER hand result (that is `bin/throw_detect3`).
+use murmur_core::control::GRAVITY;
 use murmur_core::detect::{DetectParams, TorqueParams, D3_K_TOL};
 use murmur_core::estimator::{HeldTrigger, MahonyGains, ThrowAccelPolicy};
 use murmur_core::math::{Quat, V3};
@@ -91,5 +92,25 @@ fn the_asymmetric_plant_moves_w_z_and_the_axisymmetric_one_does_not() {
         } else {
             assert!(drift < 1e-4, "axisymmetric w_z drift {drift}");
         }
+    }
+}
+
+#[test]
+fn d3_is_armed_only_in_held_mode_before_release() {
+    // 300 samples with no contact force and a constant spin. With 10 s on the table first, the calibration arms D2 and
+    // D3 and both fire on the fall. With no table time the trigger never reaches held mode, and neither may start a run.
+    let g = MahonyGains::default();
+    let trig = || HeldTrigger::new(ThrowAccelPolicy::default());
+    let imu = ImuParams { gyro_bias: V3::new(0.12, -0.14, 0.06).normalized() * 0.2, accel_noise: 0.05, accel_seed: 37 };
+    for table in [10_000usize, 0] {
+        let q = q0();
+        let mut p = PreReleasePath { samples: vec![HandSample { q, w: V3::ZERO, a: V3::ZERO }; 10_000], dt: 0.001, q_release: q, table_end: table, hold: 10_000..10_000, wind_start: 10_000 };
+        append_forward(&mut p, q, 300, |_, _| (V3::new(5.0, 0.0, 0.0), V3::new(0.0, 0.0, -GRAVITY)));
+        let mut d2 = [Detect2Trace::new(DetectParams::default(), TorqueParams::default())];
+        let mut d3 = [Detect3Trace::new(DetectParams::default(), TorqueParams::default(), D3_K_TOL)];
+        prerelease_detect3(&p, &imu, 0.05, 31, g, trig(), PreReleaseRun::default(), &mut [], &mut d2, &mut d3);
+        let want = if table > 0 { (Some(10_099), 100) } else { (None, 0) };
+        assert_eq!((d2[0].fired_at, d2[0].max_run), want, "D2, table {table}");
+        assert_eq!((d3[0].fired_at, d3[0].max_run), want, "D3, table {table}");
     }
 }
