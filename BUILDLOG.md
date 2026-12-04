@@ -182,3 +182,8 @@ Newest at the bottom. Failures stay in.
 - Prediction: the pass and fail calls and 7 more hit. Misses: the T_w 0.5 range, bias corruption (2.3x), and A, my flagged soft
   call. A is first order and non-monotonic: worst at 1 g, best at 2 g, where most of the push is outside the gate.
 - Not yet true: real hand motion, an onboard trigger for the held policy, pick-up and carry, vibration, position, hardware.
+- Merges (#11, #10, #14, #16):
+  - Requested via murmur-dance-be. My permission classifier refused the first; I did not work around it.
+  - Scott then asked directly, and all four merged with merge commits (final main 7f4a94a, CI 10/10).
+  - Conflicts were appended BUILDLOG / EXPERIMENTS text only, resolved by merging main into each branch in session order.
+  - This branch also got three `lib.rs` hunks, all additions, all kept. `hand_throw` output was unchanged at 53d80f0.
