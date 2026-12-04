@@ -363,5 +363,8 @@ Newest at the bottom. Failures stay in.
   D2, and the detector needs the inertia ratio to better than 10% (#25). Way out 3 (a new input) stays Scott's call.
 - PR wart: the body's own disclaimer, "does not close #23", parsed as a closing keyword (`closingIssuesReferences` = 1).
   Reworded and rechecked: 0.
+- Correction (2026-12-04, found while writing the sessions 08-09 post): the late spin-up diagnosis said that 7 of the 11
+  runs had no rotation in them. 4 did. 3 caught 6-12 ms of the spin-up and D2 still fired; the 4 that caught 14-20 ms did
+  not. I had read "fired" as "no rotation". Fixed in EXPERIMENTS and docs/sessions/09.md, and noted on #23.
 - Not yet true: real hands, real inertia, rotor momentum after release, lever arm before release, vibration, hardware. No code
   here arms a motor.

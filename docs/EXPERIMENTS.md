@@ -1149,8 +1149,10 @@ D1's 11 early-fire runs in the base condition cover tau 0.128-0.332 in 3 draws a
 - In the late path the spin-up starts at tau 0.8 (40-80 rad/s^2 over the last 0.1 s), inside those second-half windows. D2
   still fired on every run that reached 100 samples by tau 0.824, and on none that needed tau 0.828-0.840 (D2's longest run
   88-96).
-- So, of the 11: 7 had no rotation through their 100 samples, and D2 fired on all 7. The other 4 had the spin-up inside the
-  window, and D2 separated them.
+- So, of the 11: 4 runs (the 3 first-half ones and the one ending at tau 0.798) had no rotation in them, and D2 fired on
+  all 4. 3 caught 6-12 ms of the spin-up (ending at tau 0.812-0.824, 500 samples per wind-up), still under 0.5 rad/s, and
+  D2 fired. The 4 that caught 14-20 ms restarted, and D2 separated them. (Corrected while writing the sessions 08-09
+  post: this first said that 7 had no rotation.)
 
 **Prediction scored.**
 - (a) Hit. PASS, latency equal to D1's in all but 0 (I allowed 3), max 100 ms.
@@ -1167,7 +1169,7 @@ D1's 11 early-fire runs in the base condition cover tau 0.128-0.332 in 3 draws a
 
 **What this does NOT show.**
 - That a real hand rotates the drone during a near-0 g phase. D2's (b) pass rests on the PLACEHOLDER hand doing so. A hand
-  that pushes down without turning the drone (set-down 0.9 g; 7 of the late spin-up's 11) fires D2 exactly as it fires D1.
+  that pushes down without turning the drone (set-down 0.9 g; the late spin-up's 4 runs with no rotation in them) fires D2 exactly as it fires D1.
 - A real inertia. In sim the detector's J is the plant's. A 10% error delays 0.8-2.3% of releases past budget (#25).
 - Rotor angular momentum after release, angular drag, gyro scale and misalignment, vibration, and the lever arm before release
   or in (b).
