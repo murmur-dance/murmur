@@ -22,6 +22,7 @@ controller and mixer, not the estimator or the hardware.
 | E9-sim-est b=0.2 | same, gyro bias 0.2 rad/s (stress: an uncalibrated gyro) | same | none (informational: locates the cliff) | 46.7 / 44.0 / 42.3 / 41.0 / 26.7% at 50-300 ms; #2 |
 | E9-sim-est2 | E9-sim-est with a throw-mode accelerometer policy (innovation gate in the throw window) instead of the magnitude gate alone; estimated-attitude, ideal-position sim; b = 0, 0.01, 0.05 | as E9-sim-est | >= 95% at every arm delay <= 150 ms, every b <= 0.05 | PASS in sim: 99.7 / 99.3 / 97.7% at 50 / 100 / 150 ms for each of b = 0, 0.01, 0.05 (`bin/throw_est2`, 33bb4b4); #1 |
 | E9-sim-est2 b=0.2 | same, b = 0.2 rad/s | same | none (informational) | 39.0 / 38.3 / 38.3 / 37.0 / 25.7% at 50-300 ms, worse than the gate; #2 |
+| E9-sim-est3 | E9-sim-est2 with the release attitude estimate off by a pure tilt error e0 = 0-0.5 rad (throw-mode policy and plain gate, paired); estimated-attitude, ideal-position sim | as E9-sim-est, plus tolerance = largest e0 at which the line holds | E9-sim-est2 line (>= 95% at every delay <= 150 ms, every b <= 0.05) holds with the policy at every e0 <= 0.10 rad | PASS in sim (`bin/throw_est3`, 265a1d6). Tolerance 0.20 rad with the policy (150 ms: 96.3% at 0.20, 69.0-73.3% at 0.30, 0% at 0.50); none with the gate; #8 |
 | E9 | Hand-throw recovery on hardware | success rate, altitude lost (p50/p95), time to hover | set after sim-vs-bench check | not started |
 | E10 | Show timing | clock offset between drones; LED sync error (camera-timed); trajectory tracking error | clock < 1 ms; LED < 1 frame at 60 fps | not started |
 | E11 | Human-reactive latency | dancer motion -> drone motor command latency, p50/p95 | set after first measurement | not started |
@@ -174,3 +175,103 @@ the gate shuts. This adds weight to the bias spec (|b| <= 0.05 at throw time, #2
 (exact / +0.3); crashes and p50 altitude lost unchanged; peak error p95 < 0.10 rad; b = 0.2 within +-10 points of the
 E9-sim-est row (-1.0 to -7.7). Miss: bad admissions < 1% at b <= 0.05; b = 0.05 at 50 ms was 1.14% (14 of 15 cells under 1%).
 Not predicted: b = 0.2 is worse, not about the same. Failure mode (b), post-window gate admissions, cost nothing measurable.
+
+## E9-sim-est3 registration (session 03, committed before any E9-sim-est3 code or run)
+
+**Question (#8).** E9-sim-est2 passed with the estimator started at the *true* attitude at release, and its policy
+trusts the estimate. On hardware the release estimate comes out of the throw motion. How large a tilt error in the
+release estimate can the throw-mode policy absorb before the E9-sim-est2 pass line fails, and is it more or less
+tolerant than the plain magnitude gate?
+
+**Domain.** estimated-attitude, ideal-position sim, as E9-sim-est and E9-sim-est2.
+
+**Unchanged.** Protocol, seeds (IC 42, gyro noise 11, accel noise 13, bias direction 7), IMU model (PLACEHOLDER),
+Mahony gains and gate, `ThrowAccelPolicy::default()` (0.10 rad, 2.0 s). Neither the estimator nor the policy is changed.
+
+**Conditions.** Release tilt error e0 = 0, 0.05, 0.10, 0.15, 0.20, 0.30, 0.50 rad. The initial estimate is the true
+attitude rotated by e0 about a horizontal *world* axis, q_est = R(axis, e0) * q_true: estimated and true "up" differ by
+exactly e0, with no rotation about vertical (no heading error; yaw is #2). Axis direction random per throw from a new
+`Rng(17)`, the same 300 axes at every e0, b, delay and estimator (paired). Gyro bias b = 0, 0.01, 0.05 rad/s (b = 0.2 is
+already known bad and is left out). Two estimators per cell: the policy and the plain gate. Delays 50-300 ms.
+
+**Controls (the run is VOID if any fails, checked before any e0 > 0 row runs).** In the same binary: truth reproduces
+E9-sim; at e0 = 0, through the new initial-error code path, the policy reproduces E9-sim-est2 and the gate reproduces
+E9-sim-est (ok and crash counts, b = 0, 0.01, 0.05, 5 delays).
+
+**Pass line.** With the policy, >= 95% success at every arm delay <= 150 ms, for every b <= 0.05, at every e0 <= 0.10 rad.
+Why 0.10: it is the policy's own innovation threshold, and a rough hand-throw number lands there too. A 0.5 g horizontal
+hand acceleration gives |a| = 1.12 g, inside the 0.15 g gate, pointing 0.46 rad off true up; at Kp = 2 that drags the
+estimate about 0.09 rad in 0.1 s. Reported with it: **tolerance**, the largest e0 in the grid at which the line holds
+and holds at every smaller e0, for the policy and for the gate.
+
+**What the physics suggests.** After arming, the controller levels the *estimate*, so the airframe ends up truly tilted
+by about e0 and accelerates sideways at g tan(e0). The accelerometer then reads thrust along body z and agrees with the
+estimate: no information. Only when the position loop has tilted the estimate by about e0 to stop the drift is the
+airframe truly level. The accelerometer then disagrees with the estimate by e0, and the policy admits that only if e0 <= 0.10.
+Above that it locks out until the window closes at arm + 2 s. Meanwhile the position loop holds a standing offset of
+about g tan(e0) / kp_xy (0.37 m at 0.15 rad, 0.76 m at 0.3), outside the 0.3 m integrator zone. After the window the
+magnitude gate corrects the error (time constant about 0.5 s) and the drone flies back. Settling is scored at 6-8 s, so
+lockout should cost time, not success, while g tan(e0) is below max_accel_xy = 4 m/s^2 (e0 < 0.39 rad). At 0.5 rad
+(5.4 m/s^2) the position loop cannot hold against the error during the window, and the drone drifts.
+
+**Prediction.**
+- Policy: **PASS** at e0 <= 0.10. Tolerance 0.30 rad: the line holds through 0.30 and fails at 0.50.
+- Gate: tolerance "none" (it already fails at e0 = 0). The policy is at or above the gate at every e0 <= 0.30, b <= 0.05,
+  delay <= 150 ms.
+- Failures added by e0 are unsettled, not crashes. Crashes are within +-2 of e0 = 0 per cell for e0 <= 0.30, and p50
+  altitude lost rises by <= 0.05 m.
+- At e0 = 0.50 the policy is below 90% at 150 ms.
+- Calibration: session 01 missed 5 of 10, all optimistic; session 02 missed 1 of 7. The softest prediction is that 0.30 holds.
+
+## E9-sim-est3 result (session 03; registration above unchanged)
+
+Domain: estimated-attitude, ideal-position sim. `cargo run --release -p murmur-sim --bin throw_est3`, sha 265a1d6, tree
+clean, rustc 1.99.1, 300 throws per cell, run once (73 s). All three controls reproduced (truth = E9-sim; at e0 = 0 the
+policy = E9-sim-est2 and the gate = E9-sim-est, ok and crash counts, 3 b x 5 delays).
+
+Success at 150 ms arm delay (b = 0.01 is within 0.7 points of b = 0 in every cell):
+
+| e0 (rad) | policy b=0 | policy b=0.05 | gate b=0 | gate b=0.05 | policy tilt err p95 at 8 s (b=0) | gate tilt err p95 at 8 s (b=0) |
+|---|---|---|---|---|---|---|
+| 0 | 97.7% | 97.7% | 93.3% | 92.3% | 0.005 rad | 0.017 rad |
+| 0.05 | 97.7% | 97.7% | 93.7% | 93.3% | 0.004 | 0.015 |
+| 0.10 | 97.7% | 97.7% | 93.7% | 92.3% | 0.006 | 0.020 |
+| 0.15 | 97.3% | 96.7% | 89.7% | 88.3% | 0.008 | 0.393 |
+| 0.20 | 96.3% | 96.3% | 83.3% | 83.3% | 0.009 | 0.456 |
+| 0.30 | 73.3% | 69.0% | 63.7% | 62.7% | 0.428 | 0.680 |
+| 0.50 | 0.0% | 0.0% | 3.7% | 4.0% | 1.949 | 2.729 |
+
+**Pass line: PASS** (the policy holds the E9-sim-est2 line at e0 = 0, 0.05 and 0.10; lowest cell 97.7%). **Tolerance: 0.20 rad**
+with the policy (holds at every e0 <= 0.20, lowest cell 96.3%); fails at 0.30 (50 ms: 82.0-87.0%). The gate holds at no e0.
+The policy is at or above the gate in every cell with e0 <= 0.30. At 0.50 the gate is ahead (12.3% vs 0% at 50 ms) and both
+diverge: the tilt-estimate error at 8 s reaches p95 1.9-2.7 rad, and crashes at 150 ms rise from 7 to 38-70.
+
+Where the added failures are (policy, b = 0, 150 ms): 0.20 rad, 3 unsettled and 1 extra crash; 0.30 rad, 72 unsettled and 1
+extra crash. At 200-300 ms crashes rise by up to 3 (e0 = 0.20) and 9 (0.30, b = 0.05). p50 altitude lost at 150 ms moves at
+most +0.03 m for e0 <= 0.30 (0.83 to 0.86 m).
+
+**Prediction scored.** Hit: PASS at e0 <= 0.10; gate tolerance none; policy at or above the gate at every e0 <= 0.30; added
+failures are unsettled, not crashes, at delays <= 150 ms; p50 altitude lost <= +0.05 m; at 0.50 the policy is below 90%.
+Miss: tolerance was 0.20, not 0.30 (0.30 gives 69.0-73.3% at 150 ms). Miss: crashes stay within +-2 only at delays <= 150 ms
+(+3 and +9 at 200-300 ms). Miss on mechanism: the physics section said lockout costs time, not success, while
+g tan(e0) < 4 m/s^2, and that the magnitude gate corrects the error after the window. At 0.30 (2.9 m/s^2) the tilt error at 8 s
+is p95 0.43 rad, larger than it started. With the gate the error grows past e0 from 0.15 up. The 0.50 collapse (divergence
+and crashes, not drift) was not predicted.
+
+**Attribution (diagnostic, not registered, `throw_est3 --diag`, sha d53c9b8, clean).** Same throws, b = 0, 150 ms, run for
+20 s instead of 8. The 6-8 s column reproduces the registered cells.
+
+| e0 | estimator | ok at 6-8 s | ok at 18-20 s | crashes by 20 s (by 8 s) | tilt err p95 at 20 s |
+|---|---|---|---|---|---|
+| 0.20 | policy | 289 | 291 | 8 (8) | 0.000 rad |
+| 0.20 | gate | 250 | 265 | 27 (8) | 2.127 |
+| 0.30 | policy | 220 | 262 | 20 (8) | 0.939 |
+| 0.30 | gate | 191 | 208 | 62 (13) | 2.754 |
+| 0.50 | policy | 0 | 0 | 300 (38) | 2.601 |
+| 0.50 | gate | 11 | 28 | 238 (67) | 2.978 |
+
+Large release errors are not just slow. Some throws settle later, and a share diverge: the tilt estimate runs off to
+2-3 rad and the drone crashes after the 8 s window. This is consistent with the coupling the physics section left out. The
+accelerometer only says "up" once the position loop has stopped the drone accelerating. The position loop is limited
+(max_accel_xy 4 m/s^2, max_tilt 0.52 rad), and once it saturates the gate's corrections chase body z instead of up. Not
+proven: no per-throw trace was inspected.
