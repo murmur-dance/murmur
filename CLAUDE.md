@@ -59,5 +59,5 @@ murmur.dance (repo murmur-dance/murmur.dance), not this repo, owns the blog.
 
 ## Session end checklist
 Tests + clippy + `cargo build -p murmur-core --target thumbv7em-none-eabihf` green; `BUILDLOG.md` entry; one-page
-`docs/sessions/NN.md` (state, numbers with provenance, forecast scored, what is NOT shown, next); blog post opened
-as a PR against murmur.dance (editorial/PROMPTS.md §2) if there was a finding; tree clean.
+`docs/sessions/NN.md` (state, numbers with provenance, forecast scored, what is NOT shown, next); open or extend
+the arc's post PR in murmur.dance (editorial/PROMPTS.md §2) when an arc reaches a result; tree clean.
