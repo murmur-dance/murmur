@@ -55,8 +55,8 @@ fn wind_up_starts_at_rest_and_ends_at_the_release_state() {
 
 #[test]
 fn held_still_every_policy_stays_put() {
-    // No hand motion, no bias: every policy ends at the truth. Fails if the hand-phase specific force is wrong
-    // (e.g. gravity sign or frame), which would tilt the magnitude-gate estimate at once.
+    // No hand motion, no bias: every policy ends at the truth and both accelerometer policies use the reading.
+    // Fails if the hand-phase specific force is wrong (gravity sign or frame).
     let h = HandParams { duration: 0.5, swing: 0.0, wobble: 0.0, swing_dir: V3::new(1.0, 0.0, 0.0), wobble_axis: V3::new(0.0, 0.0, 1.0) };
     let q0 = Quat { w: 0.9, x: 0.3, y: -0.2, z: 0.1 }.normalized();
     let path = hand_path(&h, q0, V3::ZERO, V3::ZERO);
@@ -64,8 +64,13 @@ fn held_still_every_policy_stays_put() {
         let o = hand_phase(&path, &imu(V3::ZERO, 37), 0.05, 31, MahonyGains::default(), pol);
         assert!(o.tilt_err < 0.01, "{pol:?}: {}", o.tilt_err);
     }
-    let o = hand_phase(&path, &imu(V3::ZERO, 37), 0.05, 31, MahonyGains::default(), HandPolicy::Magnitude);
-    assert!(o.admit_frac > 0.99, "magnitude gate rejects a still reading: {}", o.admit_frac);
+    // Both accelerometer policies must use a still reading. Mahony's cross-product correction is zero for an
+    // antiparallel reading, so a gravity-sign error leaves the estimate in place (session-05 probe M8 survived the
+    // check above); the held policy's innovation check sees it as PI and rejects every sample.
+    for pol in [HandPolicy::Magnitude, HandPolicy::Held(ThrowAccelPolicy::default())] {
+        let o = hand_phase(&path, &imu(V3::ZERO, 37), 0.05, 31, MahonyGains::default(), pol);
+        assert!(o.admit_frac > 0.99, "{pol:?} rejects a still reading: {}", o.admit_frac);
+    }
 }
 
 #[test]
