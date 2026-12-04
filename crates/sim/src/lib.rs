@@ -8,6 +8,7 @@ use murmur_core::control::*;
 use murmur_core::detect::{torque_free_step, DetectParams, ReleaseDetector, TorqueBandDetector, TorqueFreeDetector, TorqueParams};
 use murmur_core::estimator::{HeldTrigger, Mahony, MahonyGains, PreRelease, ThrowAccelPolicy};
 use murmur_core::failsafe::{evaluate, Action, Inputs, Limits};
+use murmur_core::lighthouse::{fuse, wrap, yaw_fix, FixParams, Receiver, Station, Sweep, MAX_SENSORS};
 use murmur_core::math::{Quat, V3};
 use murmur_core::mixer::*;
 
@@ -62,6 +63,10 @@ impl Rng {
             s += self.next();
         }
         s - 6.0
+    }
+    /// Uniform in [0, 1) (E9-sim-lh). A separate method: drawing it does not change any `gauss` stream.
+    pub fn uniform(&mut self) -> f32 {
+        self.next()
     }
 }
 
@@ -222,6 +227,10 @@ pub enum Attitude {
     /// included) instead of the true attitude with zero bias: the state left by a hand phase (E9-sim-hand).
     /// With `start = Mahony::new(gains, s0.q)` it is `EstimatedThrowPolicy` exactly.
     EstimatedFromState { imu: ImuParams, policy: ThrowAccelPolicy, start: Mahony },
+    /// As `EstimatedFromState`, plus Lighthouse yaw fixes (E9-sim-lh, session 11) from sweeps of `lh` at the true
+    /// position and attitude, none for the first `dropout` s (from release). Each station sweeps when
+    /// k % period == offset (k the 1 ms step). With both stations off it is `EstimatedFromState` exactly.
+    EstimatedFromStateLh { imu: ImuParams, policy: ThrowAccelPolicy, start: Mahony, lh: LhSim, dropout: f32 },
 }
 
 /// A pure tilt error of `e0` rad about the horizontal world axis (`axis.x`, `axis.y`, 0): applied in the world frame
@@ -270,6 +279,10 @@ pub struct EstStats {
     /// Fraction of steps in [arm_delay, arm_delay + 1 s) where the accelerometer was admitted although its
     /// direction was more than 0.1 rad from true "up" (thrust passing the gate as gravity).
     pub bad_admit_frac: f32,
+    /// Heading part of the end error (`heading_aligned`'s angle), rad.
+    pub heading_err_end: f32,
+    /// Lighthouse fixes accepted in flight (`Attitude::EstimatedFromStateLh`).
+    pub lh_fixes: u32,
 }
 
 /// The simulation loop shared by every scenario. With `Attitude::Truth` it is the E9-sim loop: the
@@ -306,10 +319,11 @@ pub fn simulate(
             };
             Some((Mahony::new(gains, estimate_start(init_err, s.q)), imu, Rng::new(imu.accel_seed), gate))
         }
-        Attitude::EstimatedFromState { imu, policy, start } => {
+        Attitude::EstimatedFromState { imu, policy, start } | Attitude::EstimatedFromStateLh { imu, policy, start, .. } => {
             Some((start, imu, Rng::new(imu.accel_seed), Gate::Throw(policy)))
         }
     };
+    let mut lh_f = if let Attitude::EstimatedFromStateLh { lh, dropout, .. } = attitude { Some((lh, Rng::new(lh.seed), dropout)) } else { None };
     let fixed_err = if let Attitude::TruthRotated { err } = attitude { err } else { Quat::IDENTITY };
     let mut target = AttitudeTarget { q_des: Quat::IDENTITY, thrust: qp.af.mass * GRAVITY };
     let mut last_sat = false;
@@ -325,6 +339,19 @@ pub fn simulate(
         let (q_fb, rate_fb) = match est.as_mut() {
             None => (fixed_err.hamilton(s.q), s.w + gyro_noise),
             Some((m, imu, arng, gate)) => {
+                if let Some((lh, lrng, dropout)) = lh_f.as_mut() {
+                    if t >= *dropout {
+                        for j in 0..2 {
+                            if lh.on[j] && k % lh.period == lh.offset[j] {
+                                let sw = lh_sweep(lh, j, s.p, s.q, &[false; MAX_SENSORS], lrng);
+                                if let Some(f) = yaw_fix(&lh.stations[j], &lh.rx, &sw, m.q(), s.p, &lh.fix) {
+                                    fuse(m, &f, &lh.fix);
+                                    stats.lh_fixes += 1;
+                                }
+                            }
+                        }
+                    }
+                }
                 let gyro = s.w + imu.gyro_bias + gyro_noise;
                 let an = V3::new(arng.gauss(), arng.gauss(), arng.gauss()) * imu.accel_noise;
                 let accel = specific_force(qp, &s, (sc.disturbance)(t)) + an;
@@ -381,6 +408,7 @@ pub fn simulate(
         stats.err_end = quat_angle(m.q(), s.q);
         stats.tilt_err_end = vec_angle(m.q().rotate_inv(V3::new(0.0, 0.0, 1.0)), s.q.rotate_inv(V3::new(0.0, 0.0, 1.0)));
         stats.bad_admit_frac = if win_n > 0 { bad_n as f32 / win_n as f32 } else { 0.0 };
+        stats.heading_err_end = heading_aligned(&s, m.q()).1;
     }
     (Report { trace, killed }, stats)
 }
@@ -703,7 +731,7 @@ pub fn prerelease_phase(
     trigger: HeldTrigger,
     run: PreReleaseRun,
 ) -> PreReleaseOutcome {
-    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, &mut [], &mut [], &mut [])
+    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, &mut [], &mut [], &mut [], None, &mut LhStats::default())
 }
 
 /// A release detector run alongside the pre-release estimator (E9-sim-detect, session 08).
@@ -735,7 +763,7 @@ pub fn prerelease_detect(
     run: PreReleaseRun,
     dets: &mut [DetectTrace],
 ) -> PreReleaseOutcome {
-    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, dets, &mut [], &mut [])
+    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, dets, &mut [], &mut [], None, &mut LhStats::default())
 }
 
 /// D2 (E9-sim-detect2, session 09) run alongside the pre-release estimator, as `DetectTrace` for D1.
@@ -766,7 +794,7 @@ pub fn prerelease_detect2(
     dets: &mut [DetectTrace],
     dets2: &mut [Detect2Trace],
 ) -> PreReleaseOutcome {
-    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, dets, dets2, &mut [])
+    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, dets, dets2, &mut [], None, &mut LhStats::default())
 }
 
 /// D3 (E9-sim-detect3, session 10) run alongside the pre-release estimator, as `Detect2Trace` for D2.
@@ -797,7 +825,29 @@ pub fn prerelease_detect3(
     dets2: &mut [Detect2Trace],
     dets3: &mut [Detect3Trace],
 ) -> PreReleaseOutcome {
-    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, dets, dets2, dets3)
+    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, dets, dets2, dets3, None, &mut LhStats::default())
+}
+
+/// As `prerelease_detect3` (D1 in `dets`, D3 in `dets3`), plus Lighthouse yaw fixes from `lh` (E9-sim-lh, session 11).
+/// Each station sweeps the receiver at `lh.p_hand` and the true attitude when k % period == offset, before the estimator
+/// update of step k; the photodiodes in `lh.covered` are covered from `path.table_end` on. With both stations off and
+/// `boot_heading` 0 it is `prerelease_detect3` exactly.
+#[allow(clippy::too_many_arguments)]
+pub fn prerelease_lh(
+    path: &PreReleasePath,
+    imu: &ImuParams,
+    gyro_noise: f32,
+    gyro_seed: u64,
+    gains: MahonyGains,
+    trigger: HeldTrigger,
+    run: PreReleaseRun,
+    dets: &mut [DetectTrace],
+    dets3: &mut [Detect3Trace],
+    lh: &LhPre,
+) -> (PreReleaseOutcome, LhStats) {
+    let mut st = LhStats::default();
+    let o = prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, dets, &mut [], dets3, Some(lh), &mut st);
+    (o, st)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -812,13 +862,20 @@ fn prerelease_impl(
     dets: &mut [DetectTrace],
     dets2: &mut [Detect2Trace],
     dets3: &mut [Detect3Trace],
+    lh: Option<&LhPre>,
+    lhs: &mut LhStats,
 ) -> PreReleaseOutcome {
     use murmur_core::gyrocal::{CalOutcome, CalParams, GyroCal};
     let cp = CalParams::default();
     let true_bias = imu.gyro_bias;
     let cal_start = path.table_end.saturating_sub(cp.samples as usize);
     let late_at = run.late.map(|f| path.wind_start + (f * (path.samples.len() - path.wind_start) as f32) as usize);
-    let mut m = Mahony::new(gains, path.samples[0].q);
+    let q_boot = match lh {
+        Some(l) if l.boot_heading != 0.0 => rot_z(l.boot_heading).hamilton(path.samples[0].q),
+        _ => path.samples[0].q,
+    };
+    let mut m = Mahony::new(gains, q_boot);
+    let mut lrng = Rng::new(lh.map_or(1, |l| l.lh.seed));
     let mut trig = trigger;
     let mut cal = GyroCal::new(cp);
     let mut grng = Rng::new(gyro_seed);
@@ -863,6 +920,26 @@ fn prerelease_impl(
         }
         if k >= cal_start && k < path.table_end {
             cal.push(raw, accel);
+        }
+        if let Some(l) = lh {
+            for j in 0..2 {
+                if l.lh.on[j] && k % l.lh.period == l.lh.offset[j] {
+                    let covered = if k >= path.table_end { l.covered } else { [false; MAX_SENSORS] };
+                    let sw = lh_sweep(&l.lh, j, l.p_hand, x.q, &covered, &mut lrng);
+                    lhs.sweeps += 1;
+                    if let Some(f) = yaw_fix(&l.lh.stations[j], &l.lh.rx, &sw, m.q(), l.p_hand, &l.lh.fix) {
+                        if k < path.table_end {
+                            lhs.fixes_table += 1;
+                            lhs.table_sd.push(f.sd);
+                            let e = wrap(f.delta - heading_turn(m.q(), x.q)) as f64;
+                            lhs.table_err2 += e * e;
+                        } else {
+                            lhs.fixes_held += 1;
+                        }
+                        fuse(&mut m, &f, &l.lh.fix);
+                    }
+                }
+            }
         }
         let in_hold = path.hold.contains(&k);
         let admit = if run.hold_gyro_only && in_hold {
@@ -1065,4 +1142,142 @@ pub fn late_spin_path(p: &PreReleaseParams, wind: &HandParams, q0: Quat, w0: V3,
         spin + wind.wobble_axis * (wind.wobble * (pi * tau).sin())
     };
     prerelease_from(p, hand_path_rate(wind, q0, v0, rate))
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// E9-sim-lh (session 11, #29): the PLACEHOLDER Lighthouse measurement model and the level-table path. Every number is
+// PLACEHOLDER, registered in docs/EXPERIMENTS.md before this code.
+
+/// The Lighthouse measurement model (sim side) and the fit's parameters (firmware side, `fix`).
+#[derive(Clone, Copy, Debug)]
+pub struct LhSim {
+    pub stations: [Station; 2],
+    pub on: [bool; 2],
+    pub rx: Receiver,
+    /// True sweep-angle noise, rad (1 sd), drawn for every photodiode on every sweep, seen or not. PLACEHOLDER.
+    pub sigma: f32,
+    /// 1 ms steps between one station's sweeps, and each station's phase. PLACEHOLDER (50 Hz, offset 10 ms).
+    pub period: usize,
+    pub offset: [usize; 2],
+    /// A photodiode sees a station within this angle of body +z, rad. PLACEHOLDER.
+    pub sensor_fov: f32,
+    /// Station field of view, half-angles (azimuth, elevation), rad. PLACEHOLDER.
+    pub station_fov: (f32, f32),
+    pub fix: FixParams,
+    /// Seed of the angle-noise Rng.
+    pub seed: u64,
+}
+
+impl LhSim {
+    /// The E9-sim-lh registration's model, seed 79 (the pre-release stream).
+    pub fn placeholder() -> LhSim {
+        let aim = V3::new(0.0, 0.0, 1.5);
+        LhSim {
+            stations: [Station::looking_at(V3::new(-1.5, -1.5, 3.0), aim), Station::looking_at(V3::new(1.5, 1.5, 3.0), aim)],
+            on: [true, true],
+            rx: Receiver::rectangle(0.030, 0.015),
+            sigma: 5e-4,
+            period: 20,
+            offset: [0, 10],
+            sensor_fov: 70f32.to_radians(),
+            station_fov: (75f32.to_radians(), 55f32.to_radians()),
+            fix: FixParams::default(),
+            seed: 79,
+        }
+    }
+}
+
+/// Lighthouse before release.
+#[derive(Clone, Copy, Debug)]
+pub struct LhPre {
+    pub lh: LhSim,
+    /// Receiver position for the whole pre-release (table and hand), world, m. PLACEHOLDER.
+    pub p_hand: V3,
+    /// Photodiodes the hand covers, from `table_end` to the end of the path.
+    pub covered: [bool; MAX_SENSORS],
+    /// The estimate boots turned by this about world vertical from the true attitude, rad (0: as sessions 06-10).
+    pub boot_heading: f32,
+}
+
+/// Lighthouse counts from one pre-release run.
+#[derive(Clone, Debug, Default)]
+pub struct LhStats {
+    pub sweeps: u32,
+    pub fixes_table: u32,
+    pub fixes_held: u32,
+    /// Table fixes: predicted sd of each, and the sum of (delta - true turn)^2.
+    pub table_sd: Vec<f32>,
+    pub table_err2: f64,
+}
+
+fn rot_z(a: f32) -> Quat {
+    Quat { w: (0.5 * a).cos(), x: 0.0, y: 0.0, z: (0.5 * a).sin() }
+}
+
+/// The turn about world vertical that carries `est` toward `truth` (truth ~ R_z(turn) est), signed, rad: the twist part
+/// of truth est^-1. Its magnitude is `heading_aligned`'s angle.
+pub fn heading_turn(est: Quat, truth: Quat) -> f32 {
+    let d = truth.hamilton(est.conj());
+    let t = Quat { w: d.w, x: 0.0, y: 0.0, z: d.z }.normalized();
+    wrap(2.0 * t.z.atan2(t.w))
+}
+
+/// One sweep by station `j` of the receiver at true position `p` and attitude `q`. A photodiode is seen when it is not
+/// `covered`, the station is within `sensor_fov` of body +z, and it is inside the station's field of view. Noise from
+/// `rng`: two draws per photodiode, seen or not.
+pub fn lh_sweep(lh: &LhSim, j: usize, p: V3, q: Quat, covered: &[bool; MAX_SENSORS], rng: &mut Rng) -> Sweep {
+    let st = &lh.stations[j];
+    let normal = q.rotate(V3::new(0.0, 0.0, 1.0));
+    let cos_fov = lh.sensor_fov.cos();
+    let mut sw = Sweep { angles: [(0.0, 0.0); MAX_SENSORS], seen: [false; MAX_SENSORS] };
+    let n = lh.rx.n.min(MAX_SENSORS);
+    for (i, (&a, &cov)) in lh.rx.sensors[..n].iter().zip(&covered[..n]).enumerate() {
+        let (na, ne) = (rng.gauss() * lh.sigma, rng.gauss() * lh.sigma);
+        let w = p + q.rotate(a);
+        let l = st.local(w);
+        let (az, el) = st.angles(w);
+        let in_view = l.z > 0.0 && az.abs() <= lh.station_fov.0 && el.abs() <= lh.station_fov.1;
+        sw.seen[i] = !cov && normal.dot((st.origin - w).normalized()) >= cos_fov && in_view;
+        sw.angles[i] = (az + na, el + ne);
+    }
+    sw
+}
+
+/// `release_ramp_path` with a level table (E9-sim-lh). The old table attitude q_t (the start of the pick-up) is S L, with
+/// L level (same heading) and S the shortest turn from world up to q_t's body z. The table sits at L; a turn of `t_turn`
+/// s about the fixed body axis L^-1(S's axis), half-sine rate profile, no acceleration, takes it to q_t; the pick-up on is
+/// the ramp path unchanged. Built backward from q_t like the other phases, so the table is level to integration error.
+#[allow(clippy::too_many_arguments)]
+pub fn level_table_path(p: &PreReleaseParams, wind: &HandParams, t_r: f32, t_turn: f32, q0: Quat, w0: V3, v0: V3) -> PreReleasePath {
+    let pi = core::f32::consts::PI;
+    let base = release_ramp_path(p, wind, t_r, q0, w0, v0);
+    let dt = base.dt;
+    let q_t = base.samples[base.table_end].q;
+    let up = V3::new(0.0, 0.0, 1.0);
+    let zb = q_t.rotate(up);
+    let ax = up.cross(zb);
+    let s_axis = if ax.norm() > 1e-6 { ax.normalized() } else { V3::new(1.0, 0.0, 0.0) };
+    let theta = zb.z.clamp(-1.0, 1.0).acos();
+    let (sh, ch) = ((0.5 * theta).sin(), (0.5 * theta).cos());
+    let l = Quat { w: ch, x: s_axis.x * sh, y: s_axis.y * sh, z: s_axis.z * sh }.conj().hamilton(q_t);
+    let a_b = l.rotate_inv(s_axis);
+    let n = (t_turn / dt).round() as usize;
+    let mut turn = vec![HandSample { q: q_t, w: V3::ZERO, a: V3::ZERO }; n];
+    let mut q = q_t;
+    for k in (0..n).rev() {
+        let r = a_b * (theta * pi / (2.0 * t_turn) * (pi * k as f32 / n as f32).sin());
+        q = q.integrate(-r, dt);
+        turn[k] = HandSample { q, w: r, a: V3::ZERO };
+    }
+    let mut samples = vec![HandSample { q, w: V3::ZERO, a: V3::ZERO }; base.table_end];
+    samples.extend(turn);
+    samples.extend_from_slice(&base.samples[base.table_end..]);
+    PreReleasePath {
+        samples,
+        dt,
+        q_release: base.q_release,
+        table_end: base.table_end,
+        hold: base.hold.start + n..base.hold.end + n,
+        wind_start: base.wind_start + n,
+    }
 }
