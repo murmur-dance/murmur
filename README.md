@@ -35,10 +35,10 @@ mixer are sane, that the estimator's plain accelerometer gate fails the throw-re
 and that a throw-mode accelerometer policy passes it with up to 0.2 rad of release tilt error (#13). With a
 PLACEHOLDER hand wind-up, the plain gate exceeds that 0.2 rad before release in some guessed conditions; a pre-release
 ("held") policy stays under 0.04 rad (#17). Entered by an IMU-only trigger over a longer pre-release, it keeps tilt inside
-the spec but the throws fail on heading, which nothing measures yet (#20). An IMU-only release
-detector fires 100 ms after release, inside its budget, but also fires on some PLACEHOLDER wind-ups that hold the drone near
-0 g (#23). They say nothing about flight, or about real
-throws, until E1 and E9 run on hardware.
+the spec but the throws fail on heading, which nothing measures yet (#20). The release *heading* estimate has to be within
+0.2 rad, or 0.1 rad with the tilt error at its 0.2 rad limit (#20). An IMU-only release detector fires 100 ms after
+release, inside its budget, but also fires on some PLACEHOLDER wind-ups that hold the drone near 0 g (#23). They say
+nothing about flight, or about real throws, until E1 and E9 run on hardware.
 The architecture and plan document is not public yet; experiments and their pass lines are in
 [`docs/EXPERIMENTS.md`](docs/EXPERIMENTS.md).
 

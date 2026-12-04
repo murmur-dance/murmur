@@ -202,6 +202,9 @@ fn vec_angle(a: V3, b: V3) -> f32 {
 pub enum Attitude {
     /// True attitude and true rate + gyro noise (ideal-state sim; E1-sim, E9-sim).
     Truth,
+    /// DIAGNOSTIC (E9-sim-heading, session 07, not registered): the true attitude seen through a fixed world-frame
+    /// error, `err * q_true`, and the true rate + gyro noise. No estimator. With `err = Quat::IDENTITY` it is `Truth`.
+    TruthRotated { err: Quat },
     /// `murmur-core` Mahony estimator fed by the IMU model, initialized to the true attitude at t = 0
     /// with zero bias estimate (estimated-attitude, ideal-position sim; E9-sim-est).
     Estimated { imu: ImuParams, gains: MahonyGains },
@@ -228,6 +231,18 @@ pub fn tilt_error(axis: V3, e0: f32) -> Quat {
     let h = V3::new(axis.x, axis.y, 0.0).normalized();
     let (s, c) = ((0.5 * e0).sin(), (0.5 * e0).cos());
     Quat { w: c, x: h.x * s, y: h.y * s, z: 0.0 }
+}
+
+/// E9-sim-heading (session 07) release error: a rotation by `psi` about the world vertical composed with the E9-sim-est3
+/// tilt error, R_z(psi) * T(axis, e_t). Through `estimate_start`, the estimate's "up" is off by exactly e_t (and is the
+/// same body-frame vector at every psi), and its heading is off by exactly psi. At psi = 0 it is `tilt_error` exactly.
+pub fn release_error(axis: V3, e_t: f32, psi: f32) -> Quat {
+    let t = tilt_error(axis, e_t);
+    if psi == 0.0 {
+        return t;
+    }
+    let (s, c) = ((0.5 * psi).sin(), (0.5 * psi).cos());
+    Quat { w: c, x: 0.0, y: 0.0, z: s }.hamilton(t)
 }
 
 /// Where `Attitude::EstimatedFrom` starts the estimate: `init_err` applied in the world frame to the true attitude.
@@ -274,7 +289,7 @@ pub fn simulate(
     let mut rate = RateController::new(V3::new(25.0, 25.0, 12.0), V3::new(20.0, 20.0, 5.0));
     let mut rng = Rng::new(sc.seed);
     let mut est = match attitude {
-        Attitude::Truth => None,
+        Attitude::Truth | Attitude::TruthRotated { .. } => None,
         Attitude::Estimated { imu, gains } => {
             Some((Mahony::new(gains, s.q), imu, Rng::new(imu.accel_seed), Gate::Magnitude))
         }
@@ -295,6 +310,7 @@ pub fn simulate(
             Some((start, imu, Rng::new(imu.accel_seed), Gate::Throw(policy)))
         }
     };
+    let fixed_err = if let Attitude::TruthRotated { err } = attitude { err } else { Quat::IDENTITY };
     let mut target = AttitudeTarget { q_des: Quat::IDENTITY, thrust: qp.af.mass * GRAVITY };
     let mut last_sat = false;
     let mut trace = Vec::new();
@@ -307,7 +323,7 @@ pub fn simulate(
         let p_des = (sc.setpoint)(t);
         let gyro_noise = V3::new(rng.gauss(), rng.gauss(), rng.gauss()) * sc.gyro_noise;
         let (q_fb, rate_fb) = match est.as_mut() {
-            None => (s.q, s.w + gyro_noise),
+            None => (fixed_err.hamilton(s.q), s.w + gyro_noise),
             Some((m, imu, arng, gate)) => {
                 let gyro = s.w + imu.gyro_bias + gyro_noise;
                 let an = V3::new(arng.gauss(), arng.gauss(), arng.gauss()) * imu.accel_noise;
