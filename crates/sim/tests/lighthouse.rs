@@ -156,6 +156,10 @@ fn with_the_stations_off_the_lighthouse_pre_release_is_prerelease_detect3_bit_fo
     assert_eq!(s2.sweeps as usize, path.samples.len().div_ceil(20) + (path.samples.len() + 9) / 20);
     assert!(s2.fixes_table >= 990 && s2.fixes_table <= 1000, "table fixes {}", s2.fixes_table);
     assert!(s2.table_sd.len() == s2.fixes_table as usize);
+    // Covering starts at table end: with 2 of 4 covered the table still fixes every sweep, the hand never does.
+    let two = lh_pre([true, true], [true, false, true, false], 0.0);
+    let (_, s3, _, _) = pre(&path, Some(&two));
+    assert!(s3.fixes_table == s2.fixes_table && s3.fixes_held == 0, "2 covered: table {} held {}", s3.fixes_table, s3.fixes_held);
     // Tilt is untouched by the turn (to f32 rounding), heading is fixed: without Lighthouse the table's 10 s of
     // uncalibrated bias leaves a large heading error; with it, inside the spec.
     assert!((o2.tilt_err - o0.tilt_err).abs() < 1e-3, "tilt {} vs {}", o2.tilt_err, o0.tilt_err);
@@ -172,6 +176,13 @@ fn a_boot_heading_error_is_found_on_the_table_from_any_angle() {
     let (q0, w0, v0) = release();
     let path = level_table_path(&params(), &wind(), 0.0, 1.0, q0, w0, v0);
     let table_end_q = path.samples[path.table_end].q;
+    // With the stations off, a boot heading turns the whole run by exactly that (the estimator cannot see heading).
+    let (o0, _, _, _) = pre(&path, Some(&lh_pre([false, false], [false; MAX_SENSORS], 0.0)));
+    for boot in [1.0f32, -2.0] {
+        let (ob, _, _, _) = pre(&path, Some(&lh_pre([false, false], [false; MAX_SENSORS], boot)));
+        let t = heading_turn(o0.est.q(), ob.est.q());
+        assert!((t - boot).abs() < 2e-3, "boot {boot}: stations-off run turned by {t}");
+    }
     for boot in [0.0f32, 1.0, -2.0, 3.1] {
         // Cut the path at the end of the table: the estimate there against the truth.
         let mut cut = PreReleasePath { samples: path.samples[..path.table_end].to_vec(), dt: path.dt, q_release: table_end_q, table_end: path.table_end, hold: 0..0, wind_start: path.table_end };
@@ -208,4 +219,25 @@ fn in_flight_the_stations_off_or_a_whole_flight_dropout_is_estimated_from_state_
     let r = simulate(&qp, &sc, s0(), 0.1, true, Attitude::EstimatedFromStateLh { imu, policy: pol, start, lh, dropout: 0.3 });
     assert!(base.1.heading_err_end > 0.25, "without Lighthouse the heading error ended at {}", base.1.heading_err_end);
     assert!(r.1.heading_err_end < 0.03 && r.1.lh_fixes > 300, "with: {} after {} fixes", r.1.heading_err_end, r.1.lh_fixes);
+}
+
+#[test]
+fn the_sweep_of_a_step_is_fused_before_that_steps_estimator_update() {
+    // A level receiver turning about vertical at 2 rad/s for 5 s, noise-free IMU and sweeps: the estimate integrates the
+    // same path exactly, so a fix taken before the update finds nothing to correct. Taken after the update, it would compare
+    // the estimate one step ahead (2 mrad) with this step's truth and hold a 2 mrad lag.
+    let q0 = Quat { w: 0.9f32.cos(), x: 0.0, y: 0.0, z: 0.9f32.sin() };
+    let mut p = PreReleasePath { samples: Vec::new(), dt: 0.001, q_release: q0, table_end: 5000, hold: 5000..5000, wind_start: 5000 };
+    append_forward(&mut p, q0, 5000, |_, _| (V3::new(0.0, 0.0, 2.0), V3::ZERO));
+    let quiet = ImuParams { gyro_bias: V3::ZERO, accel_noise: 0.0, accel_seed: 37 };
+    let (g, trig) = (MahonyGains::default(), HeldTrigger::new(ThrowAccelPolicy::default()));
+    let run = |on: [bool; 2]| {
+        let l = LhPre { lh: LhSim { on, sigma: 0.0, ..LhSim::placeholder() }, p_hand: V3::new(0.0, 0.0, 1.2), covered: [false; MAX_SENSORS], boot_heading: 0.0 };
+        prerelease_lh(&p, &quiet, 0.0, 31, g, trig, PreReleaseRun::default(), &mut [], &mut [], &l)
+    };
+    let (off, _) = run([false, false]);
+    let (on, st) = run([true, true]);
+    assert!(st.fixes_table >= 490, "fixes {}", st.fixes_table);
+    let (e_off, e_on) = (heading_turn(off.est.q(), p.q_release).abs(), heading_turn(on.est.q(), p.q_release).abs());
+    assert!(e_off < 2e-4 && e_on < 4e-4, "heading error without {e_off}, with {e_on}");
 }
