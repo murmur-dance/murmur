@@ -30,6 +30,7 @@ controller and mixer, not the estimator or the hardware.
 | E9-sim-hand b | Same, with a pre-release (held) policy: innovation gate from the start of the wind-up; then the E9-sim-est2 throw end to end; estimated-attitude, ideal-position sim, PLACEHOLDER hand model | release error p95; throw success | release p95 <= 0.20 rad and >= 95% at every arm delay <= 150 ms, in every condition | PASS in sim, PLACEHOLDER hand model: worst release p95 0.032 rad; 99.7 / 99.3 / 97.7% at 50 / 100 / 150 ms in all 48 conditions (d8b7558); #17 |
 | E9-sim-trigger | E9-sim-hand (b) with the held policy entered by an onboard trigger (accepted stillness calibration) instead of by fiat, through table, pick-up, a hold of T_h = 0-30 s and the wind-up; estimated-attitude, ideal-position sim, PLACEHOLDER hand model | release tilt error p95; throw success | release p95 <= 0.20 rad and >= 95% at every arm delay <= 150 ms, in every one of 32 conditions | FAIL in sim, PLACEHOLDER hand model: release tilt passes (worst p95 0.163 rad) but 12.0-24.0% success at 150 ms in all 32; an unregistered diagnostic puts the failure on heading (yaw) error, not tilt (`bin/held_trigger`, be0e22a); #19, #2 |
 | E9-sim-heading | E9-sim-est3 with a release *heading*-estimate error psi0 = 0-1.5 rad instead of tilt (tilt error 0; and 0.20 rad, reported), policy and gate, paired; estimated-attitude, ideal-position sim | success rate; tolerance (largest psi0 that holds) | policy, tilt error 0: >= 95% at every arm delay <= 150 ms, every b <= 0.05, at every psi0 <= 0.20 rad | PASS in sim: tolerance 0.20 rad (lowest cell 289; 244 at 0.30); 0.10 rad with tilt error 0.20 (288; 279 at 0.20); the gate holds at no psi0. A heading error corrupts the tilt estimate; a diagnostic with exact tilt holds through 0.75 rad (`bin/throw_heading`, 4b42e57; `bin/throw_heading_diag`, 6dfc582); #20 |
+| E9-sim-detect | IMU-only release detector D1 (|a| < 0.3 g for 100 ms while held) in place of the arm-delay timer, over the session 05/06 PLACEHOLDER hand model plus a release ramp; IMU-model sim (a, b) and estimated-attitude, ideal-position sim with heading aligned (c) | (a) latency from contact end; (b) false triggers and near misses; (c) throw success | (a) every release detected, max latency <= 125 ms; (b) zero false triggers in 8,100 no-release and 14,400 throw sequences; (c) >= 95% in all 48 throw conditions | (a) PASS: max latency 100 ms (budget 125), none missed; (b) FAIL: 30 false triggers in 8,100 no-release and 44 early fires in 14,400 throws, all early fires at A 1 g, T_w 0.5 s; (c) PASS: lowest 285 of 300 (`bin/throw_detect`, a597540); #23 |
 | E9 | Hand-throw recovery on hardware | success rate, altitude lost (p50/p95), time to hover | set after sim-vs-bench check | not started |
 | E10 | Show timing | clock offset between drones; LED sync error (camera-timed); trajectory tracking error | clock < 1 ms; LED < 1 frame at 60 fps | not started |
 | E11 | Human-reactive latency | dancer motion -> drone motor command latency, p50/p95 | set after first measurement | not started |
@@ -859,3 +860,141 @@ With the estimator in the loop the cliff is at 0.4-0.5. So most of the lost tole
 error, the position loop's correction goes in a rotated direction, the drone keeps accelerating sideways, and accelerometer
 samples admitted during that motion pull the tilt estimate off (the tilt p95 above). Not proven: no per-throw trace was
 inspected, and the policy's 2 s window, after which it is the magnitude gate, was not separated out.
+
+## E9-sim-detect registration (session 08, committed before any E9-sim-detect code or run)
+
+**Question (#23).** Every throw so far armed the motors on a timer: "arm delay is an input, not a throw detector" (BUILDLOG,
+2026-12-03). Can a release detector built only from the IMU, in `murmur-core`, replace the timer? Three parts: (a) how
+late it fires after true release, (b) whether it fires without a release, and (c) the throw line with it in the loop.
+
+**Domain.** (a), (b): IMU-model sim, PLACEHOLDER hand model. (c): estimated-attitude, ideal-position sim, PLACEHOLDER hand
+model, with heading at release set to truth by construction (below).
+
+**The detector (D1, IMU only, every number PLACEHOLDER).** Armed only while the session-06 `HeldTrigger` is in held mode
+(after an accepted table calibration). It fires when the accelerometer magnitude stays below 0.3 g (2.94 m/s^2) for 100
+consecutive 1 kHz samples, and then stays fired (latched). A sample at or above 0.3 g, or any sample while not held, resets
+the count. Informational second setting D1-50: the same with 50 samples, for (a) and (b) only.
+
+**Hand model (PLACEHOLDER).** Session 06's pre-release (table 10 s with the calibration in its last 1 s, pick-up 0.3 s, hold
+T_h = 2 s with tremor, residual "cal" from a true bias of 0.2 rad/s), then session 05's wind-up over its full grid:
+T_w = 0.15, 0.3, 0.5 s x A = 0.25, 0.5, 1, 2 g x Omega = 0, 4 rad/s (24 wind-ups). Seeds and draw order as in session 06's
+`bin/held_trigger` (IC 42, bias direction 7, hand directions 43, motion 53, pre-release gyro 31 / accel 37; flight 11 / 13).
+New: **the release itself**, a contact force that falls linearly to zero over T_r = 0 or 20 ms (PLACEHOLDER). During it,
+the drone sags (acceleration -g t/T_r along world z). It is built backward, like the other phases, so that the state at
+contact end is still the E9-sim release state. True release is contact end, and latency is measured from it.
+
+**Handling sequences with no release (PLACEHOLDER), for (b).** Every one starts with the same table, pick-up and hold.
+- Pump fake (24 x 300): the throw's wind-up, then a brake that takes the drone from the release velocity back to rest over
+  T_b = T_w, with acceleration -(pi v0 / 2 T_b) sin(pi tau) and the body rate ramping down to zero. Then a 1 s tremor hold.
+- Carry (300): 10 s of walking, a vertical bob of 0.25 g at 2 Hz plus the tremor.
+- Set-down (2 x 300): a lowering of zero net velocity over 0.6 s, acceleration -a_d g sin(2 pi tau) along z, with
+  a_d = 0.3 or 0.6 g. Then 1 s still.
+- Stress (no line): set-down with a_d = 0.8 and 0.9 g.
+
+**Metrics and pass lines.**
+- **(a) Latency** from contact end to the sample at which D1 fires, as the time that sample is processed (100 samples of
+  free fall give 100 ms). Reported as p50 / p95 / max over each of the 48 throw conditions (24 wind-ups x 2 T_r). Budget,
+  from the throw line: the timer passes at arm delays <= 150 ms. The BUILDLOG design target puts detection, motor arm and
+  spin-up inside that, so the budget is latency + arm (5 ms, PLACEHOLDER) + spin-up (20 ms, the modelled motor lag) <= 150 ms,
+  which is **latency <= 125 ms**. The sim already models the spin-up after its arm delay, so this counts the 20 ms twice; I'm
+  keeping the design target's accounting as margin. **Pass (a):** every release detected after contact end, and the max
+  latency <= 125 ms in every condition. Throws where D1 fired before release are excluded from (a) and counted in (b).
+- **(b) False triggers.** A false trigger is D1 firing in a no-release sequence, or before contact end in a throw sequence
+  (motors armed in the hand). A near miss is a sub-threshold run of at least 50 samples (half of D1) while held that does not
+  fire. Both are counted per condition. **Pass (b):** zero false triggers in all 8,100 no-release sequences (pump fake,
+  carry, set-down) and all 14,400 throw sequences. The stress set-downs and D1-50 are reported, with no line.
+- **(c) End to end.** Each throw is flown from the pre-release estimator state, with the session-06 throw policy, at
+  arm delay = latency + 5 ms (the spin-up is the sim's motor lag). An early fire, a missed release (no fire within 1 s) or a
+  refused calibration counts as a failed throw. Heading at release is set to truth by construction: the release truth is
+  turned about vertical to the estimate's heading (`heading_aligned`, session 06), so the heading error at release is 0 rad,
+  inside the 0.1 rad spec from #20. Tilt and bias are whatever the pre-release left. **Pass (c):** >= 95% success in every
+  one of the 48 throw conditions.
+
+**Controls (VOID before any detector row).** C1: truth reproduces E9-sim at 50 / 100 / 150 ms. C2: through the refactored
+pre-release path, the condition T_w 0.5, Omega 4, A = 1 and A = 0.25, T_r = 0, flown on the timer without heading alignment,
+reproduces session 06's rows "T1 cal 2 tremor" (A 1: tilt p50 / p95 / max 0.002 / 0.005 / 0.006 rad, ok 62 / 61 / 60,
+crash 4 / 7 / 12; A 0.25: 0.006 / 0.016 / 0.026, ok 62 / 61 / 60, crash 7 / 7 / 14). These are from `bin/held_trigger`
+rerun at the base 03f1666.
+
+**What the physics suggests.**
+- After release with the motors off, the accelerometer reads only drag and noise. Drag is at most 0.01 x 3 = 0.03 m/s^2, and
+  the noise is 0.05 m/s^2 per axis. Both are far below 2.94, so D1 counts from the first free-flight sample: latency is
+  100 ms at T_r = 0. With the ramp, the reading crosses 0.3 g at 0.7 T_r, 6 ms before contact end, so latency is 94 ms at
+  T_r = 20 ms. The IMU sits at the centre of mass, so the spin adds nothing (not true on a real board).
+- An accelerometer reads near zero whenever the hand accelerates the drone downward at about 1 g. That is free fall as
+  far as any magnitude test can tell. In this hand model it happens in two ways (idealized, no other terms):
+  - Swing at A = 1 g within about 15 degrees of vertical (either lobe): below 0.3 g for up to 127 ms at T_w = 0.5 s,
+    76 ms at 0.3 and 38 ms at 0.15. About 3.4% of directions are within 15 degrees. A = 2 g gives only short crossings
+    (<= 28 ms). A <= 0.5 g never goes below 0.3 g.
+  - Push straight down (a downward throw) with peak P = pi v0 / (2 T_w g) near 1: below 0.3 g for up to 253 ms (T_w 0.5,
+    v0 3.1 m/s), 152 ms (T_w 0.3, 1.9 m/s) and 76 ms (T_w 0.15, 0.94 m/s). The pump-fake brake does the same for upward
+    throws. Only near-vertical directions (within about 17 degrees) and speeds in a band qualify, so it is rare: about 0.2%
+    of draws at T_w 0.3.
+  - Set-down: 97 ms at a_d = 0.8 g and 130 ms at 0.9 g. Never at 0.3 or 0.6 g (|f| >= 0.4 g).
+- So D1's 100 ms window can't reject every hand motion in this registered range. Making it longer runs out of budget: the
+  vertical A = 1 g swing at T_w 0.5 needs more than 127 ms. Separating the two needs more than accelerometer magnitude. The
+  hand torques the drone, and free flight is torque-free, so the gyro could tell them apart, but that needs the inertia (a
+  PLACEHOLDER), and it is not built. A grip or button input would also work, but that is out of scope, and it is noted on #23
+  for Scott.
+
+**Prediction.**
+- (a) **PASS.** Every release is detected. Latency is 100 ms at T_r = 0 and 94 ms at T_r = 20 ms in every condition,
+  within 1 ms. The max is 100 ms.
+- (b) **FAIL.**
+  - Pump fakes: 10-50 false triggers in 7,200. Most are at A = 1 g, T_w = 0.5 s (about 7 per 300). The rest come from
+    downward pushes and upward brakes at T_w >= 0.3. There are none at T_w = 0.15.
+  - Throw sequences: 15-80 early fires in 14,400, from the same wind-ups.
+  - Carry and set-down at 0.3 and 0.6 g: zero, with no near misses.
+  - Stress: a_d = 0.8 gives 0 fires and near misses in all 300; a_d = 0.9 gives 300 fires.
+  - D1-50: 3-5 times D1's false-trigger count.
+- (c) **PASS** in all 48 conditions. The lowest are at A = 1 g, T_w = 0.5 s, where early fires cost about 7 throws. The
+  others are within 2 throws of the 100 ms timer rate. This is the soft call: the A = 1, T_w = 0.5 conditions start with a
+  margin of about 10 throws.
+- Calibration: session 07's tolerance was off by about a factor of 2.5, optimistic, and session 06 missed. The false-trigger
+  counts are the least certain numbers here. They depend on how often the draws land near vertical, which I estimated, not
+  counted.
+
+## E9-sim-detect result (session 08; registration above unchanged)
+
+Run once: `cargo run --release -p murmur-sim --bin throw_detect` at a597540, tree clean, rustc 1.99.1, release, started
+2026-12-04T02:06:16Z, 7.7 s wall. Every hand, IMU, airframe and detector number is PLACEHOLDER. Controls reproduced: C1
+truth = E9-sim (ok 299 / 298 / 293, crash 1 / 2 / 7); C2 both session-06 rows (A 1: 0.002 / 0.005 / 0.006 rad, ok 62 / 61 / 60,
+crash 4 / 7 / 12; A 0.25: 0.006 / 0.016 / 0.026 rad, ok 62 / 61 / 60, crash 7 / 7 / 14). The calibration was accepted 300 / 300
+in all 48 throw conditions.
+
+**(a) PASS** (IMU-model sim, PLACEHOLDER hand model). Every release was detected (0 missed in 14,356 throws without an early
+fire). Latency was 100 / 100 / 100 ms (p50 / p95 / max) in every T_r = 0 condition, and 95 / 95 / 95 or 94 / 95 / 95 ms at
+T_r = 20 ms. The max is 100 ms, against a 125 ms budget.
+
+**(b) FAIL** (IMU-model sim, PLACEHOLDER hand model). D1 fired 30 times in the 8,100 no-release sequences and 44 times before
+contact end in the 14,400 throws. Per wind-up (Omega and T_r change no count by more than 2):
+
+| T_w | A (g) | throws: early fires / near misses (per 300) | pump fakes: fired / near misses (per 300) |
+|---|---|---|---|
+| 0.15 | 0.25 / 0.5 / 1 / 2 | 0 / 1, 0 / 0-1, 0 / 0, 0 / 0 | 0 / 1, 0 / 0, 0 / 0, 0 / 0 |
+| 0.3 | 0.25 / 0.5 / 1 / 2 | 0 / 1, 0 / 2, 0 / 12, 0 / 0 | 1 / 1, 1 / 2, 1 / 12, 1 / 0 |
+| 0.5 | 0.25 / 0.5 / 1 / 2 | 0 / 0, 0 / 0, 11 / 3-5, 0 / 0 | 0 / 0, 0 / 0, 11 / 5, 0 / 0 |
+
+- Every early fire is at A = 1 g, T_w = 0.5 s: 11 of 300 in each of the 4 conditions. The pump fakes there also fire 11. Their samples are identical to the throws' up
+  to the brake, so a wind-up fire happens in both by construction, and the brake added none.
+- The 8 pump-fake fires at T_w = 0.3 are 1 per condition, at every A, so they come from the brake, not the swing. The throws
+  with the same wind-ups do not fire.
+- Carry and set-down at a_d = 0.3 and 0.6 g: 0 fires and 0 near misses. The longest sub-threshold run was 0 samples.
+- Stress set-down: at a_d = 0.8 g, 0 fires and a near miss in all 300 (longest run 99 samples, one short); at 0.9 g, 300 fires.
+- D1-50 (informational): 72 no-release fires and 126 early fires.
+
+**(c) PASS** (estimated-attitude, ideal-position sim, PLACEHOLDER hand model, heading at release = truth by construction).
+Success was at least 285 of 300 in all 48 conditions. The lowest are 285 (T_w 0.5, A 1, Omega 4) and 286 (Omega 0), exactly at
+and one above the 95% line; there, the 11 early fires count as failed throws. Every other condition is 296-298, against 298 for
+the 100 ms timer with true attitude. Crashes were 2-4 per condition.
+
+**Prediction scored.**
+- (a): hit. PASS; 100 ms at T_r = 0; 94-95 ms at T_r = 20 ms (predicted 94 within 1 ms); max 100.
+- (b): FAIL, a hit, and the counts fall inside the predicted ranges: 30 pump-fake fires (10-50) and 44 early fires (15-80).
+  Most were at A = 1, T_w = 0.5, and none were at T_w = 0.15. Carry and gentle set-downs gave 0 with no near misses. The
+  stress rows came out as predicted.
+- Miss: about 7 per 300 at A = 1, T_w = 0.5. It was 11.
+- Miss: D1-50 at 3-5 times D1. It was 2.7 times (198 vs 74).
+- Miss in detail: I put the T_w >= 0.3 extras on downward pushes and upward brakes. Only the brake fired; no throw's push did.
+- (c): PASS, a hit, and the lowest conditions are where I said. But I put the margin at about 10 throws, and it was 0 and 1.
+  The soft call held by one throw.

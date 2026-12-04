@@ -5,7 +5,8 @@
 //! each result does and does not show.
 
 use murmur_core::control::*;
-use murmur_core::estimator::{HeldTrigger, Mahony, MahonyGains, ThrowAccelPolicy};
+use murmur_core::detect::{DetectParams, ReleaseDetector};
+use murmur_core::estimator::{HeldTrigger, Mahony, MahonyGains, PreRelease, ThrowAccelPolicy};
 use murmur_core::failsafe::{evaluate, Action, Inputs, Limits};
 use murmur_core::math::{Quat, V3};
 use murmur_core::mixer::*;
@@ -692,6 +693,52 @@ pub fn prerelease_phase(
     trigger: HeldTrigger,
     run: PreReleaseRun,
 ) -> PreReleaseOutcome {
+    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, &mut [])
+}
+
+/// A release detector run alongside the pre-release estimator (E9-sim-detect, session 08).
+#[derive(Clone, Copy, Debug)]
+pub struct DetectTrace {
+    pub det: ReleaseDetector,
+    /// Path index of the sample it fired on, if it fired before the end of the path.
+    pub fired_at: Option<usize>,
+    /// Longest armed sub-threshold run seen while not fired, samples.
+    pub max_run: u32,
+}
+
+impl DetectTrace {
+    pub fn new(p: DetectParams) -> Self {
+        DetectTrace { det: ReleaseDetector::new(p), fired_at: None, max_run: 0 }
+    }
+}
+
+/// As `prerelease_phase` (identical estimator and trigger), with each detector in `dets` fed the same accelerometer
+/// sample and armed while the trigger is in held mode at the start of that sample, as firmware would.
+#[allow(clippy::too_many_arguments)]
+pub fn prerelease_detect(
+    path: &PreReleasePath,
+    imu: &ImuParams,
+    gyro_noise: f32,
+    gyro_seed: u64,
+    gains: MahonyGains,
+    trigger: HeldTrigger,
+    run: PreReleaseRun,
+    dets: &mut [DetectTrace],
+) -> PreReleaseOutcome {
+    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, dets)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prerelease_impl(
+    path: &PreReleasePath,
+    imu: &ImuParams,
+    gyro_noise: f32,
+    gyro_seed: u64,
+    gains: MahonyGains,
+    trigger: HeldTrigger,
+    run: PreReleaseRun,
+    dets: &mut [DetectTrace],
+) -> PreReleaseOutcome {
     use murmur_core::gyrocal::{CalOutcome, CalParams, GyroCal};
     let cp = CalParams::default();
     let true_bias = imu.gyro_bias;
@@ -708,6 +755,17 @@ pub fn prerelease_phase(
         let raw = x.w + true_bias + V3::new(grng.gauss(), grng.gauss(), grng.gauss()) * gyro_noise;
         let accel = x.q.rotate_inv(x.a + V3::new(0.0, 0.0, GRAVITY))
             + V3::new(arng.gauss(), arng.gauss(), arng.gauss()) * imu.accel_noise;
+        let held = trig.state() == PreRelease::Held;
+        for d in dets.iter_mut() {
+            if d.det.fired() {
+                continue;
+            }
+            let fired = d.det.update(held, accel);
+            d.max_run = d.max_run.max(d.det.run());
+            if fired {
+                d.fired_at = Some(k);
+            }
+        }
         if k >= cal_start && k < path.table_end {
             cal.push(raw, accel);
         }
@@ -757,4 +815,105 @@ pub fn heading_aligned(s: &State, est: Quat) -> (State, f32) {
     let twist = Quat { w: d.w, x: 0.0, y: 0.0, z: d.z }.normalized();
     let angle = 2.0 * d.z.abs().atan2(d.w.abs());
     (State { p: twist.rotate(s.p), v: twist.rotate(s.v), q: twist.hamilton(s.q).normalized(), w: s.w, thrust: s.thrust }, angle)
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// E9-sim-detect (session 08): the release itself, handling with no release, and free flight before arming. Every
+// motion parameter is PLACEHOLDER, registered in docs/EXPERIMENTS.md before this code.
+
+/// The pre-release path with a release ramp: the contact force falls linearly to zero over `t_r` s, so the drone sags
+/// (world acceleration -g k/n_r along z at ramp step k) with body rate w0. Built backward from (q0, w0, v0): the wind-up
+/// ends at v0 + g dt (n_r - 1)/2 z, and the state after the last ramp step (contact end, true release) is the release
+/// state. `t_r = 0` is `prerelease_path` exactly.
+pub fn release_ramp_path(p: &PreReleaseParams, wind: &HandParams, t_r: f32, q0: Quat, w0: V3, v0: V3) -> PreReleasePath {
+    let dt = hand_dt(wind);
+    let n_r = (t_r / dt).round() as usize;
+    if n_r == 0 {
+        return prerelease_path(p, wind, q0, w0, v0);
+    }
+    let mut ramp = vec![HandSample { q: q0, w: w0, a: V3::ZERO }; n_r];
+    let mut q = q0;
+    for k in (0..n_r).rev() {
+        q = q.integrate(-w0, dt);
+        ramp[k] = HandSample { q, w: w0, a: V3::new(0.0, 0.0, -GRAVITY * k as f32 / n_r as f32) };
+    }
+    let v_wind = v0 + V3::new(0.0, 0.0, GRAVITY * dt * (n_r as f32 - 1.0) / 2.0);
+    let mut path = prerelease_path(p, wind, q, w0, v_wind);
+    path.samples.extend(ramp);
+    path.q_release = q0;
+    path
+}
+
+/// Append `n` forward-integrated samples starting at attitude `q`: step k has (rate, world acceleration) = `f(k, n)`.
+/// Returns the attitude after the last appended step, which becomes `q_release` (no release: the end of the path).
+pub fn append_forward(path: &mut PreReleasePath, mut q: Quat, n: usize, f: impl Fn(usize, usize) -> (V3, V3)) -> Quat {
+    for k in 0..n {
+        let (w, a) = f(k, n);
+        path.samples.push(HandSample { q, w, a });
+        q = q.integrate(w, path.dt);
+    }
+    path.q_release = q;
+    q
+}
+
+/// Pump fake: the wind-up of a throw at (q0, w0, v0), then no release. The hand brakes the drone back to rest over
+/// T_b = T_w (acceleration -(pi v0 / 2 T_b) sin(pi tau), rate w0 (1 - tau)), then holds it with the tremor of `p` for
+/// `hold_after` s.
+pub fn pump_fake_path(p: &PreReleaseParams, wind: &HandParams, q0: Quat, w0: V3, v0: V3, hold_after: f32) -> PreReleasePath {
+    let pi = core::f32::consts::PI;
+    let mut path = prerelease_path(p, wind, q0, w0, v0);
+    let (dt, t_b) = (path.dt, wind.duration);
+    let n_b = hand_steps(wind);
+    let q = append_forward(&mut path, q0, n_b, |k, n| {
+        let tau = k as f32 / n as f32;
+        (w0 * (1.0 - tau), v0 * (-(pi / (2.0 * t_b)) * (pi * tau).sin()))
+    });
+    let n_h = (hold_after / dt).round() as usize;
+    append_forward(&mut path, q, n_h, |k, _| {
+        let s = (2.0 * pi * p.tremor_hz * k as f32 * dt).sin();
+        (p.tremor_axis * (p.tremor_rate * s), p.tremor_dir * (p.tremor_accel * GRAVITY * s))
+    });
+    path
+}
+
+/// Table, pick-up and hold of `prerelease_path`, with the wind-up removed: the path ends where the wind-up would
+/// have started (no release). `q_release` is that attitude.
+pub fn hold_only_path(p: &PreReleaseParams, wind: &HandParams, q0: Quat, w0: V3, v0: V3) -> PreReleasePath {
+    let mut path = prerelease_path(p, wind, q0, w0, v0);
+    path.q_release = path.samples[path.wind_start].q;
+    path.samples.truncate(path.wind_start);
+    path
+}
+
+/// Set-down: `hold_only_path`, then a lowering of zero net velocity over `t_s` s (world acceleration
+/// -a_d g sin(2 pi tau) along z, no rotation), then `still` s at rest.
+#[allow(clippy::too_many_arguments)]
+pub fn set_down_path(p: &PreReleaseParams, wind: &HandParams, q0: Quat, w0: V3, v0: V3, a_d: f32, t_s: f32, still: f32) -> PreReleasePath {
+    let pi = core::f32::consts::PI;
+    let mut path = hold_only_path(p, wind, q0, w0, v0);
+    let q = path.q_release;
+    let n_s = (t_s / path.dt).round() as usize;
+    let q = append_forward(&mut path, q, n_s, |k, n| {
+        (V3::ZERO, V3::new(0.0, 0.0, -a_d * GRAVITY * (2.0 * pi * k as f32 / n as f32).sin()))
+    });
+    let n_still = (still / path.dt).round() as usize;
+    append_forward(&mut path, q, n_still, |_, _| (V3::ZERO, V3::ZERO));
+    path
+}
+
+/// Free flight from release `s0` with the motors off (the sim's state before arming), feeding `d` (armed: held mode
+/// lasts until release is detected). Accelerometer = specific force + white noise from `Rng(accel_seed)`, 1 kHz.
+/// Returns the index k of the sample it fires on (latency (k + 1) ms), or `None` within `max_steps`.
+pub fn detect_after_release(qp: &QuadParams, s0: &State, d: &mut DetectTrace, accel_noise: f32, accel_seed: u64, max_steps: usize) -> Option<usize> {
+    const DT: f32 = 0.001;
+    let mut s = State { p: s0.p, v: s0.v, q: s0.q, w: s0.w, thrust: s0.thrust };
+    let mut arng = Rng::new(accel_seed);
+    for k in 0..max_steps {
+        let accel = specific_force(qp, &s, V3::ZERO) + V3::new(arng.gauss(), arng.gauss(), arng.gauss()) * accel_noise;
+        if d.det.update(true, accel) {
+            return Some(k);
+        }
+        plant_step(qp, &mut s, &[0.0; 4], V3::ZERO, DT);
+    }
+    None
 }
