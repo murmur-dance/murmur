@@ -211,6 +211,23 @@ pub enum Attitude {
     /// As `Estimated`, with the `murmur-core` throw-mode accelerometer policy deciding when the accelerometer is
     /// used (E9-sim-est2). Onboard inputs only. Throw mode applies only when `simulate` runs with `throw_mode`.
     EstimatedThrowPolicy { imu: ImuParams, gains: MahonyGains, policy: ThrowAccelPolicy },
+    /// As `Estimated` (`policy: None`, magnitude gate) or `EstimatedThrowPolicy` (`Some`), but the estimate starts at
+    /// `init_err * q_true` instead of the true attitude: an error applied in the world frame (E9-sim-est3).
+    EstimatedFrom { imu: ImuParams, gains: MahonyGains, policy: Option<ThrowAccelPolicy>, init_err: Quat },
+}
+
+/// A pure tilt error of `e0` rad about the horizontal world axis (`axis.x`, `axis.y`, 0): applied in the world frame
+/// as `tilt_error(..) * q`, it moves "up" by exactly `e0` and adds no rotation about vertical. `e0 = 0` is exactly
+/// `Quat::IDENTITY`.
+pub fn tilt_error(axis: V3, e0: f32) -> Quat {
+    let h = V3::new(axis.x, axis.y, 0.0).normalized();
+    let (s, c) = ((0.5 * e0).sin(), (0.5 * e0).cos());
+    Quat { w: c, x: h.x * s, y: h.y * s, z: 0.0 }
+}
+
+/// Where `Attitude::EstimatedFrom` starts the estimate: `init_err` applied in the world frame to the true attitude.
+pub fn estimate_start(init_err: Quat, q_true: Quat) -> Quat {
+    init_err.hamilton(q_true)
 }
 
 /// Who decides whether the estimator uses an accelerometer sample.
@@ -261,6 +278,13 @@ pub fn simulate(
         }
         Attitude::EstimatedThrowPolicy { imu, gains, policy } => {
             Some((Mahony::new(gains, s.q), imu, Rng::new(imu.accel_seed), Gate::Throw(policy)))
+        }
+        Attitude::EstimatedFrom { imu, gains, policy, init_err } => {
+            let gate = match policy {
+                None => Gate::Magnitude,
+                Some(p) => Gate::Throw(p),
+            };
+            Some((Mahony::new(gains, estimate_start(init_err, s.q)), imu, Rng::new(imu.accel_seed), gate))
         }
     };
     let mut target = AttitudeTarget { q_des: Quat::IDENTITY, thrust: qp.af.mass * GRAVITY };
