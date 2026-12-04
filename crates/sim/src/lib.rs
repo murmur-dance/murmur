@@ -5,7 +5,7 @@
 //! each result does and does not show.
 
 use murmur_core::control::*;
-use murmur_core::detect::{DetectParams, ReleaseDetector};
+use murmur_core::detect::{torque_free_step, DetectParams, ReleaseDetector, TorqueFreeDetector, TorqueParams};
 use murmur_core::estimator::{HeldTrigger, Mahony, MahonyGains, PreRelease, ThrowAccelPolicy};
 use murmur_core::failsafe::{evaluate, Action, Inputs, Limits};
 use murmur_core::math::{Quat, V3};
@@ -503,13 +503,18 @@ pub struct HandPath {
 /// The wind-up truth ending at the release state (q0, w0, v0): the step after the last sample is release.
 /// The attitude is integrated backward from q0, so the forward pass lands on q0.
 pub fn hand_path(h: &HandParams, q0: Quat, w0: V3, v0: V3) -> HandPath {
+    hand_path_rate(h, q0, v0, |tau| hand_rate(h, w0, tau))
+}
+
+/// `hand_path` with the body rate at tau given by `rate` instead of `hand_rate` (E9-sim-detect2's late spin-up).
+pub fn hand_path_rate(h: &HandParams, q0: Quat, v0: V3, rate: impl Fn(f32) -> V3) -> HandPath {
     let n = hand_steps(h);
     let dt = hand_dt(h);
     let mut out = vec![HandSample { q: q0, w: V3::ZERO, a: V3::ZERO }; n];
     let mut q = q0;
     for k in (0..n).rev() {
         let tau = k as f32 / n as f32;
-        let w = hand_rate(h, w0, tau);
+        let w = rate(tau);
         // Forward step k is q_{k+1} = q_k.integrate(w_k, dt); invert it.
         q = q.integrate(-w, dt);
         out[k] = HandSample { q, w, a: hand_accel(h, v0, tau) };
@@ -624,8 +629,13 @@ pub struct PreReleasePath {
 /// Table, pick-up, hold, then the E9-sim-hand wind-up `wind`, ending at the release state (q0, w0, v0). Each phase is
 /// integrated backward from the start of the next, so the forward pass lands on q0 and every boundary has zero rate.
 pub fn prerelease_path(p: &PreReleaseParams, wind: &HandParams, q0: Quat, w0: V3, v0: V3) -> PreReleasePath {
+    prerelease_from(p, hand_path(wind, q0, w0, v0))
+}
+
+/// Table, pick-up and hold of `p` in front of the wind-up `w`, which ends at release (`w.q_release`).
+pub fn prerelease_from(p: &PreReleaseParams, w: HandPath) -> PreReleasePath {
     let pi = core::f32::consts::PI;
-    let w = hand_path(wind, q0, w0, v0);
+    let q0 = w.q_release;
     let dt = w.dt;
     let steps = |t: f32| (t / dt).round() as usize;
     let (n_t, n_p, n_h) = (steps(p.table), steps(p.pickup), steps(p.hold));
@@ -693,7 +703,7 @@ pub fn prerelease_phase(
     trigger: HeldTrigger,
     run: PreReleaseRun,
 ) -> PreReleaseOutcome {
-    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, &mut [])
+    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, &mut [], &mut [])
 }
 
 /// A release detector run alongside the pre-release estimator (E9-sim-detect, session 08).
@@ -725,7 +735,38 @@ pub fn prerelease_detect(
     run: PreReleaseRun,
     dets: &mut [DetectTrace],
 ) -> PreReleaseOutcome {
-    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, dets)
+    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, dets, &mut [])
+}
+
+/// D2 (E9-sim-detect2, session 09) run alongside the pre-release estimator, as `DetectTrace` for D1.
+#[derive(Clone, Copy, Debug)]
+pub struct Detect2Trace {
+    pub det: TorqueFreeDetector,
+    pub fired_at: Option<usize>,
+    pub max_run: u32,
+}
+
+impl Detect2Trace {
+    pub fn new(mag: DetectParams, tq: TorqueParams) -> Self {
+        Detect2Trace { det: TorqueFreeDetector::new(mag, tq), fired_at: None, max_run: 0 }
+    }
+}
+
+/// As `prerelease_detect`, plus D2 detectors in `dets2`, fed the same accelerometer sample and the bias-corrected gyro
+/// (raw minus the calibrated bias the trigger holds at the start of that sample: the gyro the estimator uses).
+#[allow(clippy::too_many_arguments)]
+pub fn prerelease_detect2(
+    path: &PreReleasePath,
+    imu: &ImuParams,
+    gyro_noise: f32,
+    gyro_seed: u64,
+    gains: MahonyGains,
+    trigger: HeldTrigger,
+    run: PreReleaseRun,
+    dets: &mut [DetectTrace],
+    dets2: &mut [Detect2Trace],
+) -> PreReleaseOutcome {
+    prerelease_impl(path, imu, gyro_noise, gyro_seed, gains, trigger, run, dets, dets2)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -738,6 +779,7 @@ fn prerelease_impl(
     trigger: HeldTrigger,
     run: PreReleaseRun,
     dets: &mut [DetectTrace],
+    dets2: &mut [Detect2Trace],
 ) -> PreReleaseOutcome {
     use murmur_core::gyrocal::{CalOutcome, CalParams, GyroCal};
     let cp = CalParams::default();
@@ -756,6 +798,7 @@ fn prerelease_impl(
         let accel = x.q.rotate_inv(x.a + V3::new(0.0, 0.0, GRAVITY))
             + V3::new(arng.gauss(), arng.gauss(), arng.gauss()) * imu.accel_noise;
         let held = trig.state() == PreRelease::Held;
+        let gyro = raw - trig.gyro_bias();
         for d in dets.iter_mut() {
             if d.det.fired() {
                 continue;
@@ -766,10 +809,19 @@ fn prerelease_impl(
                 d.fired_at = Some(k);
             }
         }
+        for d in dets2.iter_mut() {
+            if d.det.fired() {
+                continue;
+            }
+            let fired = d.det.update(held, accel, gyro);
+            d.max_run = d.max_run.max(d.det.run());
+            if fired {
+                d.fired_at = Some(k);
+            }
+        }
         if k >= cal_start && k < path.table_end {
             cal.push(raw, accel);
         }
-        let gyro = raw - trig.gyro_bias();
         let in_hold = path.hold.contains(&k);
         let admit = if run.hold_gyro_only && in_hold {
             false
@@ -916,4 +968,59 @@ pub fn detect_after_release(qp: &QuadParams, s0: &State, d: &mut DetectTrace, ac
         plant_step(qp, &mut s, &[0.0; 4], V3::ZERO, DT);
     }
     None
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// E9-sim-detect2 (session 09): D2's gyro after release, the IMU lever arm, and a late spin-up. Every number is
+// PLACEHOLDER, registered in docs/EXPERIMENTS.md before this code.
+
+/// Free flight from release `s0` with the motors off (as `detect_after_release`), feeding `det(accel, gyro)` one 1 kHz
+/// sample at a time until it returns true. Returns that sample's index k (latency (k + 1) ms), or `None` within
+/// `max_steps`.
+/// - Accelerometer: the specific force at the centre of mass, plus w' x r + w x (w x r) for an IMU at body offset `lever`
+///   (`V3::ZERO`: at the centre of mass, `detect_after_release`'s stream exactly), plus white noise from
+///   `Rng(accel_seed)`. With the motors off and no thrust, w' is the torque-free rate.
+/// - Gyro: body rate + `gyro_bias` + white noise `gyro_noise` from `Rng(gyro_seed)`.
+#[allow(clippy::too_many_arguments)]
+pub fn free_flight_imu(
+    qp: &QuadParams,
+    s0: &State,
+    accel_noise: f32,
+    accel_seed: u64,
+    lever: V3,
+    gyro_bias: V3,
+    gyro_noise: f32,
+    gyro_seed: u64,
+    max_steps: usize,
+    mut det: impl FnMut(V3, V3) -> bool,
+) -> Option<usize> {
+    const DT: f32 = 0.001;
+    assert!(s0.thrust.iter().all(|&t| t == 0.0), "free_flight_imu: thrust at release must be zero");
+    let mut s = State { p: s0.p, v: s0.v, q: s0.q, w: s0.w, thrust: s0.thrust };
+    let mut arng = Rng::new(accel_seed);
+    let mut grng = Rng::new(gyro_seed);
+    for k in 0..max_steps {
+        let wd = (torque_free_step(s.w, qp.af.inertia, DT) - s.w) * (1.0 / DT);
+        let arm = wd.cross(lever) + s.w.cross(s.w.cross(lever));
+        let accel = specific_force(qp, &s, V3::ZERO) + arm + V3::new(arng.gauss(), arng.gauss(), arng.gauss()) * accel_noise;
+        let gyro = s.w + gyro_bias + V3::new(grng.gauss(), grng.gauss(), grng.gauss()) * gyro_noise;
+        if det(accel, gyro) {
+            return Some(k);
+        }
+        plant_step(qp, &mut s, &[0.0; 4], V3::ZERO, DT);
+    }
+    None
+}
+
+/// E9-sim-detect2's late spin-up (PLACEHOLDER): `prerelease_path`, but the wind-up's spin-up happens only in its last
+/// `frac` of tau (rate 0 before 1 - frac, then linear to w0), plus the same wobble. The world acceleration, and so the
+/// accelerometer magnitude, is unchanged; the path still lands on (q0, w0, v0).
+pub fn late_spin_path(p: &PreReleaseParams, wind: &HandParams, q0: Quat, w0: V3, v0: V3, frac: f32) -> PreReleasePath {
+    let pi = core::f32::consts::PI;
+    let start = 1.0 - frac;
+    let rate = |tau: f32| {
+        let spin = if tau < start { V3::ZERO } else { w0 * ((tau - start) / frac) };
+        spin + wind.wobble_axis * (wind.wobble * (pi * tau).sin())
+    };
+    prerelease_from(p, hand_path_rate(wind, q0, v0, rate))
 }
