@@ -1772,3 +1772,84 @@ sd.
 - The other stress rows: within 0.005 rad of session 11 (rectangle x 2, the f rows, the hold rows, boot heading, one
   station, the dropout rows). Hold 30 s still fails: it is drift, not the fit.
 - Calibration: the softest calls are sigma x 4 (the floor sits at the line) and m = 5.
+
+## E9-sim-lh2 result (session 13; registration above unchanged)
+
+Run once: `cargo run --release -p murmur-sim --bin throw_lh2` at 0ebe283, tree clean, rustc 1.99.1, release. It finished at
+2026-12-04T21:42:20Z after about 249 s (the binary before it in the run ended at 21:38:11Z), exit 0. It was not a separate
+command: my identity script runs every binary at the new commit, and that now includes `throw_lh2`, so this is the first and
+only run of the registered binary. Every hand, IMU, airframe, detector and Lighthouse number is PLACEHOLDER. Position is
+ideal. Controls reproduced before any gated-fit row:
+- C1-C6 as in E9-sim-lh (C6: 0 mismatches under the gated fit).
+- C7: session 11's fit gave main 0.037 / 14,304 / 96, sigma x 4 0.282 / 14,308 / 92, sigma x 20 1.942 / 3,720 / 374, and
+  rectangle / 3 0.210 / 14,300 / 100: E9-sim-lh's numbers.
+
+**(a) PASS** (IMU- and Lighthouse-model sim). Heading p95 0.031-0.037 rad, tilt p95 0.004-0.018, the calibration 300 of 300,
+in all 48. Gated minus session 11's fit, per condition: heading p95 -0.0015 to +0.0005 rad.
+
+**(b) PASS** (estimated-attitude, ideal-position sim). (b1) 298 ok, 2 crash, 0 early, 0 missed in every condition (sum
+14,304 / 96, as session 11). (b2) lowest 299 / 298 / 293. Heading at 8 s p95 0.006-0.007.
+
+**Spec rows: sigma x 4 PASS, rectangle / 3 PASS.**
+
+| row | worst heading p95 (rad) | fail (a) | (b1) lowest / sum / crash | fixes table / held / flight | rejects per 1,000 sweeps: prior sd / position |
+|---|---|---|---|---|---|
+| main | 0.037 | 0 | 298 / 14,304 / 96 | 1000 / 156 / 769 | 0.0 / 0.0 |
+| sigma x 4 | 0.081 (session 11: 0.282) | 0 | 298 / 14,306 / 94 | 920 / 76 / 695 | 50.0 / 68.0 |
+| rectangle / 3 | 0.077 (0.210) | 0 | 298 / 14,304 / 96 | 965 / 116 / 744 | 21.9 / 29.6 |
+
+**Sigma x 20 = Lighthouse off: PASS.** 0 fixes accepted, and 0 conditions differ from Lighthouse off in release heading,
+tilt (bit for bit, every throw) or (b1). Worst heading p95 1.915 rad; (b1) lowest 58, sum 2,864.
+
+**How far the fixed fit goes (m rows, no line).** m = (sigma / 5e-4) x (30 mm / baseline).
+
+| m | worst heading p95 (rad) | fail (a) | (b1) lowest / sum | fixes table / held / flight | heading p95 at table end / hold end |
+|---|---|---|---|---|---|
+| 1 (main) | 0.037 | 0 | 298 / 14,304 | 1000 / 156 / 769 | 0.045 / 0.041 |
+| 2 | 0.074 | 0 | 298 / 14,304 | 996 / 145 / 767 | 0.052 / 0.072 |
+| 3 | 0.078 | 0 | 298 / 14,304 | 968 / 118 / 745 | 0.061 / 0.076 |
+| 3 (rectangle / 3) | 0.077 | 0 | 298 / 14,304 | 965 / 116 / 744 | 0.061 / 0.078 |
+| 4 | 0.081 | 0 | 298 / 14,306 | 920 / 76 / 695 | 0.070 / 0.085 |
+| 5 | 0.089 | 0 | 298 / 14,324 | 867 / 23 / 655 | 0.079 / 0.086 |
+| 6 | 1.531 | 48 | 295 / 14,222 | 338 / 0 / 379 | 1.536 / 1.531 |
+| 8 | 1.915 | 48 | 96 / 4,737 | 0 / 0 / 32 | 1.909 / 1.915 |
+| 20 | 1.915 | 48 | 58 / 2,864 | 0 / 0 / 0 | 1.909 / 1.915 |
+
+- (a) holds to m = 5 and fails at m = 6, where the level table passes the prior gate in only some headings (338 table fixes
+  per throw, against 1,000).
+- From m = 2 to 5 the worst p95 barely moves (0.074-0.089); it does not grow with m. A hypothesis, not checked: the gate
+  caps the accepted per-fix sd at 0.3 rad, so above m = 2 the worst accepted hand fixes are about equally poor at every m,
+  and they set the p95.
+- In flight the drone is nearer the stations than the hand, so flight fixes pass the gate at m = 8 (32 per throw), and at m = 6
+  they turn a release heading p95 of 1.53 rad into (b1) 295 of 300. Session 11 saw no in-flight effect because its release
+  heading was already good.
+
+**The other stress rows** equal session 11's in worst heading p95 and (b1): rectangle x 2 0.021, cover f 0 0.029, f 0.5 and
+1.0 0.048, hold 10 s 0.063, hold 30 s 0.120 (fail in all 48: drift, not the fit), boot heading 0.037, one station 0.045
+(b1 298 / 14,305 / 95), the dropout rows 298 / 14,304 / 96. Worst tilt p95 0.017-0.018 in every row; no early fire or missed
+release in any row.
+
+**Rejects at nominal** (main, per 1,000 sweeps before release): too few 151.3, prior sd 0.0, no fit 0.3, chi-square 0.0,
+inverse 0.0, position 0.0. Table fixes: median prior-point sd 0.0497-0.0513 rad against an RMS error of 0.0508-0.0518, a
+ratio of 1.007-1.025.
+
+**Prediction scored.**
+- Controls C1-C7: hit.
+- Main: hit. (a) worst 0.037 (said 0.034-0.040, within 0.003 of session 11: -0.0015 to +0.0005). (b1) 298 (said >= 297);
+  (b2) as session 11.
+- Rejects at nominal by the inverse or position gates: 0.0 per 1,000 (said at most 1). Hit.
+- Sigma x 4: PASS at 0.081 (said 0.07-0.10, borderline). Hit. (b1) 298 (said >= 290). Hit.
+- Rectangle / 3: PASS at 0.077 (said 0.05-0.08). Hit.
+- Sigma x 20: 0 fixes, bit-equal to off, (b1) lowest 58. Hit.
+- m = 3: 0.078, within 0.001 of rectangle / 3. Hit. m = 6: FAIL in all 48, worst > 1 rad. Hit.
+- **Miss: m = 2.** 0.074 (said 0.04-0.06). It sits near m = 3-5, not halfway to main.
+- **Miss: m = 5.** PASS in all 48 at 0.089 (said 0.09-0.13, FAIL in some). I scaled the floor with m; the p95 stayed flat.
+- **Miss: m = 8.** Not equal to off: 32 flight fixes per throw and (b1) 96 against off's 58. My limit statement used the hand's
+  geometry and forgot that the drone flies nearer the stations.
+- The other stress rows within 0.005 of session 11: hit (all equal).
+- Calibration: I named sigma x 4 and m = 5 the softest calls. Sigma x 4 landed; m = 5 missed in direction.
+
+**What #30 asked, answered.** Both defects are fixed in `yaw_fix_gated`, and the misses they caused are gone: sigma x 4
+and rectangle / 3 are inside the spec, and sigma x 20 is Lighthouse off. With the registered gain and gates, the fit holds
+(a) up to m = 5 and stops at m = 6. Above m = 2, the worst p95 tracks the 0.3 rad gate, not the noise (unchecked). Further
+reach would need a different fusion gain or gate, which is a new registration.
