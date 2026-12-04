@@ -1,6 +1,7 @@
 //! Pre-release path and IMU-only held-mode trigger mechanics in sim (session 06, new file, E9-sim-trigger, #19).
 //! These check construction and mechanism with still or closed-form motion, not any PLACEHOLDER hand result
 //! (that is `bin/held_trigger`).
+use murmur_core::control::GRAVITY;
 use murmur_core::estimator::{HeldTrigger, MahonyGains, ThrowAccelPolicy};
 use murmur_core::math::{Quat, V3};
 use murmur_sim::*;
@@ -73,6 +74,28 @@ fn phases_stitch_and_the_forward_pass_lands_on_the_release_state() {
         }
         assert!(quat_angle(q, q0) < 2e-3, "T_h={hold}: forward pass ends {} rad from q0", quat_angle(q, q0));
         assert!(quat_angle(p.samples[p.hold.start].q, p.samples[p.wind_start].q) < 0.01, "hold has net rotation");
+        // Every step: the stored attitude follows the stored rate (probe S2, a hold sign flip over whole tremor cycles,
+        // survived the endpoint checks above).
+        // Component distance, not `quat_angle`: f32 acos cannot resolve angles below about 7e-4 rad. A rate sign error
+        // shows as about 2 |w| dt (1e-3 at the tremor peak); the backward/forward round trip is O((|w| dt)^2).
+        let mut worst = 0.0f32;
+        for k in 0..p.samples.len() - 1 {
+            let (a, b) = (p.samples[k].q.integrate(p.samples[k].w, p.dt), p.samples[k + 1].q);
+            let d = |s: f32| {
+                let (w, x, y, z) = (a.w - s * b.w, a.x - s * b.x, a.y - s * b.y, a.z - s * b.z);
+                (w * w + x * x + y * y + z * z).sqrt()
+            };
+            worst = worst.max(d(1.0).min(d(-1.0)));
+        }
+        assert!(worst < 5e-5, "T_h={hold}: attitude and rate disagree by up to {worst} (quaternion components)");
+        // The pick-up lifts and the hold sways (probes S8, S9 survived without these).
+        let pick = &p.samples[p.table_end..p.hold.start];
+        let lift = pick.iter().map(|x| x.a.z).fold(0.0, f32::max);
+        assert!((lift - 3.0).abs() < 0.01 && pick.iter().all(|x| x.a.x == 0.0 && x.a.y == 0.0), "pick-up lift {lift}");
+        if hold > 0.0 {
+            let peak = p.samples[p.hold.clone()].iter().map(|x| x.a.norm()).fold(0.0, f32::max) / GRAVITY;
+            assert!(peak > 0.15 && peak < 0.21, "hold peak {peak} g (tremor 0.05 + sway 0.15)");
+        }
         assert!(quat_angle(p.samples[p.table_end].q, p.samples[p.hold.start].q) > 0.1, "pick-up does not turn");
     }
 }
