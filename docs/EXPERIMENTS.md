@@ -28,7 +28,7 @@ controller and mixer, not the estimator or the hardware.
 | E9-sim-cal C | E9-sim-est2 throws flown after the calibration, b = 0.05, 0.2, 0.2 z-only; estimated-attitude, ideal-position sim | as E9-sim-est | >= 95% at every arm delay <= 150 ms, each b | PASS in sim: 99.7 / 99.3 / 97.7% at each b (= E9-sim); uncalibrated 0.2 z-only 0.0%; #15, #2 |
 | E9-sim-hand a | Release tilt-estimate error from a PLACEHOLDER hand wind-up, current estimator (magnitude gate before release), swept over 24 hand conditions x b = 0, 0.05; IMU-model sim, PLACEHOLDER hand model | release tilt error p95 per condition | <= 0.20 rad (#13 spec) in every condition | FAIL in sim, PLACEHOLDER hand model: 4 of 48 conditions above 0.20 (all T_w 0.5 s, A 1 g), worst p95 0.253 rad (`bin/hand_throw`, d8b7558); #17 |
 | E9-sim-hand b | Same, with a pre-release (held) policy: innovation gate from the start of the wind-up; then the E9-sim-est2 throw end to end; estimated-attitude, ideal-position sim, PLACEHOLDER hand model | release error p95; throw success | release p95 <= 0.20 rad and >= 95% at every arm delay <= 150 ms, in every condition | PASS in sim, PLACEHOLDER hand model: worst release p95 0.032 rad; 99.7 / 99.3 / 97.7% at 50 / 100 / 150 ms in all 48 conditions (d8b7558); #17 |
-| E9-sim-trigger | E9-sim-hand (b) with the held policy entered by an onboard trigger (accepted stillness calibration) instead of by fiat, through table, pick-up, a hold of T_h = 0-30 s and the wind-up; estimated-attitude, ideal-position sim, PLACEHOLDER hand model | release tilt error p95; throw success | release p95 <= 0.20 rad and >= 95% at every arm delay <= 150 ms, in every one of 32 conditions | FAIL in sim, PLACEHOLDER hand model: release tilt passes (worst p95 0.163 rad) but 12.0-25.0% success at 150 ms in all 32; an unregistered diagnostic puts the failure on heading (yaw) error, not tilt (`bin/held_trigger`, be0e22a); #19, #2 |
+| E9-sim-trigger | E9-sim-hand (b) with the held policy entered by an onboard trigger (accepted stillness calibration) instead of by fiat, through table, pick-up, a hold of T_h = 0-30 s and the wind-up; estimated-attitude, ideal-position sim, PLACEHOLDER hand model | release tilt error p95; throw success | release p95 <= 0.20 rad and >= 95% at every arm delay <= 150 ms, in every one of 32 conditions | FAIL in sim, PLACEHOLDER hand model: release tilt passes (worst p95 0.163 rad) but 12.0-24.0% success at 150 ms in all 32; an unregistered diagnostic puts the failure on heading (yaw) error, not tilt (`bin/held_trigger`, be0e22a); #19, #2 |
 | E9 | Hand-throw recovery on hardware | success rate, altitude lost (p50/p95), time to hover | set after sim-vs-bench check | not started |
 | E10 | Show timing | clock offset between drones; LED sync error (camera-timed); trajectory tracking error | clock < 1 ms; LED < 1 frame at 60 fps | not started |
 | E11 | Human-reactive latency | dancer motion -> drone motor command latency, p50/p95 | set after first measurement | not started |
@@ -666,7 +666,7 @@ Calibration accepted 300 / 300 in every condition, and the tilt error at entry w
 - Release tilt error p95 is at most 0.163 rad across the 32 main conditions:
   - tremor holds: 0.005-0.041 rad;
   - sway holds (T_h > 0): 0.052-0.163 rad.
-- Every one of the 32 conditions is below 95% at every arm delay. Success is 36-75 of 300 at 150 ms (12.0-25.0%).
+- Every one of the 32 conditions is below 95% at every arm delay. Success is 36-72 of 300 at 150 ms (12.0-24.0%), and 36-75 at any delay.
 - Domains: release error is IMU-model sim, PLACEHOLDER hand model. End to end is estimated-attitude, ideal-position sim, PLACEHOLDER hand model.
 
 **Diagnostic, not registered** (`bin/held_trigger_diag`, e503a76, clean; written after the run). Six main conditions were
@@ -679,7 +679,7 @@ remaining error is pure tilt):
 | cal, T_h 0 | 0.940 / 1.928 rad | 295 / 300 |
 | spec, T_h 30 s | 1.675 / 3.055 rad | 292 / 300 |
 
-The other four conditions fall between these. Aligned success is 292-299 at every delay, against 36-75 as run.
+The other four conditions fall between these. Aligned success is 292-299 at every delay, against 36-75 as run (any delay).
 
 The cause: there is no heading reference. On the table, the bias component along body up (0.2 rad/s total) is unobservable
 from gravity and integrates into heading for 10 s before calibration. After calibration, the residual's vertical component keeps
@@ -709,7 +709,7 @@ is a tilt spec. Heading at release was never measured, and it is the binding con
 | Main grid PASS | FAIL (end to end) | miss |
 | Release p95 <= 0.05 in all 32 | tremor yes; sway up to 0.163 | miss |
 | T_h = 30 within 0.01 of T_h = 2 | tremor yes; sway cal 0.053 → 0.099 | miss for sway |
-| 299 / 298 / 293 ok in all 32 | 36-75 | large miss |
+| 299 / 298 / 293 ok in all 32 | 36-75 at any delay | large miss |
 | Calibration 300 / 300 | 300 / 300 | hit |
 | Late, f = 0.25 | A = 0.25 0.061 (outside 0.03-0.06); A = 1 0.142 (outside 0.04-0.09) | miss |
 | Late, f = 0.5 | A = 0.25 0.152 (outside 0.08-0.12); A = 1 0.259 (outside 0.12-0.18) | miss |

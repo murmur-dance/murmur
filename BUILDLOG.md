@@ -206,7 +206,7 @@ Newest at the bottom. Failures stay in.
   - Nothing showed me a result early this time.
 - Result, run once at be0e22a, clean: **FAIL.**
   - Release tilt is inside the spec everywhere: worst p95 0.163 rad, tremor holds at most 0.041.
-  - But throws succeed only 36-75 of 300 at 150 ms in all 32 conditions.
+  - But throws succeed only 36-72 of 300 at 150 ms in all 32 conditions.
 - Unregistered diagnostic (e503a76): the heading error at release is 0.94-1.68 rad at p50. With heading aligned, 292-299 / 300.
   The pre-release interval integrates unobservable bias into heading, and the #13 spec only covers tilt. Filed #20; commented
   on #2.
@@ -216,3 +216,6 @@ Newest at the bottom. Failures stay in.
   - two of the four T_h = 0 already-off values.
   Hits: the already-off lockout threshold, the gyro-only bound, and calibration 300 / 300.
 - Not yet true: a heading source; a measured heading tolerance; real hand motion; a position system and its frame; hardware.
+- Wart, caught while checking the blog post against the output: I had quoted 36-75 of 300 (the range over all delays) as the
+  150 ms range. At 150 ms it is 36-72 (12.0-24.0%). Corrected in the result section, this entry, the session report, the PR
+  body and the issue texts (#19, #20, #2) before review.
