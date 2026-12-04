@@ -510,3 +510,44 @@ Newest at the bottom. Failures stay in.
 - Wart: a `git stash` / `stash pop` turned post 01's `git mv` into an add plus an unstaged delete. b18d7a4 had the post twice,
   and my local checks could not see it. Site CI did (run 47416676439, Build: "Found path collisions"). Fixed in 1669700, and
   re-checked on a clean tree.
+
+## 2026-12-04 (session 13): the Lighthouse fit's two defects fixed (E9-sim-lh2, #30)
+
+- Relayed by murmur-dance-be; Scott agreed the plan ("agree"). Before this work, on Scott's instruction, I merged #31 (merge
+  commit d4be959, CI run 47423293235 green on it).
+- Diagnostics first (unregistered, session 11's fit, sources and output on #30):
+  - The sigma x 4 error is born in the hand: the hold's fixes have a per-throw mean error of p95 0.412 rad (main 0.023).
+  - At a fixed pose, removing the sd gate takes the per-pose bias (sigma x 4, 3 photodiodes) from p95 0.642 to 0.094.
+    The bias is mostly selection: the gate, evaluated at the fitted point, keeps one side of the noise.
+  - Rectangle / 3 is sigma x 3 to the fit.
+- Decided, unless Scott objects: the fix is the gates, not the fusion. The sd gate moves to the prior point (geometry and
+  estimate, not this sweep's noise), and a failed inverse and a fitted position more than 1 m from the start reject. The
+  gain, max_sd and chi-square gate stay as registered. Session 11's `yaw_fix` stays unchanged as the control.
+- Registered first (8e46f21). Code: 0e8abf5 (core `yaw_fix_gated`), d2db1eb (sim `FitRule`). Tests: cfd31f8 and 99e64fa
+  (new file `sim/tests/lighthouse2.rs`, 6 tests). Binary: 0ebe283 (`bin/throw_lh2`, with C7: session 11's fit reproduces
+  E9-sim-lh).
+- Probes: 9 mutants, all killed. Two survived the first test set: with the inverse gate removed, every failed inverse at
+  sigma x 20 also lay more than 1 m away, so the position gate hid it. A 1 mm receiver gives failed inverses near the start,
+  and a new test uses them.
+- Line probes: a C7 mismatch in heading, and one in crash count, each VOID the run (exit 2, no gated row). My first probe
+  of the x 20 line was voided by C7 too, since C7 reuses the stress row, and tested nothing. P3b opens the prior gate and
+  zeroes the spec threshold: the x 20 = off line fails (48 conditions differ), and the spec lines and (a) fail.
+- Identity: the 16 existing outputs (and murmur-sim's CSVs, the 14 figure files) at 0ebe283 equal c2ee4ae's apart from
+  provenance.
+- Result (one run, at 0ebe283, clean): controls C1-C7 reproduced. Main (a) PASS 0.037 and (b) PASS. Sigma x 4 PASS
+  (0.081, from 0.282), rectangle / 3 PASS (0.077, from 0.210), sigma x 20 = Lighthouse off bit for bit. The fit holds (a)
+  to m = 5 and fails at m = 6. Misses: m = 2 and m = 5 (the p95 is flat from m = 2 to 5, not growing with m) and m = 8
+  (flight fixes pass, because the drone flies nearer the stations).
+- Wart: the registered run was not a command I typed. The identity script runs every binary at the new commit, so it ran
+  `throw_lh2` once, and that is the run. Nothing was re-run.
+- Wart: `cargo fmt -- <file>` reformatted the whole workspace (51 files, inherited tests included): the project is not
+  rustfmt-formatted, and the guard hook does not see Bash. Everything but my new test file was committed. I restored each
+  file from HEAD and redid the test by hand; the diff against HEAD was then empty.
+- Wart: two bugs in my new test, both in what it assumed. A +inf inverse is refused by session 11's fit too, and the prior
+  gate can reject a failed fit before the inverse gate does.
+- The arc post (weight 7, sessions 11 and 13): murmur-dance/murmur.dance#32, 1,951 prose words, site build green (run
+  47434847325). Its figure `lh-noise-reach` is in a new `fig::MORE` registry (tests/fig.rs pins `DEFS` at 7), tested by the
+  new `sim/tests/fig_more.rs` (6 tests; 4 mutants killed: a wrong record row, a typed-in label, a legend marker without its
+  hit circle, a dropped point). Generated at 9afad13, clean. `fig all` now writes 8 figures.
+- Wart: the light/dark check of the post was the figure only (the site's `--viz-*` values substituted, rendered with rsvg).
+  A headless-browser screenshot of the built page was refused by the permission system, and I did not work around it.

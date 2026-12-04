@@ -8,7 +8,7 @@ use murmur_core::control::*;
 use murmur_core::detect::{torque_free_step, DetectParams, ReleaseDetector, TorqueBandDetector, TorqueFreeDetector, TorqueParams};
 use murmur_core::estimator::{HeldTrigger, Mahony, MahonyGains, PreRelease, ThrowAccelPolicy};
 use murmur_core::failsafe::{evaluate, Action, Inputs, Limits};
-use murmur_core::lighthouse::{fuse, wrap, yaw_fix, FixParams, Receiver, Station, Sweep, MAX_SENSORS};
+use murmur_core::lighthouse::{fuse, wrap, yaw_fix, yaw_fix_gated, FixParams, Receiver, Station, Sweep, YawFix, MAX_SENSORS};
 use murmur_core::math::{Quat, V3};
 use murmur_core::mixer::*;
 
@@ -359,7 +359,7 @@ pub fn simulate_with_gains(
                         for j in 0..2 {
                             if lh.on[j] && k % lh.period == lh.offset[j] {
                                 let sw = lh_sweep(lh, j, s.p, s.q, &[false; MAX_SENSORS], lrng);
-                                if let Some(f) = yaw_fix(&lh.stations[j], &lh.rx, &sw, m.q(), s.p, &lh.fix) {
+                                if let Some(f) = lh_fit(lh, j, &sw, m.q(), s.p, None) {
                                     fuse(m, &f, &lh.fix);
                                     stats.lh_fixes += 1;
                                 }
@@ -942,7 +942,7 @@ fn prerelease_impl(
                     let covered = if k >= path.table_end { l.covered } else { [false; MAX_SENSORS] };
                     let sw = lh_sweep(&l.lh, j, l.p_hand, x.q, &covered, &mut lrng);
                     lhs.sweeps += 1;
-                    if let Some(f) = yaw_fix(&l.lh.stations[j], &l.lh.rx, &sw, m.q(), l.p_hand, &l.lh.fix) {
+                    if let Some(f) = lh_fit(&l.lh, j, &sw, m.q(), l.p_hand, Some(&mut lhs.rejects)) {
                         if k < path.table_end {
                             lhs.fixes_table += 1;
                             lhs.table_sd.push(f.sd);
@@ -965,6 +965,14 @@ fn prerelease_impl(
             trig.admit(&m, accel)
         };
         let used = m.update_with(gyro, accel, path.dt, admit);
+        if lh.is_some() {
+            if k + 1 == path.table_end {
+                lhs.heading_table_end = heading_turn(m.q(), x.q);
+            }
+            if k + 1 == path.hold.end {
+                lhs.heading_hold_end = heading_turn(m.q(), x.q);
+            }
+        }
         if in_hold {
             hold_used += used as usize;
         }
@@ -1181,6 +1189,8 @@ pub struct LhSim {
     pub fix: FixParams,
     /// Seed of the angle-noise Rng.
     pub seed: u64,
+    /// Which fit runs (before release and in flight). `placeholder()`: session 11's.
+    pub rule: FitRule,
 }
 
 impl LhSim {
@@ -1198,7 +1208,35 @@ impl LhSim {
             station_fov: (75f32.to_radians(), 55f32.to_radians()),
             fix: FixParams::default(),
             seed: 79,
+            rule: FitRule::Session11,
         }
+    }
+}
+
+/// The Lighthouse fit the sim runs (E9-sim-lh2, session 13, #30).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FitRule {
+    /// Session 11's `yaw_fix` (E9-sim-lh), defects included: the control.
+    Session11,
+    /// Session 13's `yaw_fix_gated`: prior-point sd gate, failed-inverse and position gates.
+    Gated,
+}
+
+/// One station's fix under `lh.rule`, from the fit's start `p0`. Under `FitRule::Gated`, a rejected sweep counts in
+/// `rejects` by `Reject::index`.
+pub fn lh_fit(lh: &LhSim, j: usize, sw: &Sweep, q_est: Quat, p0: V3, rejects: Option<&mut [u32; 6]>) -> Option<YawFix> {
+    let st = &lh.stations[j];
+    match lh.rule {
+        FitRule::Session11 => yaw_fix(st, &lh.rx, sw, q_est, p0, &lh.fix),
+        FitRule::Gated => match yaw_fix_gated(st, &lh.rx, sw, q_est, p0, &lh.fix) {
+            Ok(f) => Some(f),
+            Err(r) => {
+                if let Some(c) = rejects {
+                    c[r.index()] += 1;
+                }
+                None
+            }
+        },
     }
 }
 
@@ -1223,6 +1261,11 @@ pub struct LhStats {
     /// Table fixes: predicted sd of each, and the sum of (delta - true turn)^2.
     pub table_sd: Vec<f32>,
     pub table_err2: f64,
+    /// E9-sim-lh2: sweeps `yaw_fix_gated` rejected, by `Reject::index` (0 under session 11's fit).
+    pub rejects: [u32; 6],
+    /// Signed heading error (`heading_turn`) after the last table step and after the last hold step, rad.
+    pub heading_table_end: f32,
+    pub heading_hold_end: f32,
 }
 
 fn rot_z(a: f32) -> Quat {

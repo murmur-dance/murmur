@@ -205,7 +205,9 @@ fn gauss_newton(st: &Station, c: &[V3], meas: &[(f32, f32)], p0: V3, d0: f32) ->
 }
 
 /// The heading fix from one station's sweep, or `None` if it saw too few photodiodes, the fit did not converge, or a
-/// gate failed. `q_est`: the attitude estimate (its tilt is taken as true); `p0`: the starting position for the fit.
+/// gate failed. Session 11's fit (E9-sim-lh), kept unchanged as the E9-sim-lh2 control. Its two defects (#30): a failed
+/// inverse gets sd 0 and passes the sd gate, and the sd gate, evaluated at the fitted point, selects on the noise. See
+/// `yaw_fix_gated`. `q_est`: the attitude estimate (its tilt is taken as true); `p0`: the starting position for the fit.
 pub fn yaw_fix(st: &Station, rx: &Receiver, sw: &Sweep, q_est: Quat, p0: V3, fp: &FixParams) -> Option<YawFix> {
     let mut c = [V3::ZERO; MAX_SENSORS];
     let mut meas = [(0.0f32, 0.0f32); MAX_SENSORS];
@@ -241,6 +243,98 @@ pub fn yaw_fix(st: &Station, rx: &Receiver, sw: &Sweep, q_est: Quat, p0: V3, fp:
         return None;
     }
     Some(YawFix { delta: wrap(d), sd, chi2, used: m, p })
+}
+
+/// Largest accepted distance of the fitted position from the fit's start, m (E9-sim-lh2, #30). PLACEHOLDER: about 6 range
+/// sd of one nominal sweep.
+pub const MAX_JUMP: f32 = 1.0;
+
+/// Why `yaw_fix_gated` rejected a sweep, in the order the gates run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reject {
+    /// Fewer photodiodes seen than the fit needs.
+    TooFew,
+    /// The prior-point sd is not finite and positive, or above `max_sd`.
+    PriorSd,
+    /// No start converged.
+    NoFit,
+    /// Chi-square per residual degree of freedom above `max_chi2`.
+    Chi2,
+    /// (J^T J)^-1_dd at the solution is not finite and positive: the fit failed.
+    Inverse,
+    /// The fitted position is more than `MAX_JUMP` from the start.
+    Position,
+}
+
+impl Reject {
+    pub const ALL: [Reject; 6] = [Reject::TooFew, Reject::PriorSd, Reject::NoFit, Reject::Chi2, Reject::Inverse, Reject::Position];
+    /// Position in `ALL`.
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// E9-sim-lh2 (session 13, #30; registered in docs/EXPERIMENTS.md before this code): `yaw_fix` with its two defects fixed.
+/// - The sd gate is evaluated at the prior point: the start `p0` and the estimate's heading (turn 0), with the photodiodes
+///   this sweep saw. J^T J does not depend on the measured angles, so the gate depends on the geometry and the estimate,
+///   not on this sweep's noise, and cannot select on its error. (`yaw_fix` evaluates it at the fitted point.)
+/// - A solution whose (J^T J)^-1_dd is not finite and positive is a failed fit and is rejected. (`yaw_fix` clamps it to 0,
+///   which passes its sd gate.)
+/// - A fitted position more than `MAX_JUMP` from `p0` is rejected.
+///
+/// The fit itself (unknowns, Gauss-Newton, starts, convergence and chi-square gate) is `yaw_fix`'s. The result's `sd` is the
+/// prior-point sd.
+pub fn yaw_fix_gated(st: &Station, rx: &Receiver, sw: &Sweep, q_est: Quat, p0: V3, fp: &FixParams) -> Result<YawFix, Reject> {
+    let mut c = [V3::ZERO; MAX_SENSORS];
+    let mut meas = [(0.0f32, 0.0f32); MAX_SENSORS];
+    let mut m = 0;
+    for i in 0..rx.n.min(MAX_SENSORS) {
+        if sw.seen[i] {
+            c[m] = q_est.rotate(rx.sensors[i]);
+            meas[m] = sw.angles[i];
+            m += 1;
+        }
+    }
+    if m < fp.min_sensors.max(3) {
+        return Err(Reject::TooFew);
+    }
+    let (a0, _, _) = normal_eq(st, &c[..m], &meas[..m], p0, 0.0);
+    let inv0 = solve4(a0, [0.0, 0.0, 0.0, 1.0]).map_or(f32::NAN, |x| x[3]);
+    if !(inv0 > 0.0 && inv0.is_finite()) {
+        return Err(Reject::PriorSd);
+    }
+    let sd0 = fp.sigma * libm::sqrtf(inv0);
+    let informative = sd0 <= fp.max_sd; // false for NaN
+    if !informative {
+        return Err(Reject::PriorSd);
+    }
+    let dof = (2 * m - 4) as f32;
+    let sigma2 = fp.sigma * fp.sigma;
+    let mut best: Option<(V3, f32, f32, f32)> = None;
+    for (k, &d0) in STARTS.iter().enumerate() {
+        if let Some(sol) = gauss_newton(st, &c[..m], &meas[..m], p0, d0) {
+            if best.is_none_or(|b| sol.2 < b.2) {
+                best = Some(sol);
+            }
+        }
+        if k == 0 && best.is_some_and(|b| b.2 / sigma2 / dof <= fp.max_chi2) {
+            break;
+        }
+    }
+    let (p, d, sq, inv) = best.ok_or(Reject::NoFit)?;
+    let chi2 = sq / sigma2 / dof;
+    let consistent = chi2 <= fp.max_chi2; // false for NaN
+    if !consistent {
+        return Err(Reject::Chi2);
+    }
+    if !(inv > 0.0 && inv.is_finite()) {
+        return Err(Reject::Inverse);
+    }
+    let near = (p - p0).norm() <= MAX_JUMP; // false for NaN
+    if !near {
+        return Err(Reject::Position);
+    }
+    Ok(YawFix { delta: wrap(d), sd: sd0, chi2, used: m, p })
 }
 
 /// Apply an accepted fix: turn the estimate about world vertical by `fp.gain * fix.delta`.

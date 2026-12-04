@@ -1657,3 +1657,199 @@ number. The throws already succeed on the release estimate.
 - The mechanism is a hypothesis, not checked: nonlinearity, and selection by the sd gate on a fitted range correlated with
   delta.
 - The registered result above stands at d00a4e4.
+
+## E9-sim-lh2 registration (session 13, committed before any E9-sim-lh2 code or run)
+
+**Question (#30; #29).** Session 11's yaw fix passed (a) and (b), and missed three stress rows: sigma x 4 (worst heading
+p95 0.282 rad), rectangle / 3 (0.210) and sigma x 20 (1.942, not equal to Lighthouse off). #30 names two defects. This
+registration fixes each, keeps session 11's lines, and asks:
+- Do (a) and (b) still pass at nominal noise?
+- Do sigma x 4 and rectangle / 3 come inside (a)'s spec? If not, how far does the fixed fit go, and what limits it?
+- Is sigma x 20 identical to Lighthouse off?
+
+**Domain.** As E9-sim-lh: (a) IMU- and Lighthouse-model sim, (b) estimated-attitude, ideal-position sim. Every hand,
+Lighthouse, IMU, airframe and detector number is PLACEHOLDER. The fit's start position is the true position (ideal
+position); the fit still fits its own position.
+
+**Diagnostics behind this registration (unregistered, session 11's fit, not results).** Scratch worktree at d4be959 with a
+scratch patch, rustc 1.99.1, release. Sources go on #30.
+- In the throw (throw_lh's draws and seeds, pre-release only), the sigma x 4 error is born in the hand. Heading error p95
+  over all throws: 0.068 rad at table end, 0.136 after the turn and pick-up, 0.241 at the end of the hold. The per-throw mean
+  error of the hold's fixes has |p95| 0.412 rad (main: 0.023). Rectangle / 3: 0.059, 0.102, 0.194; hold mean 0.320. The
+  harness reproduces the registered worst p95 (main 0.037, sigma x 4 0.282, rectangle / 3 0.210).
+- At a fixed pose (uniform random attitude at the hand position, estimate = truth, 1,000 sweeps, 300 poses), |per-pose mean
+  turn| p95, under three acceptance rules on the same fixes:
+
+  | case | as built | no sd gate, failed inverse rejected | that, plus fitted position within 1 m |
+  |---|---|---|---|
+  | nominal, 4 photodiodes | 0.005 | 0.005 | 0.005 |
+  | nominal, 3 photodiodes | 0.008 | 0.008 | 0.007 |
+  | sigma x 4, 4 photodiodes | 0.389 | 0.033 | 0.024 |
+  | sigma x 4, 3 photodiodes | 0.642 | 0.094 | 0.064 |
+  | rectangle / 3, 4 photodiodes | 0.170 | 0.020 | 0.019 |
+  | rectangle / 3, 3 photodiodes | 0.387 | 0.038 | 0.040 |
+
+- Linearized at the truth (J^T J from the fit's own normal equations; not the sim), the predicted sd of the turn at nominal
+  noise: level table p50 0.0507 rad (max 0.0566); hand, uniform attitude, 4 photodiodes p50 0.066 (p90 0.100), 3
+  photodiodes p50 0.081 (p90 0.137, max 0.210). Range sd p50 0.13-0.17 m.
+
+**The physics.**
+- **Defect 1, the gate.** `sd = sigma sqrt(max(inv, 0))`: a failed inverse gives sd 0 and passes the sd gate, and nothing
+  checks the fitted position. At sigma x 20, fits 3.7e7 m away were accepted (#30).
+- **Defect 2, the bias: selection by the sd gate.** The gate is evaluated at the fitted point. The predicted sd there depends
+  on the fitted range and turn: a noise draw that fits the receiver nearer, or turned more face-on, predicts a smaller sd.
+  Where a pose's sd is near the 0.3 rad gate, the gate keeps a one-sided subset of the draws, and its mean is not the truth.
+  The hand holds the pose for 2 s, five to ten time constants of the fusion (0.2-0.4 s with one or two stations), so the estimate converges onto that mean. The table
+  above shows it: removing the gate takes sigma x 4, 3 photodiodes, from 0.642 to 0.094. At nominal the gate does not bind
+  (sd about 0.05-0.08 against 0.3), so nominal is unchanged.
+- **Rectangle / 3 is sigma x 3.** The fit sees the angles in units of the receiver's angular size, so the per-fix sd scales
+  with m = (sigma / 5e-4) x (30 mm / baseline). Session 11's per-fix sd (0.150 against 0.197) and its misses (0.210 against
+  0.282) both have the ratio 3 : 4.
+- **What is left once the selection is gone.**
+  - Nonlinearity: a bias of order sd^2. Sigma x 4, 3 photodiodes: p95 0.064 rad (max 0.155) in the table above.
+  - The fusion's noise floor: per-fix sd x sqrt(g / (2 - g)) = 0.16 sd at g = 0.05. At m = 4, hand sweeps (3 photodiodes,
+    f = 0.25) have sd about 0.25-0.3, so the floor is about 0.04-0.05 rad and its p95 alone is about 0.08-0.09. This is the
+    session 11 prediction for sigma x 4 (0.07-0.11, borderline), which assumed an unbiased fit.
+- **Where the fixed fit stops.** The prior-point sd gate (below) passes a sweep while m x sd_nominal <= 0.3.
+  - 3-photodiode hand sweeps: 94%, 72%, 39%, 12% and 0% pass at m = 2, 3, 4, 5 and 6.
+  - The level table (4 photodiodes, sd p10 0.044, max 0.057): all pass up to m = 5, 46% (by heading) at m = 6, none at m = 8.
+  - Past m = 6 the fit is silent and the estimator is Lighthouse off by construction. A table that does not pass the gate gets
+    no fixes, and its heading carries the 10 s of uncalibrated bias drift (Lighthouse off: release p50 1.14 rad).
+  - At m = 20 no geometry can pass: the face-on bound is 0.041 rad at the hand, x 20 = 0.8.
+
+**The fixed fit (murmur-core, flight logic; a new function; session 11's `yaw_fix` is unchanged and is the control).**
+Same receiver model, the same 4 unknowns, the same Gauss-Newton, starts and convergence test. The gates, in order:
+1. At least 3 photodiodes (as before).
+2. **Prior sd (new, for defect 2).** sigma sqrt((J^T J)^-1)_dd evaluated at the prior point: the start position p0 and the
+   estimate's heading (turn 0), with the photodiodes this sweep saw. It must be finite, positive and <= 0.3 rad. It uses the
+   geometry and the estimate, not this sweep's angles, so it cannot select on this sweep's error.
+3. Converged, chi-square per degree of freedom <= 9 (as before; the multi-start rule unchanged).
+4. **Inverse at the solution (new, defect 1).** (J^T J)^-1_dd at the fitted point finite and positive; otherwise the fit
+   failed.
+5. **Position (new, defect 1).** The fitted position within 1 m of p0 (PLACEHOLDER; about 6 range sd at nominal). At m = 4 it
+   is about 1.5 range sd and trims the draws: in the table above it lowered the bias.
+
+Fusion unchanged: q <- R_z(g delta) q, g = 0.05, before release and in flight. The sd reported for a fix is the prior-point
+sd.
+
+**Rows.** Session 11's 48 conditions, draws, seeds and path, with the fixed fit before release and in flight:
+- Main (cover f 0.25, dropout 0.3 s): (a), (b1), (b2), the dropout rows and the reported baselines, as in E9-sim-lh.
+- All 11 of session 11's stress rows.
+- New stress rows: m = 2, 3, 5, 6 and 8 by noise (sigma and the fit's assumed sigma scaled together).
+
+**Pass lines.**
+- **(a) and (b), main grid:** session 11's lines, unchanged. (a) heading p95 <= 0.1 rad and tilt p95 <= 0.2 rad in all 48;
+  (b) >= 285 of 300 in all 48, (b1) and each (b2) delay.
+- **Spec rows:** sigma x 4 and rectangle / 3 each meet (a)'s line in all 48 conditions. Each is scored PASS or FAIL. A FAIL is
+  answered by the limit statement above, checked against the m rows.
+- **Sigma x 20:** 0 fixes accepted (table, held and flight). In every condition, each throw's release heading and tilt are
+  bit-equal to Lighthouse off on the same path, and (b1) ok and crash are equal.
+
+**Controls (VOID before any fixed-fit row).**
+- C1-C6 as in E9-sim-lh.
+- C7: session 11's fit reproduces E9-sim-lh: main worst heading p95 0.037, (b1) sum ok 14,304, crash 96; sigma x 4: 0.282,
+  14,308, 92; sigma x 20: 1.942, 3,720, 374; rectangle / 3: 0.210, 14,300, 100.
+
+**Reported with the result (no line).** For each row:
+- the rejects before release by gate (too few, prior sd, no fit, chi-square, inverse, position);
+- fixes per throw (table, held, flight);
+- heading p95 at table end and at the end of the hold.
+
+**Prediction.**
+- Controls C1-C7 reproduce.
+- Main, (a) PASS: worst heading p95 0.034-0.040 rad, within 0.003 of session 11 per condition. (b) PASS: (b1) lowest >= 297,
+  (b2) as session 11 within 2.
+- Rejects at nominal: at most 1 in 1,000 sweeps by the inverse or position gates.
+- Sigma x 4: (a) PASS, worst heading p95 0.07-0.10 rad, borderline, and the softest call. (b1) lowest >= 290.
+- Rectangle / 3: (a) PASS, 0.05-0.08.
+- Sigma x 20: 0 fixes, bit-equal to Lighthouse off, (b1) lowest 58-60.
+- m rows, worst heading p95:
+  - m = 2: 0.04-0.06, PASS;
+  - m = 3: 0.05-0.08, PASS, within 0.01 of rectangle / 3;
+  - m = 5: 0.09-0.13, FAIL in some conditions;
+  - m = 6: FAIL in all 48, worst p95 > 1 rad (the tables that do not pass the gate);
+  - m = 8: equal to Lighthouse off in every printed number, at most a few fixes in all.
+- The other stress rows: within 0.005 rad of session 11 (rectangle x 2, the f rows, the hold rows, boot heading, one
+  station, the dropout rows). Hold 30 s still fails: it is drift, not the fit.
+- Calibration: the softest calls are sigma x 4 (the floor sits at the line) and m = 5.
+
+## E9-sim-lh2 result (session 13; registration above unchanged)
+
+Run once: `cargo run --release -p murmur-sim --bin throw_lh2` at 0ebe283, tree clean, rustc 1.99.1, release. It finished at
+2026-12-04T21:42:20Z after about 249 s (the binary before it in the run ended at 21:38:11Z), exit 0. It was not a separate
+command: my identity script runs every binary at the new commit, and that now includes `throw_lh2`, so this is the first and
+only run of the registered binary. Every hand, IMU, airframe, detector and Lighthouse number is PLACEHOLDER. Position is
+ideal. Controls reproduced before any gated-fit row:
+- C1-C6 as in E9-sim-lh (C6: 0 mismatches under the gated fit).
+- C7: session 11's fit gave main 0.037 / 14,304 / 96, sigma x 4 0.282 / 14,308 / 92, sigma x 20 1.942 / 3,720 / 374, and
+  rectangle / 3 0.210 / 14,300 / 100: E9-sim-lh's numbers.
+
+**(a) PASS** (IMU- and Lighthouse-model sim). Heading p95 0.031-0.037 rad, tilt p95 0.004-0.018, the calibration 300 of 300,
+in all 48. Gated minus session 11's fit, per condition: heading p95 -0.0015 to +0.0005 rad.
+
+**(b) PASS** (estimated-attitude, ideal-position sim). (b1) 298 ok, 2 crash, 0 early, 0 missed in every condition (sum
+14,304 / 96, as session 11). (b2) lowest 299 / 298 / 293. Heading at 8 s p95 0.006-0.007.
+
+**Spec rows: sigma x 4 PASS, rectangle / 3 PASS.**
+
+| row | worst heading p95 (rad) | fail (a) | (b1) lowest / sum / crash | fixes table / held / flight | rejects per 1,000 sweeps: prior sd / position |
+|---|---|---|---|---|---|
+| main | 0.037 | 0 | 298 / 14,304 / 96 | 1000 / 156 / 769 | 0.0 / 0.0 |
+| sigma x 4 | 0.081 (session 11: 0.282) | 0 | 298 / 14,306 / 94 | 920 / 76 / 695 | 50.0 / 68.0 |
+| rectangle / 3 | 0.077 (0.210) | 0 | 298 / 14,304 / 96 | 965 / 116 / 744 | 21.9 / 29.6 |
+
+**Sigma x 20 = Lighthouse off: PASS.** 0 fixes accepted, and 0 conditions differ from Lighthouse off in release heading,
+tilt (bit for bit, every throw) or (b1). Worst heading p95 1.915 rad; (b1) lowest 58, sum 2,864.
+
+**How far the fixed fit goes (m rows, no line).** m = (sigma / 5e-4) x (30 mm / baseline).
+
+| m | worst heading p95 (rad) | fail (a) | (b1) lowest / sum | fixes table / held / flight | heading p95 at table end / hold end |
+|---|---|---|---|---|---|
+| 1 (main) | 0.037 | 0 | 298 / 14,304 | 1000 / 156 / 769 | 0.045 / 0.041 |
+| 2 | 0.074 | 0 | 298 / 14,304 | 996 / 145 / 767 | 0.052 / 0.072 |
+| 3 | 0.078 | 0 | 298 / 14,304 | 968 / 118 / 745 | 0.061 / 0.076 |
+| 3 (rectangle / 3) | 0.077 | 0 | 298 / 14,304 | 965 / 116 / 744 | 0.061 / 0.078 |
+| 4 | 0.081 | 0 | 298 / 14,306 | 920 / 76 / 695 | 0.070 / 0.085 |
+| 5 | 0.089 | 0 | 298 / 14,324 | 867 / 23 / 655 | 0.079 / 0.086 |
+| 6 | 1.531 | 48 | 295 / 14,222 | 338 / 0 / 379 | 1.536 / 1.531 |
+| 8 | 1.915 | 48 | 96 / 4,737 | 0 / 0 / 32 | 1.909 / 1.915 |
+| 20 | 1.915 | 48 | 58 / 2,864 | 0 / 0 / 0 | 1.909 / 1.915 |
+
+- (a) holds to m = 5 and fails at m = 6, where the level table passes the prior gate in only some headings (338 table fixes
+  per throw, against 1,000).
+- From m = 2 to 5 the worst p95 barely moves (0.074-0.089); it does not grow with m. A hypothesis, not checked: the gate
+  caps the accepted per-fix sd at 0.3 rad, so above m = 2 the worst accepted hand fixes are about equally poor at every m,
+  and they set the p95.
+- In flight the drone is nearer the stations than the hand, so flight fixes pass the gate at m = 8 (32 per throw), and at m = 6
+  they turn a release heading p95 of 1.53 rad into (b1) 295 of 300. Session 11 saw no in-flight effect because its release
+  heading was already good.
+
+**The other stress rows** equal session 11's in worst heading p95 and (b1): rectangle x 2 0.021, cover f 0 0.029, f 0.5 and
+1.0 0.048, hold 10 s 0.063, hold 30 s 0.120 (fail in all 48: drift, not the fit), boot heading 0.037, one station 0.045
+(b1 298 / 14,305 / 95), the dropout rows 298 / 14,304 / 96. Worst tilt p95 0.017-0.018 in every row; no early fire or missed
+release in any row.
+
+**Rejects at nominal** (main, per 1,000 sweeps before release): too few 151.3, prior sd 0.0, no fit 0.3, chi-square 0.0,
+inverse 0.0, position 0.0. Table fixes: median prior-point sd 0.0497-0.0513 rad against an RMS error of 0.0508-0.0518, a
+ratio of 1.007-1.025.
+
+**Prediction scored.**
+- Controls C1-C7: hit.
+- Main: hit. (a) worst 0.037 (said 0.034-0.040, within 0.003 of session 11: -0.0015 to +0.0005). (b1) 298 (said >= 297);
+  (b2) as session 11.
+- Rejects at nominal by the inverse or position gates: 0.0 per 1,000 (said at most 1). Hit.
+- Sigma x 4: PASS at 0.081 (said 0.07-0.10, borderline). Hit. (b1) 298 (said >= 290). Hit.
+- Rectangle / 3: PASS at 0.077 (said 0.05-0.08). Hit.
+- Sigma x 20: 0 fixes, bit-equal to off, (b1) lowest 58. Hit.
+- m = 3: 0.078, within 0.001 of rectangle / 3. Hit. m = 6: FAIL in all 48, worst > 1 rad. Hit.
+- **Miss: m = 2.** 0.074 (said 0.04-0.06). It sits near m = 3-5, not halfway to main.
+- **Miss: m = 5.** PASS in all 48 at 0.089 (said 0.09-0.13, FAIL in some). I scaled the floor with m; the p95 stayed flat.
+- **Miss: m = 8.** Not equal to off: 32 flight fixes per throw and (b1) 96 against off's 58. My limit statement used the hand's
+  geometry and forgot that the drone flies nearer the stations.
+- The other stress rows within 0.005 of session 11: hit (all equal).
+- Calibration: I named sigma x 4 and m = 5 the softest calls. Sigma x 4 landed; m = 5 missed in direction.
+
+**What #30 asked, answered.** Both defects are fixed in `yaw_fix_gated`, and the misses they caused are gone: sigma x 4
+and rectangle / 3 are inside the spec, and sigma x 20 is Lighthouse off. With the registered gain and gates, the fit holds
+(a) up to m = 5 and stops at m = 6. Above m = 2, the worst p95 tracks the 0.3 rad gate, not the noise (unchecked). Further
+reach would need a different fusion gain or gate, which is a new registration.

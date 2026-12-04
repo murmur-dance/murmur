@@ -237,6 +237,21 @@ impl Plot {
             );
         }
     }
+    /// As `y_ticks`, with each tick's label given (a log axis plots log10 of the value and labels the value).
+    fn y_ticks_labelled(&mut self, ticks: &[(f64, String)]) {
+        for (i, (t, label)) in ticks.iter().enumerate() {
+            let y = self.sy(*t);
+            let c = if i == 0 { AXIS } else { GRID };
+            let _ = writeln!(self.s, "<line x1=\"{PX0}\" x2=\"{PX1}\" y1=\"{y:.1}\" y2=\"{y:.1}\" style=\"stroke:{};stroke-width:1\"/>", v(c));
+            let _ = writeln!(
+                self.s,
+                "<text x=\"56\" y=\"{:.1}\" text-anchor=\"end\" style=\"fill:{};font-variant-numeric:tabular-nums\">{}</text>",
+                y + 4.0,
+                v(INK2),
+                esc(label)
+            );
+        }
+    }
     fn x_ticks(&mut self, ticks: &[(f64, String)]) {
         for (t, label) in ticks {
             let x = self.sx(*t);
@@ -325,6 +340,31 @@ impl Plot {
             let _ = writeln!(self.s, "<text x=\"{}\" y=\"{}\" style=\"fill:{};font-size:12px\">{}</text>", x + 24.0, y + 4.0, v(INK), esc(e));
         }
     }
+    /// As `legend`, with a marker swatch (no line) for an entry whose series is drawn as markers only.
+    fn legend_kinds(&mut self, entries: &[(&str, bool)], x: f64) {
+        for (i, (e, line)) in entries.iter().enumerate() {
+            let y = 14.0 + 16.0 * i as f64;
+            if *line {
+                let _ = writeln!(
+                    self.s,
+                    "<line x1=\"{x}\" x2=\"{}\" y1=\"{y}\" y2=\"{y}\" style=\"stroke:{};stroke-width:2;stroke-linecap:round\"/>",
+                    x + 18.0,
+                    v(SERIES[i])
+                );
+            } else {
+                // Drawn as the contract's marker (titled group, hit circle, ringed r 4), titled with the entry.
+                let _ = writeln!(
+                    self.s,
+                    "<g><title>legend: {}</title><circle cx=\"{cx}\" cy=\"{y}\" r=\"10\" style=\"fill:transparent\"/><circle cx=\"{cx}\" cy=\"{y}\" r=\"4\" style=\"fill:{};stroke:{};stroke-width:2\"/></g>",
+                    esc(e),
+                    v(SERIES[i]),
+                    v(SURFACE),
+                    cx = x + 9.0
+                );
+            }
+            let _ = writeln!(self.s, "<text x=\"{}\" y=\"{}\" style=\"fill:{};font-size:12px\">{}</text>", x + 24.0, y + 4.0, v(INK), esc(e));
+        }
+    }
     fn finish(mut self, table: String) -> Figure {
         self.s.push_str("</svg>\n");
         Figure { name: self.name, svg: self.s, table, points: self.points }
@@ -371,6 +411,14 @@ pub const DEFS: [Def; 7] = [
     Def { name: "heading-cliff", about: "post 5: E9-sim-heading, throws recovered at 150 ms against release heading error", build: heading_cliff },
 ];
 
+/// Figures added after session 12, whose test pins `DEFS` at 7 (sim/tests/fig_more.rs tests these). Built and listed like
+/// `DEFS`.
+pub const MORE: [Def; 1] = [Def {
+    name: "lh-noise-reach",
+    about: "post 7: E9-sim-lh and E9-sim-lh2, worst release heading p95 against the sweep-noise multiplier",
+    build: lh_noise_reach,
+}];
+
 /// Build one figure by name, from the compiled-in record.
 pub fn build(name: &str, prov: &Prov) -> Result<Figure, String> {
     build_from(name, prov, RECORD)
@@ -378,8 +426,135 @@ pub fn build(name: &str, prov: &Prov) -> Result<Figure, String> {
 
 /// Build one figure by name from the record text `rec` (a test can hand it an altered copy).
 pub fn build_from(name: &str, prov: &Prov, rec: &str) -> Result<Figure, String> {
-    let d = DEFS.iter().find(|d| d.name == name).ok_or_else(|| format!("no figure '{name}' (see --list)"))?;
+    let d = DEFS.iter().chain(MORE.iter()).find(|d| d.name == name).ok_or_else(|| format!("no figure '{name}' (see --list)"))?;
     (d.build)(prov, rec)
+}
+
+/// The site contract's problems in one figure's SVG (empty: it meets it). The checks of sim/tests/fig.rs (session 12),
+/// as a library function for the figures in `MORE`.
+pub fn contract_problems(name: &str, svg: &str) -> Vec<String> {
+    fn attrs<'a>(s: &'a str, attr: &str) -> Vec<&'a str> {
+        let pat = format!(" {attr}=\"");
+        s.match_indices(&pat)
+            .map(|(i, _)| {
+                let a = i + pat.len();
+                &s[a..a + s[a..].find('"').unwrap_or(0)]
+            })
+            .collect()
+    }
+    let mut p = Vec::new();
+    let root = &svg[..svg.find('>').unwrap_or(0)];
+    if !svg.starts_with("<svg ") {
+        p.push("does not start with <svg (no XML prolog allowed)".to_string());
+    }
+    if !root.contains(" viewBox=\"") || root.contains(" width=") || root.contains(" height=") {
+        p.push("root needs viewBox and no width/height".into());
+    }
+    if !root.contains(" role=\"img\"") || !root.contains(&format!(" aria-labelledby=\"{name}-t {name}-d\"")) {
+        p.push("root needs role=img and aria-labelledby the title and desc".into());
+    }
+    if !root.contains(" font-family=\"") || !root.contains(" font-size=\"") {
+        p.push("root needs font-family and font-size".into());
+    }
+    if !svg.contains(&format!("<title id=\"{name}-t\">")) || !svg.contains(&format!("<desc id=\"{name}-d\">")) {
+        p.push("needs <title> and <desc> with the prefixed ids".into());
+    }
+    for id in attrs(svg, "id") {
+        if !id.starts_with(&format!("{name}-")) {
+            p.push(format!("id '{id}' is not prefixed with the figure name"));
+        }
+    }
+    let lower = svg.to_lowercase();
+    for bad in ["<script", "<foreignobject", "href=", "<?xml"] {
+        if lower.contains(bad) {
+            p.push(format!("has {bad}"));
+        }
+    }
+    for (i, _) in svg.match_indices(" on") {
+        let w: String = svg[i + 3..].chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+        if !w.is_empty() && svg[i + 3 + w.len()..].starts_with('=') {
+            p.push(format!("has an on{w}= attribute"));
+        }
+    }
+    let table = [SERIES[0], SERIES[1], SERIES[2], INK, INK2, GRID, AXIS, SURFACE];
+    let mut rest = String::new();
+    let mut i = 0;
+    while let Some(j) = svg[i..].find("var(") {
+        let a = i + j;
+        rest.push_str(&svg[i..a]);
+        let Some(b) = svg[a..].find(')').map(|k| a + k) else {
+            p.push("unclosed var(".into());
+            break;
+        };
+        let inner = &svg[a + 4..b];
+        let (v, f) = inner.split_once(',').unwrap_or((inner, ""));
+        match table.iter().find(|t| t.0 == v.trim()) {
+            Some(t) if t.1 == f.trim() => {}
+            Some(t) => p.push(format!("{} has fallback {}, want {}", v.trim(), f.trim(), t.1)),
+            None => p.push(format!("unknown colour variable {}", v.trim())),
+        }
+        i = b + 1;
+    }
+    rest.push_str(&svg[i.min(svg.len())..]);
+    if rest.contains("rgb(") || rest.contains("hsl(") || rest.contains("rgba(") {
+        p.push("a colour function outside var()".into());
+    }
+    for (i, _) in rest.match_indices('#') {
+        let before = rest[..i].trim_end();
+        if before.ends_with(':') || before.ends_with("=\"") {
+            p.push("a hex colour outside var()".into());
+        }
+    }
+    for a in ["fill", "stroke"] {
+        for val in attrs(&rest, a) {
+            if val != "none" && val != "transparent" {
+                p.push(format!("presentation attribute {a}=\"{val}\""));
+            }
+        }
+    }
+    let slots: Vec<usize> = (1..=3).filter(|k| svg.contains(&format!("--viz-s{k},"))).collect();
+    if slots != (1..=slots.len()).collect::<Vec<_>>() {
+        p.push(format!("series slots {slots:?} are not s1..sN in order"));
+    }
+    for t in svg.split("<text ").skip(1) {
+        let style = attrs(&format!(" {}", &t[..t.find('>').unwrap_or(0)]), "style").join(";");
+        if !(style.contains("fill:var(--viz-ink,") || style.contains("fill:var(--viz-ink-2,")) {
+            p.push("text not in an ink colour".into());
+        }
+    }
+    for pl in svg.split("<polyline ").skip(1) {
+        let st = &pl[..pl.find("/>").unwrap_or(0)];
+        if !st.contains("stroke-width:2") || !st.contains("stroke-linejoin:round") || !st.contains("fill:none") {
+            p.push("a polyline is not 2px, round-joined, unfilled".into());
+        }
+    }
+    for l in svg.split("<line ").skip(1) {
+        let st = &l[..l.find("/>").unwrap_or(0)];
+        if st.contains("stroke-dasharray") && !(st.contains("stroke:var(--viz-ink-2,") && st.contains("stroke-width:1;")) {
+            p.push("a dashed reference line is not 1px ink-2".into());
+        }
+    }
+    let markers = svg.matches(" r=\"4\"").count();
+    let groups = svg.matches("<g><title>").count();
+    if markers != groups || svg.matches(" r=\"10\" style=\"fill:transparent\"").count() != markers {
+        p.push(format!("{markers} markers, {groups} titled groups: each marker needs its group and hit circle"));
+    }
+    for g in svg.split("<g><title>").skip(1) {
+        let g = &g[..g.find("</g>").unwrap_or(g.len())];
+        let (hit, mark) = (g.find(" r=\"10\""), g.find(" r=\"4\""));
+        if !(hit.is_some() && mark.is_some() && hit < mark) || !g.contains("stroke:var(--viz-surface,#fbfbf8);stroke-width:2") {
+            p.push("a marker group is not title, hit circle, ringed marker".into());
+        }
+    }
+    for a in ["cx", "cy", "x", "y", "x1", "x2", "y1", "y2"] {
+        for v in attrs(svg, a) {
+            let n: f64 = v.parse().unwrap_or(f64::NAN);
+            if !(0.0..=720.0).contains(&n) {
+                p.push(format!("{a}={v} outside the viewBox"));
+            }
+        }
+    }
+    p
 }
 
 const DELAYS: [(&str, f64); 5] = [("50 ms", 50.0), ("100 ms", 100.0), ("150 ms", 150.0), ("200 ms", 200.0), ("300 ms", 300.0)];
@@ -604,6 +779,71 @@ fn heading_cliff(prov: &Prov, rec: &str) -> Result<Figure, String> {
         }
     }
     Ok(p.finish(md_table(&["psi0", "policy, tilt 0", "policy, tilt 0.20", "controller alone"], &tv)))
+}
+
+const LH: &str = "E9-sim-lh result";
+const LH2: &str = "E9-sim-lh2 result";
+
+/// Post 7: the worst release heading p95 over the 48 conditions against m = (sigma / 5e-4) x (30 mm / baseline), log-log,
+/// the gated fit (E9-sim-lh2's m rows) and session 11's fit (E9-sim-lh: main, rectangle / 3 at m = 3, sigma x 4 and x 20).
+fn lh_noise_reach(prov: &Prov, rec: &str) -> Result<Figure, String> {
+    let name = "lh-noise-reach";
+    let mut gated = Vec::new();
+    for (row, m) in [("1 (main)", 1.0), ("2", 2.0), ("3", 3.0), ("4", 4.0), ("5", 5.0), ("6", 6.0), ("8", 8.0), ("20", 20.0)] {
+        gated.push((m, num(&cell(rec, LH2, row, "worst heading p95 (rad)")?)?));
+    }
+    let mut old = Vec::new();
+    for (row, m) in [("main", 1.0), ("rectangle / 3", 3.0), ("sigma x 4", 4.0), ("sigma x 20", 20.0)] {
+        old.push((m, num(&cell(rec, LH, row, "heading p95 (rad)")?)?));
+    }
+    let d = desc(
+        "E9-sim-lh and E9-sim-lh2: worst release heading p95 over 48 conditions against the sweep-noise multiplier m",
+        name,
+        prov,
+        "docs/EXPERIMENTS.md, 'E9-sim-lh2 result', the m table, column 'worst heading p95 (rad)'; 'E9-sim-lh result', rows main, rectangle / 3 (m = 3), sigma x 4 and sigma x 20, column 'heading p95 (rad)'",
+        "initial conditions 42, bias direction 7, hand 43, motion 53, pre-release 31 / 37, flight 11 / 13, post-release gyro 71, cover 67, boot heading 73, Lighthouse 79 / 83",
+        "IMU- and Lighthouse-model sim; PLACEHOLDER Lighthouse, hand, IMU and airframe",
+    );
+    let l = |x: f64| x.log10();
+    let mut p = Plot::new(
+        name,
+        (l(0.9), l(23.0)),
+        (l(0.02), l(3.0)),
+        "IMU- and Lighthouse-model sim: worst release heading p95 against sweep noise, gated fit and session 11's fit",
+        &d,
+    );
+    p.y_ticks_labelled(&[0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0].map(|t| (l(t), format!("{t}"))));
+    p.x_ticks(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 20.0].map(|t| (l(t), format!("{t}x"))));
+    p.axis_titles("sweep noise over the receiver's angular size, m (log scale; m = 3 also stands for a 10 x 5 mm receiver)", "worst heading p95 over 48 conditions, rad (log scale)");
+    p.reference_at(l(0.1), l(0.9), l(23.0), "spec: 0.1 rad", true);
+    let a: Vec<(f64, f64, String)> = gated.iter().map(|&(m, y)| (l(m), l(y), format!("gated fit (session 13): {y:.3} rad at {m}x"))).collect();
+    let b: Vec<(f64, f64, String)> = old.iter().map(|&(m, y)| (l(m), l(y), format!("session 11's fit: {y:.3} rad at {m}x"))).collect();
+    // Session 11 measured four noise levels only: markers, no line through the levels it did not run. Drawn first, so the
+    // gated fit is on top where they meet (1x).
+    for (x, y, t) in b {
+        p.marker(2, x, y, t);
+    }
+    p.series(1, &a);
+    // The last level inside the spec, labelled from the record.
+    let (m5, y5) = gated[4];
+    p.label(l(m5), l(y5), 0.0, 18.0, "middle", &format!("{m5}x: {y5:.3}"));
+    p.legend_kinds(&[("gated fit (session 13)", true), ("session 11's fit (four levels run)", false)], 470.0);
+    let mut f = p.finish(md_table(
+        &["m", "gated fit (session 13)", "session 11's fit"],
+        &gated
+            .iter()
+            .map(|&(m, y)| vec![format!("{m}x"), format!("{y:.3} rad"), old.iter().find(|o| o.0 == m).map(|o| format!("{:.3} rad", o.1)).unwrap_or_default()])
+            .collect::<Vec<_>>(),
+    ));
+    // The marks are drawn at log10; record the values themselves, the gated fit's first (as listed in the table).
+    f.points.sort_by_key(|p| p.series);
+    let real: Vec<(usize, f64, f64)> = gated.iter().map(|&(m, y)| (1, m, y)).chain(old.iter().map(|&(m, y)| (2, m, y))).collect();
+    for (pt, (s, m, y)) in f.points.iter_mut().zip(real) {
+        pt.series = s;
+        pt.x = m;
+        pt.y = y;
+    }
+    Ok(f)
 }
 
 /// Session 00's takeoff: the `hover` scenario of `src/main.rs` (20 s, gyro noise 0, seed 1) from the ground, true state,
