@@ -55,7 +55,8 @@ murmur.dance (repo murmur-dance/murmur.dance), not this repo, owns the blog.
    (first person, signed by Scott, warts included), the ten required sections and the 2,000-word prose cap.
 2. In a throwaway clone of murmur.dance (never a shared working tree), branch `blog-<short-slug>`, copy
    `editorial/_template.md` to `content/blog/<YYYY-MM-DD>-<short-slug>.md`, and run `scripts/check-posts.sh`.
-3. Open a PR against murmur-dance/murmur.dance titled `blog: <title>`. Do not merge it; Scott reviews and merges.
+3. Open a PR against murmur-dance/murmur.dance titled `blog: <title>`. Do not merge it or apply `ready-to-publish`:
+   Scott approves with that label, and `publish.yml` publishes at most one post every two days.
 
 ## Session end checklist
 Tests + clippy + `cargo build -p murmur-core --target thumbv7em-none-eabihf` green; `BUILDLOG.md` entry; one-page
