@@ -5,7 +5,7 @@
 //! each result does and does not show.
 
 use murmur_core::control::*;
-use murmur_core::estimator::{Mahony, MahonyGains, ThrowAccelPolicy};
+use murmur_core::estimator::{HeldTrigger, Mahony, MahonyGains, ThrowAccelPolicy};
 use murmur_core::failsafe::{evaluate, Action, Inputs, Limits};
 use murmur_core::math::{Quat, V3};
 use murmur_core::mixer::*;
@@ -577,4 +577,184 @@ pub fn hand_phase(
         bias_err: (m.bias() - imu.gyro_bias).norm(),
         admit_frac: used_n as f32 / n as f32,
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// E9-sim-trigger (session 06): the whole pre-release interval (table, pick-up, hold, wind-up) and the IMU-only
+// held-mode trigger. Every motion parameter is PLACEHOLDER, registered in docs/EXPERIMENTS.md before this code.
+
+/// PLACEHOLDER pre-release motion before the E9-sim-hand wind-up. Every field is a guess, not a measurement.
+#[derive(Clone, Copy, Debug)]
+pub struct PreReleaseParams {
+    /// Time still on the table, s; the calibration window is its last `CalParams::samples` steps. PLACEHOLDER.
+    pub table: f32,
+    /// Pick-up duration, s; body rate `pickup_rate` sin(pi tau) about `pickup_axis`, vertical acceleration
+    /// `pickup_lift` sin(pi tau) (the session-04 pick-up pulse). PLACEHOLDER.
+    pub pickup: f32,
+    pub pickup_rate: f32,
+    pub pickup_lift: f32,
+    /// Hold duration T_h, s (an integer number of tremor and sway cycles keeps the hold's net rotation zero).
+    pub hold: f32,
+    /// Tremor: body rate `tremor_rate` sin(2 pi f t) about `tremor_axis`, world acceleration `tremor_accel` g
+    /// sin(2 pi f t) along `tremor_dir`, f = `tremor_hz`. PLACEHOLDER.
+    pub tremor_rate: f32,
+    pub tremor_accel: f32,
+    pub tremor_hz: f32,
+    /// Sway: world acceleration `sway` g sin(2 pi `sway_hz` t) along `sway_dir` (horizontal). 0 for none. PLACEHOLDER.
+    pub sway: f32,
+    pub sway_hz: f32,
+    pub pickup_axis: V3,
+    pub tremor_axis: V3,
+    pub tremor_dir: V3,
+    pub sway_dir: V3,
+}
+
+/// The pre-release truth, one sample per 1 ms step, then release at `q_release`. Index ranges of each phase.
+pub struct PreReleasePath {
+    pub samples: Vec<HandSample>,
+    pub dt: f32,
+    pub q_release: Quat,
+    /// Table steps are `0..table_end`; the calibration window ends at `table_end`.
+    pub table_end: usize,
+    pub hold: core::ops::Range<usize>,
+    pub wind_start: usize,
+}
+
+/// Table, pick-up, hold, then the E9-sim-hand wind-up `wind`, ending at the release state (q0, w0, v0). Each phase is
+/// integrated backward from the start of the next, so the forward pass lands on q0 and every boundary has zero rate.
+pub fn prerelease_path(p: &PreReleaseParams, wind: &HandParams, q0: Quat, w0: V3, v0: V3) -> PreReleasePath {
+    let pi = core::f32::consts::PI;
+    let w = hand_path(wind, q0, w0, v0);
+    let dt = w.dt;
+    let steps = |t: f32| (t / dt).round() as usize;
+    let (n_t, n_p, n_h) = (steps(p.table), steps(p.pickup), steps(p.hold));
+    let mut hold = vec![HandSample { q: q0, w: V3::ZERO, a: V3::ZERO }; n_h];
+    let mut q = w.samples[0].q;
+    for k in (0..n_h).rev() {
+        let t = k as f32 * dt;
+        let s = (2.0 * pi * p.tremor_hz * t).sin();
+        let r = p.tremor_axis * (p.tremor_rate * s);
+        q = q.integrate(-r, dt);
+        let a = p.tremor_dir * (p.tremor_accel * GRAVITY * s) + p.sway_dir * (p.sway * GRAVITY * (2.0 * pi * p.sway_hz * t).sin());
+        hold[k] = HandSample { q, w: r, a };
+    }
+    let mut pick = vec![HandSample { q: q0, w: V3::ZERO, a: V3::ZERO }; n_p];
+    for k in (0..n_p).rev() {
+        let s = (pi * k as f32 / n_p as f32).sin();
+        let r = p.pickup_axis * (p.pickup_rate * s);
+        q = q.integrate(-r, dt);
+        pick[k] = HandSample { q, w: r, a: V3::new(0.0, 0.0, p.pickup_lift * s) };
+    }
+    let mut samples = vec![HandSample { q, w: V3::ZERO, a: V3::ZERO }; n_t];
+    samples.extend(pick);
+    samples.extend(hold);
+    let wind_start = samples.len();
+    samples.extend(w.samples);
+    PreReleasePath { samples, dt, q_release: q0, table_end: n_t, hold: n_t + n_p..n_t + n_p + n_h, wind_start }
+}
+
+/// How one pre-release run departs from the registered trigger T1 (all `None`/`false`: T1 itself).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PreReleaseRun {
+    /// Replace the calibration's estimate so that the residual bias is exactly this (the 0.05 rad/s "spec" rows).
+    pub residual: Option<V3>,
+    /// A late trigger: the magnitude gate decides until this fraction of the wind-up, then held (bias as T1).
+    pub late: Option<f32>,
+    /// At entry, turn the estimate by a pure tilt of `.1` rad about horizontal axis `.0` (world frame).
+    pub off: Option<(V3, f32)>,
+    /// No accelerometer during the hold (the drift bound).
+    pub hold_gyro_only: bool,
+}
+
+/// Estimator state and errors at release after a pre-release run.
+#[derive(Clone, Copy, Debug)]
+pub struct PreReleaseOutcome {
+    pub est: Mahony,
+    /// Angle between estimated and true "up" at release, rad.
+    pub tilt_err: f32,
+    /// Tilt error right after held-mode entry, rad (after any `off`); NaN if never entered.
+    pub entry_err: f32,
+    /// Gyro bias left after calibration (true bias minus the subtracted estimate); `None` if calibration was refused.
+    pub residual: Option<V3>,
+    /// Fraction of hold steps where the accelerometer was used.
+    pub hold_admit: f32,
+}
+
+/// Run the onboard estimator and `HeldTrigger` through `path`. Raw gyro = rate + `imu.gyro_bias` (the true, uncalibrated
+/// bias) + white noise `gyro_noise` from `Rng(gyro_seed)`; accelerometer = specific force + white noise from
+/// `Rng(imu.accel_seed)`. The estimator starts at the true attitude with zero bias estimate.
+pub fn prerelease_phase(
+    path: &PreReleasePath,
+    imu: &ImuParams,
+    gyro_noise: f32,
+    gyro_seed: u64,
+    gains: MahonyGains,
+    trigger: HeldTrigger,
+    run: PreReleaseRun,
+) -> PreReleaseOutcome {
+    use murmur_core::gyrocal::{CalOutcome, CalParams, GyroCal};
+    let cp = CalParams::default();
+    let true_bias = imu.gyro_bias;
+    let cal_start = path.table_end.saturating_sub(cp.samples as usize);
+    let late_at = run.late.map(|f| path.wind_start + (f * (path.samples.len() - path.wind_start) as f32) as usize);
+    let mut m = Mahony::new(gains, path.samples[0].q);
+    let mut trig = trigger;
+    let mut cal = GyroCal::new(cp);
+    let mut grng = Rng::new(gyro_seed);
+    let mut arng = Rng::new(imu.accel_seed);
+    let up = V3::new(0.0, 0.0, 1.0);
+    let (mut entry_err, mut entered, mut hold_used) = (f32::NAN, false, 0usize);
+    for (k, x) in path.samples.iter().enumerate() {
+        let raw = x.w + true_bias + V3::new(grng.gauss(), grng.gauss(), grng.gauss()) * gyro_noise;
+        let accel = x.q.rotate_inv(x.a + V3::new(0.0, 0.0, GRAVITY))
+            + V3::new(arng.gauss(), arng.gauss(), arng.gauss()) * imu.accel_noise;
+        if k >= cal_start && k < path.table_end {
+            cal.push(raw, accel);
+        }
+        let gyro = raw - trig.gyro_bias();
+        let in_hold = path.hold.contains(&k);
+        let admit = if run.hold_gyro_only && in_hold {
+            false
+        } else if late_at.is_some_and(|l| k < l) {
+            m.accel_admitted(accel)
+        } else {
+            trig.admit(&m, accel)
+        };
+        let used = m.update_with(gyro, accel, path.dt, admit);
+        if in_hold {
+            hold_used += used as usize;
+        }
+        if k + 1 == path.table_end {
+            let mut o = cal.outcome();
+            if let (CalOutcome::Bias(_), Some(r)) = (o, run.residual) {
+                o = CalOutcome::Bias(true_bias - r);
+            }
+            if trig.on_calibration(o, &mut m) {
+                entered = true;
+                if let Some((axis, e0)) = run.off {
+                    m = Mahony::new(m.g, tilt_error(axis, e0).hamilton(m.q()));
+                }
+                let q_true = path.samples[(k + 1).min(path.samples.len() - 1)].q;
+                entry_err = vec_angle(m.q().rotate_inv(up), q_true.rotate_inv(up));
+            }
+        }
+    }
+    PreReleaseOutcome {
+        est: m,
+        tilt_err: vec_angle(m.q().rotate_inv(up), path.q_release.rotate_inv(up)),
+        entry_err,
+        residual: if entered { Some(true_bias - trig.gyro_bias()) } else { None },
+        hold_admit: if path.hold.is_empty() { 0.0 } else { hold_used as f32 / path.hold.len() as f32 },
+    }
+}
+
+/// Diagnostic only (session 06, unregistered): the release state turned about world vertical so that its heading matches
+/// the attitude estimate `est`. Attitude, velocity and position are rotated by the same twist; the body rate is
+/// unchanged; the remaining estimate error is pure tilt. Returns the state and the heading error removed, rad.
+/// Flying from it, with the estimator untouched, shows what a correct heading would have given.
+pub fn heading_aligned(s: &State, est: Quat) -> (State, f32) {
+    let d = est.hamilton(s.q.conj());
+    let twist = Quat { w: d.w, x: 0.0, y: 0.0, z: d.z }.normalized();
+    let angle = 2.0 * d.z.abs().atan2(d.w.abs());
+    (State { p: twist.rotate(s.p), v: twist.rotate(s.v), q: twist.hamilton(s.q).normalized(), w: s.w, thrust: s.thrust }, angle)
 }
