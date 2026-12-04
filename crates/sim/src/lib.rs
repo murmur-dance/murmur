@@ -229,6 +229,18 @@ pub fn tilt_error(axis: V3, e0: f32) -> Quat {
     Quat { w: c, x: h.x * s, y: h.y * s, z: 0.0 }
 }
 
+/// E9-sim-heading (session 07) release error: a rotation by `psi` about the world vertical composed with the E9-sim-est3
+/// tilt error, R_z(psi) * T(axis, e_t). Through `estimate_start`, the estimate's "up" is off by exactly e_t (and is the
+/// same body-frame vector at every psi), and its heading is off by exactly psi. At psi = 0 it is `tilt_error` exactly.
+pub fn release_error(axis: V3, e_t: f32, psi: f32) -> Quat {
+    let t = tilt_error(axis, e_t);
+    if psi == 0.0 {
+        return t;
+    }
+    let (s, c) = ((0.5 * psi).sin(), (0.5 * psi).cos());
+    Quat { w: c, x: 0.0, y: 0.0, z: s }.hamilton(t)
+}
+
 /// Where `Attitude::EstimatedFrom` starts the estimate: `init_err` applied in the world frame to the true attitude.
 pub fn estimate_start(init_err: Quat, q_true: Quat) -> Quat {
     init_err.hamilton(q_true)
