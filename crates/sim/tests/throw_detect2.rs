@@ -92,6 +92,25 @@ fn the_lever_arm_adds_exactly_the_rigid_body_terms() {
     free_flight_imu(&qp, &s0, 0.0, 13, rp, V3::ZERO, 0.0, 71, 1, |a, _| { first.push(a); false });
     let size = (first[0] - at0[0]).norm();
     assert!(size > 0.85 && size < 1.05, "lever-arm term {size} m/s^2");
+    // The gyro after release is rate + bias + white noise from its own seed.
+    let b = V3::new(0.004, -0.003, 0.002);
+    let mut s = released();
+    let (mut n, mut sq) = (0usize, 0.0f32);
+    free_flight_imu(&qp, &s0, 0.05, 13, V3::ZERO, b, 0.0, 71, 200, |_, g| {
+        assert_eq!((g - b - s.w).norm(), 0.0);
+        plant_step(&qp, &mut s, &[0.0; 4], V3::ZERO, 0.001);
+        false
+    });
+    let mut s = released();
+    free_flight_imu(&qp, &s0, 0.05, 13, V3::ZERO, b, 0.05, 71, 2000, |_, g| {
+        let e = g - b - s.w;
+        sq += e.dot(e);
+        n += 3;
+        plant_step(&qp, &mut s, &[0.0; 4], V3::ZERO, 0.001);
+        false
+    });
+    let sd = (sq / n as f32).sqrt();
+    assert!((sd - 0.05).abs() < 0.004, "gyro noise sd {sd}");
 }
 
 /// 10 s still on the table, then 300 samples with no contact force at constant rate `c` (attitude integrated forward).

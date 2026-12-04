@@ -42,6 +42,15 @@ fn a_torque_free_tumble_fires_on_exactly_the_100th_sample_and_latches() {
         w = torque_free_step(w, t.inertia, t.dt);
     }
     assert!(d.update(true, one_g(), V3::ZERO) && d.update(false, one_g(), V3::ZERO) && d.fired());
+    // The prediction is stepped once per sample before the comparison: with a threshold of 1e-4 rad/s the exact
+    // sequence still fires on sample 100 (a one-step lag would be off by w'_tf dt = 0.02 rad/s here).
+    let tight = TorqueParams { max_residual: 1e-4, ..t };
+    let mut d = TorqueFreeDetector::new(DetectParams::default(), tight);
+    let mut w = tumble();
+    for k in 1..=100u32 {
+        assert_eq!(d.update(true, zero_g(), w), k == 100, "tight, sample {k}");
+        w = torque_free_step(w, t.inertia, t.dt);
+    }
 }
 
 #[test]
