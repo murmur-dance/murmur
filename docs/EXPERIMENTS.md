@@ -28,6 +28,7 @@ controller and mixer, not the estimator or the hardware.
 | E9-sim-cal C | E9-sim-est2 throws flown after the calibration, b = 0.05, 0.2, 0.2 z-only; estimated-attitude, ideal-position sim | as E9-sim-est | >= 95% at every arm delay <= 150 ms, each b | PASS in sim: 99.7 / 99.3 / 97.7% at each b (= E9-sim); uncalibrated 0.2 z-only 0.0%; #15, #2 |
 | E9-sim-hand a | Release tilt-estimate error from a PLACEHOLDER hand wind-up, current estimator (magnitude gate before release), swept over 24 hand conditions x b = 0, 0.05; IMU-model sim, PLACEHOLDER hand model | release tilt error p95 per condition | <= 0.20 rad (#13 spec) in every condition | FAIL in sim, PLACEHOLDER hand model: 4 of 48 conditions above 0.20 (all T_w 0.5 s, A 1 g), worst p95 0.253 rad (`bin/hand_throw`, d8b7558); #17 |
 | E9-sim-hand b | Same, with a pre-release (held) policy: innovation gate from the start of the wind-up; then the E9-sim-est2 throw end to end; estimated-attitude, ideal-position sim, PLACEHOLDER hand model | release error p95; throw success | release p95 <= 0.20 rad and >= 95% at every arm delay <= 150 ms, in every condition | PASS in sim, PLACEHOLDER hand model: worst release p95 0.032 rad; 99.7 / 99.3 / 97.7% at 50 / 100 / 150 ms in all 48 conditions (d8b7558); #17 |
+| E9-sim-heading | E9-sim-est3 with a release *heading*-estimate error psi0 = 0-1.5 rad instead of tilt (tilt error 0; and 0.20 rad, reported), policy and gate, paired; estimated-attitude, ideal-position sim | success rate; tolerance (largest psi0 that holds) | policy, tilt error 0: >= 95% at every arm delay <= 150 ms, every b <= 0.05, at every psi0 <= 0.20 rad | registered (session 07, #20); not run |
 | E9 | Hand-throw recovery on hardware | success rate, altitude lost (p50/p95), time to hover | set after sim-vs-bench check | not started |
 | E10 | Show timing | clock offset between drones; LED sync error (camera-timed); trajectory tracking error | clock < 1 ms; LED < 1 frame at 60 fps | not started |
 | E11 | Human-reactive latency | dancer motion -> drone motor command latency, p50/p95 | set after first measurement | not started |
@@ -529,3 +530,57 @@ of the wind-up is rejected (0.18 admitted), so less of the push is integrated.
 - How firmware would enter the held policy is not decided.
 - The end-to-end counts cannot resolve release errors as small as (b)'s, or a seed swap (M12).
 - Position is ideal, nothing has touched hardware, and #13 option 2 (real throw logs) stays open.
+
+## E9-sim-heading registration (session 07, committed before any E9-sim-heading code or run)
+
+**Question (#20).** E9-sim-trigger (session 06, PR #21) kept the release *tilt* estimate inside the 0.2 rad spec from #13
+and still failed the throw line. An unregistered diagnostic put the failure on heading error at release (p50 0.94-1.68 rad).
+How large a heading error in the release estimate can the throws absorb before the E9-sim-est2 pass line fails? This is
+E9-sim-est3 (session 03) with heading in place of tilt.
+
+**Domain.** estimated-attitude, ideal-position sim, as E9-sim-est3. Ideal position is in the true world frame.
+
+**Unchanged.** Protocol, seeds (IC 42, gyro noise 11, accel noise 13, bias direction 7, tilt axis 17), IMU model
+(PLACEHOLDER), Mahony gains and gate, `ThrowAccelPolicy::default()` (0.10 rad, 2.0 s), the controller. Neither the
+estimator, the policy nor the controller is changed. Gyro bias b = 0, 0.01, 0.05 rad/s. Delays 50-300 ms. 300 throws.
+
+**Conditions.** The initial estimate is q_est = R_z(s psi0) * T(axis, e_t) * q_true: T is session 03's world-frame tilt
+error (`tilt_error`), R_z a rotation about the *world* vertical, s = +1 or -1 per throw from a new `Rng(61)`, the same 300
+signs in every cell (paired). The estimate's "up" is then off by exactly e_t, and its heading by exactly psi0.
+- Main grid: e_t = 0 (no tilt error, inside the 0.2 rad spec), psi0 = 0, 0.10, 0.20, 0.30, 0.40, 0.50, 0.75, 1.00,
+  1.50 rad. Two estimators per cell, the policy and the plain gate.
+- Combined grid (reported, no pass line): e_t = 0.20 rad, the edge of the tilt spec, at the same psi0. Policy only.
+
+**Controls (the run is VOID if any fails, checked before any psi0 > 0 row runs).** In the same binary: truth reproduces
+E9-sim. At psi0 = 0, through the new initial-error code path, the policy reproduces E9-sim-est2 and the gate E9-sim-est
+(e_t = 0), and the policy reproduces E9-sim-est3's e0 = 0.20 rows (e_t = 0.20). Ok and crash counts, 3 b x 5 delays. The
+E9-sim-est3 constants come from `bin/throw_est3` rerun at this session's base (b469311), since session 03 recorded only the
+150 ms cells.
+
+**Pass line.** With the policy and e_t = 0, >= 95% success at every arm delay <= 150 ms, for every b <= 0.05, at every
+psi0 <= 0.20 rad. Why 0.20: it is the tilt spec, so a heading spec there would make the release requirement one angle;
+and 0.17 rad is the worst calibration residual (0.0056 rad/s, E9-sim-cal A) integrated over a 30 s hold, the drift left
+if heading were reset at calibration (one option in #20). Reported with it: **tolerance**, the largest psi0 in the grid
+at which the line holds and holds at every smaller psi0, for the policy, the gate, and the combined grid, with the cells
+either side of it.
+
+**What the physics suggests.** Heading does not enter the tilt estimate: the accelerometer sees only "up", so neither the
+policy nor the gate can see or correct psi0, and it stays for the whole flight (plus drift b_z t, at most 0.4 rad in 8 s at
+b = 0.05). The attitude loop drives the *estimate* to the commanded attitude, so the true horizontal thrust is the command
+rotated by -psi0 about vertical: the position loop has rotated feedback. Linearized (x'' = -R(-psi) (kp x + kd x' + ki
+integral x), kp 4, kd 3.2, ki 1, the inner loops as one first-order lag tau), it loses stability at psi_c = 1.22 rad for
+tau = 0, 1.05 at 0.05 s, 0.92 at 0.09 s, 0.75 at 0.15 s. Here kq = 15 and a 20 ms motor lag give tau of about 0.09 s, so
+psi_c is about 0.9 rad. Below that, the slowest PD pole's decay rate falls from 2.1 /s at psi = 0 to 1.8 (0.2), 1.2 (0.5)
+and 0.47 (0.75). Settling from about 1 m to < 10 cm RMS by 6 s needs a decay rate of about 0.5 /s, so 0.75 rad is
+marginal. The integrator pole (-0.33 /s) does not move, and acts only within 0.3 m. Saturation (4 m/s^2, 0.52 rad tilt)
+is not in the linear model. Altitude and tilt do not depend on heading, so the added failures should be unsettled drift
+and spirals, not crashes. Session 06's 12-24% at 150 ms with release heading p50 0.94-1.68 rad fits psi_c near 0.9.
+
+**Prediction.**
+- Policy: **PASS** at psi0 <= 0.20. Tolerance 0.50 rad: the line holds through 0.50 and fails at 0.75.
+- At psi0 = 1.00 and 1.50 the policy is below 50% at 150 ms.
+- Crashes stay within +-2 of psi0 = 0 in every cell at delays <= 150 ms, at every psi0; the added failures are unsettled.
+- Gate: tolerance "none" (it fails at psi0 = 0). The policy is at or above the gate in every cell with psi0 <= 0.75.
+- Combined grid (e_t = 0.20): tolerance 0.20 rad. It starts with 4 throws of margin at 150 ms (289 of 300).
+- Calibration: session 03's tolerance missed by one grid step, optimistic; session 06 missed outright. The softest
+  prediction is the combined tolerance, then 0.50 holding.
