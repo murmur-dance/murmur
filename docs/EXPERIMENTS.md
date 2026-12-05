@@ -2608,3 +2608,99 @@ from the same leak, in open loop. #46.
   of it. Not separated.
 - Three mutants survive: Joseph to simple form, predicting with the post-update attitude, and sampling the estimate 1 ms
   early. The alignment test resolves 10 ms, not 1 ms.
+
+## REF-bench registration (session 17, #42; committed before any reader or analysis code, and before any hardware exists)
+
+**What this is.** Bench stage 1 (#42): proxy measurements on the reference platform, a Crazyflie 2.1 Brushless with the
+Lighthouse positioning deck and the micro SD card deck, plus two SteamVR Base Station 2.0. These are the reference
+platform's parts, not murmur's: its BMI088 IMU, its Lighthouse deck and its brushless motors. Each number replaces a sim
+PLACEHOLDER as a proxy only, labelled as such, until murmur's own parts are measured (#43-#45). Nothing has arrived; this
+fixes what will be measured, how, and what each number is compared with, before any of it exists.
+
+**Domain.** bench, reference platform. Never flight.
+
+**Safety (CLAUDE.md rule 12).** Every motor run (REF-start) is done by Scott in person, commanded from cfclient. No code
+in this repo arms or commands a motor. REF-throw is motors off.
+
+**Logging (all five).**
+- The SD deck logs a `fixedFrequency` event at 1000 Hz, synchronous mode, configured on the card. The decoder is
+  murmur-sim's `cflog`, written in session 17 from the format of crazyflie-firmware's `usddeck.c` and
+  `tools/usdlog/cfusdlog.py` at 2231bbf.
+- Variable names, verified in that firmware's source:
+  - `acc.{x,y,z}` [g] and `gyro.{x,y,z}` [deg/s], both filtered by the firmware;
+  - `lighthouse.rawAngle{0,1}{x,y}lh2` [rad]: sensor 0, channels 1 and 2, sweeps 1 and 2;
+  - `motor.m1`-`m4` (PWM) and `motor.m1_rpm`-`m4_rpm` (65535 = no value);
+  - `baro.temp`.
+- The firmware version flashed at bring-up is recorded with every result.
+- **Fail closed.** A log is VOID for every measurement below if any of these holds:
+  - its magic byte, version (1 or 2) or CRC does not check;
+  - a variable the measurement needs is missing;
+  - more than 0.1% of its expected `fixedFrequency` samples are missing, counting a timestamp gap over 1.5 ms as a
+    missing sample.
+- Each result prints the log's size and stored CRC, the reader's commit, and the analysis's commit.
+
+**REF-imu (#5; replaces gyro noise 0.05 rad/s and accelerometer noise 0.05 m/s^2 per 1 kHz sample, gyro bias, and the
+accelerometer bias).**
+- Still log: motors off, USB power, on a level fixture, 30 min. Report the temperature range from `baro.temp`.
+- Six-face log: the airframe on each face of a cube fixture, 60 s per face, motors off.
+- Noise density N per axis: the overlapping Allan deviation at tau = 1 s of the still log, after conversion to rad/s and
+  m/s^2 (g = 9.81). Valid only if the log-log slope over tau in [0.1, 1] s is -0.5 +- 0.1; otherwise no N, reported as
+  such. Equivalent per-1 kHz-sample sd: N sqrt(1000 Hz). It is compared with the PLACEHOLDERs, not the logged sample sd,
+  because the logged signals are filtered.
+- Gyro bias per axis: the still log's mean. It is compared with 0.05 rad/s (the E9-sim-est2 and -cal lines) and 0.2 rad/s
+  (the uncalibrated stress).
+- Accelerometer bias per axis: half the sum of the face-up and face-down means. It is compared with E9-sim-sens's break,
+  0.503 m/s^2 (rank 4).
+- Bias instability: the Allan deviation's minimum, and the tau where it falls, per axis. Reported; there is no sim
+  counterpart yet.
+- Prediction: every N under its PLACEHOLDER, so the PLACEHOLDERs are conservative. Gyro bias under 0.05 rad/s on at
+  least two axes. Accelerometer bias under 0.503 m/s^2 on every axis.
+
+**REF-lh (#38; replaces the sweep-angle sigma 5e-4 rad).**
+- The deck on a tripod, still, both stations in view, 60 s at each of 5 poses: (0, 0, 1.0) m in the stations' frame,
+  and four points 1 m from it horizontally.
+- Per pose, channel and sweep: the sd of the distinct updates of `rawAngle..lh2`, after a linear trend is removed.
+  Consecutive equal values are one update, because the logged angle is held between sweeps. sigma_lh = the largest over
+  the poses.
+- Compared with the fit's assumed 5e-4 rad; E9-sim-sens's heading break at x 2.6 (1.3e-3 rad, #38); and E2-sim's circle
+  break between x 16 and x 64 (8e-3 to 3.2e-2 rad). LH2's raw angles are two slanted sweeps, not the sim's azimuth and
+  elevation, so the comparison is per-angle noise only.
+- Prediction: sigma_lh under 1.3e-3 rad at every pose.
+
+**REF-place (rank 5 on #34, #47; the photodiode field of view and two-station coverage).**
+- Stations mounted as Scott places them for the room. Their poses come from the Crazyflie's Lighthouse geometry estimate,
+  saved by cfclient; the file format is read at bring-up.
+- A grid of points over the intended flight volume, at most 0.5 m apart, Scott's choice of volume. At each point the deck
+  is level on a tripod for 10 s.
+- Per point and station: whether its angles update (at least 10 distinct updates in the 10 s), and the angle between the
+  station's direction and body vertical, from the geometry and the point.
+- Compared with E9-sim-sens's field-of-view break, 49.8 deg, and with #47's requirement of both stations in view.
+- Reported: the share of points with both stations updating, the largest off-vertical angle among the stations that
+  update, and the points with only one or none.
+- No prediction: it depends on the room.
+
+**REF-start (rank 1 on #34; the arm latency, which breaks the throw line at 93 ms).**
+- Scott runs it, in person: the airframe clamped to a fixture, props on, 20 starts from stop, each commanded from cfclient.
+- Per start: from the first logged sample with `motor.mN` > 0 to the first with `motor.mN_rpm` valid and > 0, per motor.
+  The start's latency is the slowest of its four motors.
+- Reported: p50 and p95 over the 20 starts, compared with the 93 ms break.
+- What it does not include: the time from release detection to the motor command, which is murmur's own firmware, and
+  thrust build-up after the first RPM telemetry. #45's thrust stand measures that on murmur's motors.
+- Prediction: p95 under 93 ms.
+
+**REF-throw (#13; the PLACEHOLDER hand model).**
+- Motors off. Scott throws the Crazyflie by hand into a net, 30 throws, logged.
+- Per throw:
+  - Release: the first sample of murmur's D1 rule (|a| < 0.3 g for 100 ms), applied to the log offline.
+  - Wind-up: from the last 100 ms with | |a| - 1 g | < 0.05 g before the release, to the release. Its duration is T_w,
+    and its peak specific force is A, in g.
+  - |omega| at release.
+  - Release speed, from Lighthouse positions in free flight if the deck tracks, otherwise reported as missing.
+- Compared with the hand model's ranges: T_w 0.15-0.5 s, A 0.25-2 g, spin <= 8 rad/s, speed <= 3 m/s.
+- Also murmur's D3 detector, run on each log: whether it fires once per throw, and whether it fires before the wind-up
+  (a false trigger).
+- Prediction: T_w and A inside the model's ranges in at least 27 of 30 throws, and D3 fires once per throw with no false
+  trigger.
+
+**What none of this shows.** murmur's own IMU, receiver, motors or airframe; flight; anything about the controller.
+Each number is the reference platform's, and a proxy until #43-#45 measure murmur's parts.
