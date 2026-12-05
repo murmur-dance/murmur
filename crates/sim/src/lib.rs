@@ -11,6 +11,7 @@ use murmur_core::failsafe::{evaluate, Action, Inputs, Limits};
 use murmur_core::lighthouse::{fuse, wrap, yaw_fix, yaw_fix_gated, FixParams, Receiver, Station, Sweep, YawFix, MAX_SENSORS};
 use murmur_core::math::{Quat, V3};
 use murmur_core::mixer::*;
+use murmur_core::position::{PosEstParams, PosEstimator};
 
 pub mod fig;
 pub mod provenance;
@@ -1408,4 +1409,248 @@ pub fn level_table_path(p: &PreReleaseParams, wind: &HandParams, t_r: f32, t_tur
         hold: base.hold.start + n..base.hold.end + n,
         wind_start: base.wind_start + n,
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// E2-sim (session 16): the position estimator in the loop. Registered in docs/EXPERIMENTS.md before this code. Every
+// number is PLACEHOLDER.
+
+/// How `simulate_pos` runs the position estimator.
+#[derive(Clone, Copy, Debug)]
+pub struct PosRun {
+    pub params: PosEstParams,
+    /// The estimate's start, world, m. Velocity starts at 0.
+    pub p0: V3,
+    /// The firmware's station poses, used by the yaw fit and the position update; the sim sweeps with `lh.stations`.
+    pub fw_stations: [Station; 2],
+    /// Closed loop: the controller flies on the estimate. Open loop: on the true position and velocity.
+    pub feedback: bool,
+    /// C1 only: start the yaw fit at the true position, as `simulate_split` does, instead of at the estimate.
+    pub fit_start_truth: bool,
+    /// Both stations off over [t0, t1) s. Their sweeps are still drawn, so the noise streams stay aligned.
+    pub outage: Option<(f32, f32)>,
+}
+
+impl PosRun {
+    /// The registration's estimator, started at `p0`, the firmware's stations equal to the sim's.
+    pub fn nominal(lh: &LhSim, p0: V3, feedback: bool) -> PosRun {
+        let params = PosEstParams { sigma: lh.fix.sigma, ..PosEstParams::default() };
+        PosRun { params, p0, fw_stations: lh.stations, feedback, fit_start_truth: false, outage: None }
+    }
+}
+
+/// The truth and the estimate, at the instants of `Report::trace`.
+#[derive(Clone, Copy, Debug)]
+pub struct PosSample {
+    pub t: f32,
+    pub p: V3,
+    pub v: V3,
+    pub p_hat: V3,
+    pub v_hat: V3,
+}
+
+/// What `simulate_pos` records about the position estimate.
+#[derive(Clone, Debug, Default)]
+pub struct PosTrace {
+    pub samples: Vec<PosSample>,
+    /// Sweeps from stations that were on, outside an outage; of those, sweeps that saw at least 3 photodiodes.
+    pub sweeps: u32,
+    pub sweeps_seen3: u32,
+    /// Scalar updates applied and skipped.
+    pub used: u32,
+    pub skipped: u32,
+    /// Yaw-fit rejections by `Reject::index`.
+    pub rejects: [u32; 6],
+}
+
+impl PosTrace {
+    fn window(&self, t0: f32, t1: f32) -> impl Iterator<Item = &PosSample> {
+        self.samples.iter().filter(move |s| s.t >= t0 && s.t < t1)
+    }
+    /// sqrt(mean |p_hat - p|^2) over [t0, t1), m. NaN if the window is empty or any sample is NaN.
+    pub fn rms_err(&self, t0: f32, t1: f32) -> f32 {
+        let (mut s, mut n) = (0.0f64, 0u32);
+        for x in self.window(t0, t1) {
+            let e = x.p_hat - x.p;
+            s += e.dot(e) as f64;
+            n += 1;
+        }
+        if n == 0 { f32::NAN } else { (s / n as f64).sqrt() as f32 }
+    }
+    /// Largest |p_hat - p| over [t0, t1), m. NaN if the window is empty or any sample is NaN.
+    pub fn max_err(&self, t0: f32, t1: f32) -> f32 {
+        let mut m: Option<f32> = None;
+        for x in self.window(t0, t1) {
+            let e = (x.p_hat - x.p).norm();
+            m = Some(if e.is_nan() || m.is_some_and(f32::is_nan) { f32::NAN } else { m.map_or(e, |m| m.max(e)) });
+        }
+        m.unwrap_or(f32::NAN)
+    }
+    /// |p_hat - p| at the first sample with t >= `t`, m; NaN if there is none.
+    pub fn err_at(&self, t: f32) -> f32 {
+        self.samples.iter().find(|s| s.t >= t).map_or(f32::NAN, |s| (s.p_hat - s.p).norm())
+    }
+    /// The first sample time >= `t` from which |p_hat - p| stays below `tol` to the end of the run, s; NaN if never.
+    pub fn settled_after(&self, t: f32, tol: f32) -> f32 {
+        let mut since = f32::NAN;
+        for s in self.samples.iter().filter(|s| s.t >= t) {
+            let ok = (s.p_hat - s.p).norm() < tol; // false for NaN
+            if !ok {
+                since = f32::NAN;
+            } else if since.is_nan() {
+                since = s.t;
+            }
+        }
+        since
+    }
+    /// Mean true speed over [t0, t1), m/s.
+    pub fn mean_speed(&self, t0: f32, t1: f32) -> f32 {
+        let (mut s, mut n) = (0.0f64, 0u32);
+        for x in self.window(t0, t1) {
+            s += x.v.norm() as f64;
+            n += 1;
+        }
+        if n == 0 { f32::NAN } else { (s / n as f64) as f32 }
+    }
+}
+
+/// E2-sim (session 16): `simulate_split` with `Attitude::EstimatedFromStateLh` (dropout 0), plant = model, no
+/// accelerometer bias, default position gains, no throw (arm delay 0), plus the `murmur-core` position estimator. Each
+/// sweep goes to the yaw fit (started at the estimate, unless `fit_start_truth`) and then to the position update, both
+/// with the firmware's stations `pr.fw_stations`. The estimator predicts on every accelerometer reading with the
+/// attitude estimate of that step. With `pr.feedback` the 100 Hz position controller gets (p_hat, v_hat) instead of the
+/// truth. Open loop with `fit_start_truth` and the sim's stations, the trajectory is `simulate_split`'s bit for bit (C1).
+#[allow(clippy::too_many_arguments)]
+pub fn simulate_pos(
+    qp: &QuadParams,
+    sc: &Scenario,
+    s0: State,
+    imu: ImuParams,
+    policy: ThrowAccelPolicy,
+    start: Mahony,
+    lh: LhSim,
+    pr: &PosRun,
+) -> (Report, EstStats, PosTrace) {
+    const DT: f32 = 0.001;
+    let mut s = s0;
+    let mut pos = PositionController::new(PositionGains::default());
+    let att = AttitudeController { kq: 15.0, max_rate: 12.0 };
+    let mut rate = RateController::new(V3::new(25.0, 25.0, 12.0), V3::new(20.0, 20.0, 5.0));
+    let mut rng = Rng::new(sc.seed);
+    let mut m = start;
+    let mut arng = Rng::new(imu.accel_seed);
+    let mut lrng = Rng::new(lh.seed);
+    let lh_fw = LhSim { stations: pr.fw_stations, ..lh };
+    let mut pe = PosEstimator::new(pr.params, pr.p0, V3::ZERO);
+    let mut target = AttitudeTarget { q_des: Quat::IDENTITY, thrust: qp.af.mass * GRAVITY };
+    let mut last_sat = false;
+    let mut trace = Vec::new();
+    let mut pt = PosTrace::default();
+    let steps = (sc.duration / DT) as usize;
+    let mut killed = false;
+    let mut stats = EstStats::default();
+    let (mut win_n, mut bad_n) = (0u32, 0u32);
+    for k in 0..steps {
+        let t = k as f32 * DT;
+        let p_des = (sc.setpoint)(t);
+        let gyro_noise = V3::new(rng.gauss(), rng.gauss(), rng.gauss()) * sc.gyro_noise;
+        let out = pr.outage.is_some_and(|(a, b)| t >= a && t < b);
+        for j in 0..2 {
+            if lh.on[j] && k % lh.period == lh.offset[j] {
+                let sw = lh_sweep(&lh, j, s.p, s.q, &[false; MAX_SENSORS], &mut lrng);
+                if out {
+                    continue;
+                }
+                pt.sweeps += 1;
+                if sw.seen.iter().filter(|x| **x).count() >= 3 {
+                    pt.sweeps_seen3 += 1;
+                }
+                let p_fit = if pr.fit_start_truth { s.p } else { pe.p() };
+                if let Some(f) = lh_fit(&lh_fw, j, &sw, m.q(), p_fit, Some(&mut pt.rejects)) {
+                    fuse(&mut m, &f, &lh.fix);
+                    stats.lh_fixes += 1;
+                }
+                let u = pe.update_sweep(&lh_fw.stations[j], &lh.rx, &sw, m.q());
+                pt.used += u.used;
+                pt.skipped += u.skipped;
+            }
+        }
+        let gyro = s.w + imu.gyro_bias + gyro_noise;
+        let an = V3::new(arng.gauss(), arng.gauss(), arng.gauss()) * imu.accel_noise;
+        let accel = specific_force(qp, &s, (sc.disturbance)(t)) + an;
+        let up_true = s.q.rotate_inv(V3::new(0.0, 0.0, 1.0));
+        let q_k = m.q();
+        let admit = policy.admit(&m, accel, None);
+        let used = m.update_with(gyro, accel, DT, admit);
+        if t < 1.0 {
+            win_n += 1;
+            stats.peak_err_recovery = stats.peak_err_recovery.max(quat_angle(m.q(), s.q));
+            if used && vec_angle(accel, up_true) > 0.1 {
+                bad_n += 1;
+            }
+        }
+        let (q_fb, rate_fb) = (m.q(), m.rate(gyro));
+        if k % 10 == 0 {
+            let (p_fb, v_fb) = if pr.feedback { (pe.p(), pe.v()) } else { (s.p, s.v) };
+            target = pos.update(&qp.af, p_fb, v_fb, q_fb, p_des, V3::ZERO, sc.yaw, 0.01);
+        }
+        let action = evaluate(
+            &Limits::default(),
+            &Inputs { tilt: q_fb.tilt(), setpoint_age: 0.0, kill_switch: false, battery_low: false, outside_geofence: false },
+        );
+        let cmd = if action == Action::Kill {
+            killed = true;
+            [0.0; 4]
+        } else {
+            let wc = att.update(q_fb, target.q_des);
+            let tq = rate.update(&qp.af, wc, rate_fb, DT, last_sat);
+            let mx = mix(&qp.geom, target.thrust, tq);
+            last_sat = mx.saturated;
+            mx.thrust
+        };
+        let cmd = cmd.map(|c| c.min(qp.geom.max_thrust));
+        plant_step(qp, &mut s, &cmd, (sc.disturbance)(t), DT);
+        pe.predict(accel, q_k, DT);
+        if k % 10 == 0 {
+            trace.push(Sample { t, p: s.p, p_des, tilt: s.q.tilt(), sat: last_sat });
+            pt.samples.push(PosSample { t, p: s.p, v: s.v, p_hat: pe.p(), v_hat: pe.v() });
+        }
+    }
+    stats.err_end = quat_angle(m.q(), s.q);
+    stats.tilt_err_end = vec_angle(m.q().rotate_inv(V3::new(0.0, 0.0, 1.0)), s.q.rotate_inv(V3::new(0.0, 0.0, 1.0)));
+    stats.bad_admit_frac = if win_n > 0 { bad_n as f32 / win_n as f32 } else { 0.0 };
+    stats.heading_err_end = heading_aligned(&s, m.q()).1;
+    (Report { trace, killed }, stats, pt)
+}
+
+/// E2-sim's scenario H setpoint: E1's hover.
+pub fn e2_hover(_t: f32) -> V3 {
+    V3::new(0.0, 0.0, 1.0)
+}
+
+/// E2-sim's scenario C setpoint: a 0.7 m circle at 2 rad/s, 1 m up (the drone lags inside it).
+pub fn e2_circle(t: f32) -> V3 {
+    V3::new(0.7 * (2.0 * t).cos(), 0.7 * (2.0 * t).sin(), 1.0)
+}
+
+/// E2-sim's start: on the ground at the origin, at rest, level, motors off.
+pub fn e2_start() -> State {
+    State { p: V3::ZERO, v: V3::ZERO, q: Quat::IDENTITY, w: V3::ZERO, thrust: [0.0; 4] }
+}
+
+/// E2-sim's start error of the position estimate, m: p_hat starts at the truth plus this.
+pub const E2_P0_ERR: V3 = V3::new(0.2, -0.3, 0.1);
+
+/// E2-sim's case for seed index `i` (the registration's rows use i = 0-19): the 20 s scenario on `setpoint` (gyro seed
+/// 1600 + i), the IMU (accelerometer seed 1700 + i), the Mahony start, and the Lighthouse model with the gated fit
+/// (seed 1800 + i). Every number PLACEHOLDER.
+pub fn e2_case(setpoint: fn(f32) -> V3, i: u64) -> (Scenario, ImuParams, Mahony, LhSim) {
+    fn none(_t: f32) -> V3 {
+        V3::ZERO
+    }
+    let sc = Scenario { duration: 20.0, setpoint, yaw: 0.0, disturbance: none, gyro_noise: 0.05, seed: 1600 + i };
+    let imu = ImuParams { gyro_bias: V3::ZERO, accel_noise: 0.05, accel_seed: 1700 + i };
+    let start = Mahony::new(MahonyGains::default(), Quat::IDENTITY);
+    let lh = LhSim { seed: 1800 + i, rule: FitRule::Gated, ..LhSim::placeholder() };
+    (sc, imu, start, lh)
 }

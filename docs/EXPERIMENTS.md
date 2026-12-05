@@ -9,6 +9,7 @@ controller and mixer, not the estimator or the hardware.
 | E1-sim | Controller + mixer hover in sim | hover RMS, last 10 s, gyro noise 0.05 rad/s | < 10 cm | PASS: 0.2 mm (ideal state, `tests/acceptance.rs`) |
 | E1 | Clean-room FC hovers under optical flow + ToF | hover RMS over 60 s | < 10 cm | not started |
 | E2 | Localization accuracy per stack | RMS vs ground truth | fused < 3 cm static, < 5 cm moving | not started |
+| E2-sim | Lighthouse stack only: IMU + sweep-angle Kalman position estimator, two PLACEHOLDER stations, E1's hover and a 1 m/s circle, controller on the truth (open loop) and on the estimate (closed loop); estimated-state sim | RMS \|p_hat - p\| over [10, 20) s, every one of 20 seeds | E2's: < 3 cm hover, < 5 cm circle; closed-loop hover also E1-sim's < 10 cm | PASS in sim: worst RMS_e 0.95 mm hover, 2.15 mm circle (about 1.4 m/s) open loop; 0.95 / 2.21 mm closed loop, hover track RMS 4.37 mm (`bin/pos_lh`, f09c8b8). One station off fails (42.00 mm hover, #47); a 1 s outage in the circle reaches 1180 mm (#46) |
 | E3 | UWB drone-to-drone range error | error vs reference, 0.5-5 m | < 10 cm | not started |
 | E4 | Radio scaling | latency, trajectory-update loss vs N=2,4,8,16 | loss < 1% at N=8 | not started |
 | E5 | Formation tracking | tracking error, min pairwise distance | no pair < 25 cm | not started |
@@ -2426,3 +2427,184 @@ CSVs and 18 figure files, all exit 0.
 - Joint variation, or a real airframe. Position is ideal: on hardware "still" would come from E2's velocity estimate.
 - Why the drift regimes come out unsettled.
 - Whether a z-only rule would keep L3. That's the follow-up.
+
+## E2-sim registration (session 16, committed before any E2-sim code or run)
+
+**Question (E2).** E2 asks how accurate each localization stack is against ground truth: fused < 3 cm static, < 5 cm
+moving. This is the Lighthouse stack in sim. An IMU-driven position filter takes the same PLACEHOLDER sweeps as the yaw
+fix (E9-sim-lh2). Does it meet E2's line in hover and in motion? And with the controller flying on it instead of on the
+truth, does E1-sim's hover line still hold? Every earlier sim fed the controller the true position.
+
+**Domain.**
+- Open loop: the estimate is estimated-state sim (it sees only IMU and sweeps); the controller flies on the true position
+  and the estimated attitude.
+- Closed loop: estimated-state sim (position, velocity and attitude all from estimators).
+- IMU- and Lighthouse-model sim throughout, every number PLACEHOLDER. Only the Lighthouse stack (no flow / ToF, no UWB).
+
+**Estimator (firmware; new `murmur-core` module).** A linear Kalman filter on x = (p, v), world frame, 6 states.
+- Predict, every 1 ms IMU sample: a = R(q_est) f - g z, with f the accelerometer reading and q_est the Mahony estimate.
+  p += v dt + a dt^2 / 2, v += a dt. Process noise is white acceleration, per axis q_a [[dt^3/3, dt^2/2], [dt^2/2, dt]],
+  q_a = 0.01 m^2/s^3. PLACEHOLDER.
+- Update, per station sweep: every seen photodiode's azimuth, then its elevation, as scalar updates in turn. Each is
+  linearized at the current estimate, at the photodiode's world point p + R(q_est) s_i. The noise is the fit's assumed
+  sigma (`FixParams::sigma`, 5e-4 rad, equal to the truth's at x 1). Joseph form. A measurement whose predicted point is
+  not in front of the station is skipped.
+- No innovation gate. The sim has no outliers, so a gate could only reject good sweeps; reflections and the gate they need
+  are a bench question.
+- Start: p_hat = the true start + (0.2, -0.3, 0.1) m, v_hat = 0, P = diag(1 m^2, 1 m^2/s^2).
+- Why q_a = 0.01, from a steady-state analysis of the filter (about 0.7 mm per-sweep position noise per axis), not from a
+  run. At q_a = 1 the velocity estimate's noise is about 0.1 m/s. At 0.01 it is about 2 cm/s, and the attitude
+  estimate's roughly 1 m/s^2 tilt leak in a 2 rad/s turn lags the estimate by under 1 mm.
+
+**Attitude and the rest (inherited).**
+- Mahony, default gains, starting at the true attitude with zero bias. Magnitude gate (no throw).
+- Session 13's gated yaw fix, fused as in E9-sim-lh2's flight, but started at the position estimate instead of the truth.
+  Each sweep goes to the yaw fit first, then to the position update with the turned estimate.
+- `LhSim::placeholder()` with `FitRule::Gated`: E9-sim-lh's two stations, receiver, 50 Hz sweeps per station (offset
+  10 ms), visibility, angle model and noise.
+- IMU: gyro noise 0.05 rad/s, accelerometer noise 0.05 m/s^2, no biases. micro45, plant = model, default position gains
+  (zone only).
+
+**Scenarios.** Both start on the ground at the origin, at rest, and run for 20 s.
+- H: E1's hover, setpoint (0, 0, 1.0).
+- C: a circle, setpoint (0.7 cos 2t, 0.7 sin 2t, 1.0). The velocity setpoint is 0, as in every scenario, so the drone lags
+  inside the setpoint. A linear analysis of the position loop (not a run) puts it at a radius of about 0.52 m and about
+  1.0 m/s. "Moving" is this circle, my choice: E2 does not define it.
+
+**Runs.**
+- 20 seeds per row, i = 0-19: gyro 1600 + i, accelerometer 1700 + i, Lighthouse 1800 + i.
+- Window [10, 20) s, sampled every 10 ms (the trace rate).
+- RMS_e = sqrt(mean |p_hat - p|^2), 3D. NaN fails.
+- Open loop: the controller gets the true p and v. Closed loop: it gets (p_hat, v_hat) at its 100 Hz update.
+
+**Pass lines (E2-sim passes only if all four do).**
+- L1, open H: RMS_e < 0.03 m in every seed.
+- L2, open C: RMS_e < 0.05 m in every seed. VOID unless every seed's mean true speed over the window is >= 0.8 m/s.
+- L3, closed H: in every seed, RMS_e < 0.03 m, not killed, and RMS |p - p_des| over the window < 0.10 m (E1-sim's line).
+- L4, closed C: in every seed, RMS_e < 0.05 m and not killed. Same speed guard as L2.
+
+**Controls.** Each must hold, or the run exits 2 and prints no line.
+- C1: in open loop, with the yaw fit started at the true position, the new loop equals `simulate_split` bit for bit:
+  trace, kill flag and EstStats. Same attitude (`EstimatedFromStateLh`, dropout 0), plant = model, zero bias, default
+  gains; seed 0 of H and of C.
+- C2: both stations off, open H. RMS_e >= 0.03 m in every seed: nothing corrects the 0.37 m start error, so the line can
+  fail.
+- C3: closed H's trace differs from open H's in every seed, so the controller reads the estimate.
+
+**Stress rows (open loop, H and C, 20 seeds each; informational, no pass line).**
+- S1: sigma x 4, 16, 64, 256, truth and assumed together (the yaw fit's too). Break = the smallest multiplier that fails
+  L1's or L2's threshold.
+- S2: station 1 off.
+- S3: both stations off over [12, 13) s. Report max |e| over [12, 14), |e| at 13 s, and the time after 13 s until
+  |e| < 1 cm, each the worst over seeds.
+- S4: the firmware's station poses are wrong and the sim's are not. Station 0's origin is +2 cm in x, and it is turned
+  2 mrad about its own y axis; station 1's origin is -2 cm in y, turned 2 mrad about its own x axis. The yaw fit and the
+  position update both use the wrong poses.
+
+**Printed per row.** Worst and median RMS_e; worst max |e| in the window; lowest mean speed over seeds; the share of
+sweeps that saw at least 3 photodiodes; yaw fixes accepted; worst final heading error. Closed loop also: worst
+RMS |p - p_des| and kills.
+
+**Predictions (scored in the result).**
+- L1 PASS, worst seed RMS_e 0.2-1.5 mm.
+- L2 PASS, worst 0.5-3 mm, above L1: in the 2 m/s^2 turn the attitude estimate's tilt lags, and it rotates the
+  photodiode offsets. Lowest mean speed 0.9-1.05 m/s.
+- L3 PASS: RMS_e within 1.5x of L1's. Hover RMS |p - p_des| 1-10 mm, against E1-sim's 0.2 mm, because the controller
+  now sees the velocity estimate's noise.
+- L4 PASS, within 1.5x of L2.
+- C1-C3 hold.
+- S1: L2 breaks first, between x 16 (passes) and x 64 (fails). L1 holds at every multiplier, worst 1-3 cm at x 256.
+- S2: L1 and L2 fail. Hover worst 2-6 cm, the error along station 0's ray (one station cannot range).
+- S3: hover max |e| 1-5 cm, circle 10-40 cm. Both recover within 0.1 s after the outage.
+- S4: the error is an offset, not noise. Hover and circle RMS_e 1-3 cm, L1 at its edge.
+
+**What this will not show.**
+- Other stacks: flow / ToF, UWB.
+- LH2's two slanted planes and the time between them. At 1 m/s a 10 ms skew is 1 cm, and here both angles are taken at
+  one instant.
+- Timing jitter common to one sweep's photodiodes; reflections (hence no gate); calibration error beyond S4's; more than
+  two stations; people or drones in the beam.
+- Throws: position through a tumble and its reacquisition.
+- A real IMU, an accelerometer bias, the update's cost and latency on the MCU (zero here).
+
+## E2-sim result (session 16; registration above unchanged)
+
+**Run.** `bin/pos_lh`, one run, sha f09c8b8, clean, rustc 1.99.1, release, 2026-12-05T02:22:33Z to 02:22:36Z, 2.6 s,
+exit 0. Domain as registered: the estimate is estimated-state sim; open loop the controller flies on the true position,
+closed loop on the estimate. IMU- and Lighthouse-model sim, every number PLACEHOLDER.
+
+**Controls.**
+- C1: H and C, seed 0, bit-equal.
+- C2: Lighthouse off, lowest RMS_e 1040.8 mm, so every seed is over the line.
+- C3: closed H differs from open H in every seed.
+- All ok.
+
+**Main rows (20 seeds each, window [10, 20) s).**
+
+| row | RMS_e worst / median | max \|e\| | lowest mean speed | yaw fixes (min) | heading end (worst) | track RMS (worst) | kills | line |
+|---|---|---|---|---|---|---|---|---|
+| H open | 0.95 / 0.91 mm | 2.56 mm | 0.004 m/s | 2000 | 0.0317 rad | - | - | L1 PASS (< 30 mm) |
+| C open | 2.15 / 2.11 mm | 4.56 mm | 1.418 m/s | 1999 | 0.0601 rad | - | - | L2 PASS (< 50 mm) |
+| H closed | 0.95 / 0.91 mm | 2.57 mm | 0.005 m/s | 2000 | 0.0317 rad | 4.37 mm | 0 | L3 PASS (< 30 mm; track < 100 mm) |
+| C closed | 2.21 / 2.17 mm | 4.73 mm | 1.461 m/s | 1999 | 0.0637 rad | 597.56 mm | 0 | L4 PASS (< 50 mm) |
+
+Every sweep in every row saw at least 3 photodiodes (share 1.000). **E2-sim: PASS** (L1-L4). C closed's 597.56 mm
+tracking RMS is the controller lagging a setpoint that carries no velocity, not the estimate: its RMS_e is 2.21 mm.
+
+**Stress rows (open loop, 20 seeds, informational).**
+
+| row | H: RMS_e worst / median | H max \|e\| | H under 30 mm | C: RMS_e worst / median | C max \|e\| | C under 50 mm |
+|---|---|---|---|---|---|---|
+| S1 sigma x 4 | 2.73 / 2.65 mm | 6.83 mm | yes | 8.49 / 8.29 mm | 14.81 mm | yes |
+| S1 sigma x 16 | 8.17 / 7.60 mm | 19.30 mm | yes | 21.65 / 20.74 mm | 40.99 mm | yes |
+| S1 sigma x 64 | 24.49 / 21.30 mm | 57.48 mm | yes | 84.79 / 80.03 mm | 136.27 mm | **no** |
+| S1 sigma x 256 | 73.60 / 60.85 mm | 156.98 mm | **no** | 262.10 / 245.70 mm | 411.11 mm | no |
+| S2 station 1 off | 42.00 / 33.91 mm | 121.69 mm | **no** | 350.20 / 341.78 mm | 701.94 mm | **no** |
+| S3 outage [12, 13) s | 5.06 / 3.44 mm | 60.12 mm | yes | 181.09 / 174.57 mm | 1180.15 mm | no |
+| S4 station poses 2 cm / 2 mrad | 15.32 / 15.29 mm | 17.65 mm | yes | 15.84 / 15.80 mm | 20.75 mm | yes |
+
+- S1: the circle breaks between x 16 and x 64, the hover between x 64 and x 256. From x 16 up, the gated yaw fit accepts
+  no fix (min 0). The circle's heading then drifts to 0.4811 rad by the end, and its position stays within the line at x 16.
+- S3 (worst over seeds):
+  - Hover: max |e| 60.12 mm, all of it at the outage's end; under 1 cm again 0.010 s later.
+  - Circle: 880.68 mm at 13 s, max 1180.15 mm after it; under 1 cm again 0.120 s later.
+- S4: worst and median agree to 0.03 mm in hover. The error is an offset, not noise.
+
+**Predictions scored.**
+- L1 0.2-1.5 mm: hit (0.95).
+- L2 0.5-3 mm, above L1: hit (2.15).
+- "Moving", 0.9-1.05 m/s: **miss**. The lowest mean speed is 1.418 m/s. The registration's linear analysis of the position
+  loop used the z gains (kp 8, kd 5), which give 1.040 m/s. The x and y gains (4, 3.2) give 0.875 m/s. Neither matches the
+  run, and the difference is not explained. The speed guard (>= 0.8) holds. "Moving" here means a circle at about
+  1.4 m/s, faster than registered.
+- L3: hit. RMS_e equals L1's to the 0.01 mm printed, and the hover's tracking RMS is 4.37 mm (said 1-10).
+- L4: hit (2.21 against L2's 2.15).
+- C1-C3: hit.
+- S1: partly.
+  - The circle breaking first, between x 16 and x 64: hit.
+  - "L1 holds at every multiplier, worst 1-3 cm at x 256": **miss**. It fails at x 256 with 73.60 mm.
+- S2: hit. Both lines fail, and the hover's worst, 42.00 mm, is inside the 2-6 cm I said. That the error lies along
+  station 0's ray was not measured (the run prints no direction). #47.
+- S3: **three misses.**
+  - Hover max 60.12 mm, said 1-5 cm.
+  - Circle 1180.15 mm, said 10-40 cm.
+  - The circle's recovery took 0.120 s, said under 0.1 s. The hover's recovery, 0.010 s: hit.
+- S4: the 1-3 cm range and the offset are a hit (15.32 / 15.84 mm). "L1 at its edge" is a **miss**: it's half the line.
+
+**Found while writing the tests (before the run, not registered).** With Lighthouse off and the controller flying on the
+estimate, closed loop runs away. From a hover start, the truth is at (-4.05, 5.84, 0.71) m after 5 s (seed index 102,
+`sim/tests/position.rs`). The attitude estimate's tilt follows the thrust axis under sustained acceleration, so the
+estimate under-reads the acceleration the controller keeps commanding. S3's 1.18 m in a 1 s outage in the circle comes
+from the same leak, in open loop. #46.
+
+**What this does not show.**
+- Other stacks.
+- LH2's slanted planes and their time skew; timing jitter common to one sweep's photodiodes; reflections, for which there
+  is no gate; calibration error beyond S4's; people or drones in the beam.
+- Throws, with position through a tumble.
+- A real IMU or any accelerometer bias; the MCU's cost and latency.
+- An outage in closed loop, which the test above says runs away.
+- Where C2's 1.04 m comes from. Before lift-off the sim's accelerometer reads no ground-contact force, which may be part
+  of it. Not separated.
+- Three mutants survive: Joseph to simple form, predicting with the post-update attitude, and sampling the estimate 1 ms
+  early. The alignment test resolves 10 ms, not 1 ms.
