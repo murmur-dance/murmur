@@ -10,7 +10,7 @@ controller and mixer, not the estimator or the hardware.
 | E1 | Clean-room FC hovers under optical flow + ToF | hover RMS over 60 s | < 10 cm | not started |
 | E2 | Localization accuracy per stack | RMS vs ground truth | fused < 3 cm static, < 5 cm moving | not started |
 | E2-sim | Lighthouse stack only: IMU + sweep-angle Kalman position estimator, two PLACEHOLDER stations, E1's hover and a 1 m/s circle, controller on the truth (open loop) and on the estimate (closed loop); estimated-state sim | RMS \|p_hat - p\| over [10, 20) s, every one of 20 seeds | E2's: < 3 cm hover, < 5 cm circle; closed-loop hover also E1-sim's < 10 cm | PASS in sim: worst RMS_e 0.95 mm hover, 2.15 mm circle (about 1.4 m/s) open loop; 0.95 / 2.21 mm closed loop, hover track RMS 4.37 mm (`bin/pos_lh`, f09c8b8). One station off fails (42.00 mm hover, #47); a 1 s outage in the circle reaches 1180 mm (#46) |
-| E2-sim-out | Position through a Lighthouse outage (#46): an 8-state filter that also estimates tilt from the sweeps, both stations off for L s in E2-sim's hover and circle, and a throw whose hand covers the receiver for the last L s before release; controller on the estimate; estimated-state sim | max \|p_hat - p\| through the outage and 1 s after; throw success | L <= 1 s: max \|e\| and the truth's departure < 10 cm, E2's line back within 1 s, every seed; throws >= 95% at 50 / 100 / 150 ms; E2-sim's L1-L4 kept | registered (session 19) |
+| E2-sim-out | Position through a Lighthouse outage (#46): an 8-state filter that also estimates tilt from the sweeps, both stations off for L s in E2-sim's hover and circle, and a throw whose hand covers the receiver for the last L s before release; controller on the estimate; estimated-state sim | max \|p_hat - p\| through the outage and 1 s after; throw success | L <= 1 s: max \|e\| and the truth's departure < 10 cm, E2's line back within 1 s, every seed; throws >= 95% at 50 / 100 / 150 ms; E2-sim's L1-L4 kept | PASS in sim: worst max \|e\| at L = 1 s 19.31 mm hover, 31.39 mm circle, closed loop (E2 mode: 65.49 mm and 2.90 m); throws 299 / 298 / 293 at every L <= 2 s, the same as E2 mode and E9-sim, so the throw line does not separate the estimators; E2-sim's rows 0.61 mm (`bin/pos_out`, 7f7012b) |
 | REF-bench | Reference platform (Crazyflie 2.1 Brushless, Lighthouse V2) proxy measurements: REF-imu, REF-lh, REF-place, REF-start, REF-throw (#42); bench, the reference platform's parts, not murmur's | per measurement, in the registration | comparisons with the sim's PLACEHOLDERs and breaks; predictions registered | registered (session 17); reader and REF-imu analysis written (`bin/cflog`); no hardware yet |
 | E3 | UWB drone-to-drone range error | error vs reference, 0.5-5 m | < 10 cm | not started |
 | E4 | Radio scaling | latency, trajectory-update loss vs N=2,4,8,16 | loss < 1% at N=8 | not started |
@@ -2885,3 +2885,131 @@ In flight:
 - LH2's slanted planes and their time skew, reflections, more stations.
 - Throws: one hand condition, not the 48; no table, pick-up or tremor; the tumble's sweep skew, for which the 0.3 s
   dropout stands in.
+
+## E2-sim-out result (session 19; registration above unchanged but for C5's amendment, ab0dfb2)
+
+**Run.** `bin/pos_out`, one run.
+- sha 7f7012b, clean tree, rustc 1.99.1, release build.
+- 2026-12-05T04:25:28Z to 04:25:36Z, 7.5 s, exit 0.
+- Domain as registered: closed loop is estimated-state sim; open-loop rows and controls fly on the truth. IMU-,
+  Lighthouse- and hand-model sim, every number PLACEHOLDER.
+
+**Controls.** All held.
+- C1: 160 of 160 bit-equal.
+- C2: E2 mode, open C, L = 1.0. Worst max |e| 1180.15 mm, which is E2-sim's S3 number reproduced.
+- C3: closed H differs from open H in every seed.
+- C4: 300, 300 and 300 of 300 bit-equal.
+- C5: worst landing error 1.046e-5 m and m/s; worst speed before the wind-up 2.790e-5 m/s.
+- C6: 300 of 300 differ.
+
+**Regression rows (tilt mode, window [10, 20) s, 20 seeds).**
+
+| row | RMS_e worst / median | max \|e\| | lowest mean speed | track RMS (worst) | kills | line |
+|---|---|---|---|---|---|---|
+| R1 H open | 0.61 / 0.58 mm | 1.51 mm | 0.003 m/s | - | - | PASS (< 30 mm) |
+| R2 C open | 0.61 / 0.59 mm | 1.56 mm | 0.954 m/s | - | - | PASS (< 50 mm) |
+| R3 H closed | 0.61 / 0.58 mm | 1.51 mm | 0.004 m/s | 4.04 mm | 0 | PASS (< 30 mm; track < 100 mm) |
+| R4 C closed | 0.61 / 0.59 mm | 1.56 mm | 0.953 m/s | 846.35 mm | 0 | PASS (< 50 mm) |
+
+E2-sim had 0.95 mm (hover) and 2.15 mm (circle). The circle is also slower, 0.954 m/s against E2-sim's 1.418.
+- In open loop both fly the controller on the true position, so the difference is the attitude estimate.
+- At 12 s, the E2-mode circle's tilt error is up to 233.83 mrad (C2 row); tilt mode's is up to 2.80 mrad (open C,
+  L = 1.0).
+- The old estimate under-read the lean, so the attitude loop leaned further and the circle ran faster. That is a
+  measured cause for E2-sim's unexplained speed miss: 1.418 m/s against an analysis of 0.875. The 0.954 here is still 9%
+  above that analysis.
+- R4's 846.35 mm tracking RMS is the slower drone lagging a setpoint with no velocity in it.
+
+**Outage rows (tilt mode, closed loop, worst over 20 seeds).**
+
+| row | max \|e\| over [12, 13 + L), worst / median | max \|p - p_ref\| | RMS_e after | kills | line |
+|---|---|---|---|---|---|
+| H, L = 0.25 | 2.78 / 1.82 mm | 2.28 mm | 0.62 mm | 0 | O1 PASS |
+| H, L = 0.5 | 6.61 / 3.72 mm | 6.33 mm | 0.63 mm | 0 | O1 PASS |
+| H, L = 1.0 | 19.31 / 8.77 mm | 22.41 mm | 0.64 mm | 0 | O1 PASS |
+| H, L = 2.0 | 65.92 / 39.23 mm | 75.00 mm | 0.66 mm | 0 | informational |
+| C, L = 0.25 | 3.79 / 1.75 mm | 4.33 mm | 0.62 mm | 0 | O2 PASS |
+| C, L = 0.5 | 10.37 / 3.55 mm | 12.93 mm | 0.63 mm | 0 | O2 PASS |
+| C, L = 1.0 | 31.39 / 11.98 mm | 35.49 mm | 0.63 mm | 0 | O2 PASS |
+| C, L = 2.0 | 86.73 / 47.83 mm | 99.51 mm | 0.65 mm | 0 | informational |
+
+- O2's speed guard holds: the lowest mean speed is 0.953, 0.953 and 0.950 m/s at L = 0.25, 0.5 and 1.0.
+- The attitude estimate at 12 s, worst over seeds:
+  - tilt error 2.87 mrad (H) and 2.85 mrad (C);
+  - heading error 15.79 mrad (H) and 18.73 mrad (C).
+- The registered "|e| at 12 + L" is the first trace sample at or after 12 + L. That step's sweep has already run, so it
+  is not the error at the outage's end, and it is left out of the table. The window maximum includes the last sample
+  before that sweep.
+
+**Informational rows (closed loop unless named, L = 1.0).**
+
+| row | H: max \|e\| worst / median | H: max \|p - p_ref\| | C: max \|e\| worst / median | C: max \|p - p_ref\| |
+|---|---|---|---|---|
+| tilt mode, open loop | 19.25 / 8.71 mm | - | 31.33 / 11.87 mm | - |
+| A0 E2 mode | 65.49 / 24.33 mm | 56.20 mm | 2901.96 / 2523.55 mm | 7871.90 mm |
+| A1 tilt mode, q_a 0.01 | 45.76 / 29.14 mm | 52.64 mm | 42.21 / 28.96 mm | 54.10 mm |
+| A2 E2 mode, q_a 1e-4 | 48.36 / 27.11 mm | 73.04 mm | 251518.22 / 212260.77 mm | 253683.58 mm |
+| gyro bias 0.01 rad/s | 52.70 / 37.15 mm | 63.26 mm | 62.66 / 34.38 mm | 88.79 mm |
+| C2: E2 mode, open loop | 60.12 / 18.90 mm | - | 1180.15 / 1141.25 mm | - |
+
+- A0, the circle: the drone leaves the room.
+  - Its lowest mean speed is 8.537 m/s, and RMS_e after the outage is 13847.34 mm.
+  - Before the outage (at 12 s), the tilt error is already 245.62 mrad.
+- A2, the circle: it ran away before the outage. At 12 s the tilt error is 2929.55 mrad, and the lowest mean speed is
+  22.339 m/s. Without tilt states, the lower q_a trusts dead reckoning that the tilt leak has biased.
+- Kills: 0 in every row. The tilt kill never trips.
+- In hover, either change alone gives 45.76 mm (A1) or 48.36 mm (A2), against A0's 65.49 mm and 19.31 mm with both. In
+  the circle, the tilt mode is what holds; q_a alone is worse than nothing.
+
+**Throw rows (closed loop, 300 throws per cell).**
+
+| row | ok at 50 / 100 / 150 ms | \|e\| at arming p95 | max \|e\| over [0, 2) s p95 | line |
+|---|---|---|---|---|
+| tilt, L = 0 | 299 / 298 / 293 | 13.53 / 14.79 / 16.31 mm | 19.70 / 20.58 / 22.02 mm | O3 PASS |
+| tilt, L = 0.3 | 299 / 298 / 293 | 13.64 / 15.17 / 16.16 mm | 20.43 / 20.89 / 22.05 mm | O3 PASS |
+| tilt, L = 0.5 | 299 / 298 / 293 | 13.01 / 14.12 / 15.21 mm | 21.80 / 21.56 / 21.84 mm | O3 PASS |
+| tilt, L = 1.0 | 299 / 298 / 293 | 12.04 / 12.97 / 14.10 mm | 21.02 / 19.42 / 21.93 mm | O3 PASS |
+| tilt, L = 2.0 | 299 / 298 / 293 | 31.17 / 32.45 / 33.78 mm | 43.45 / 43.44 / 49.42 mm | informational |
+| E2 mode, L = 0 | 299 / 298 / 293 | 48.20 / 50.95 / 53.41 mm | 62.65 / 63.45 / 66.01 mm | informational |
+| E2 mode, L = 1.0 | 299 / 298 / 293 | 32.41 / 34.04 / 35.82 mm | 66.52 / 66.06 / 73.85 mm | informational |
+| bias 0.01, tilt, L = 1.0 | 299 / 298 / 293 | 20.97 / 23.22 / 24.46 mm | 31.00 / 31.02 / 31.36 mm | informational |
+
+- Every row: crashes 1 / 2 / 7, unsettled 0, killed 0. 2 of 300 throws got no position update in the hold.
+- Every cell equals E9-sim's, which flies on the true position and attitude: 299 / 298 / 293. So the throw line does
+  not tell the estimators apart.
+  - E2 mode holds it, and so does every cover up to 2.0 s.
+  - C6 shows the controller does fly the estimate: all 300 traces differ from open loop.
+  - In this protocol, a position error of a few cm at arming changes no throw's outcome.
+- O3 passing says the hand cover costs no throw here. It does not say that throws need the new filter.
+- Not explained: E2 mode's error at arming is lower with the cover (L = 1.0: 32.41-35.82 mm) than without (L = 0:
+  48.20-53.41 mm). Tilt mode moves the same way, by less. Not separated.
+
+**E2-sim-out: PASS** (R1-R4, O1, O2, O3).
+
+**Predictions scored.**
+- R1 0.3-1.0 mm: hit (0.61).
+- R2 0.4-1.5 mm, below 2.15: hit (0.61).
+- R3: hit. Like R1 (0.61), and tracking 1-5 mm (4.04).
+- R4, like R2: hit (0.61).
+- O1: hit. 19.31 mm at L = 1.0 (said 10-40), and 2.78 mm at 0.25 (said under 5).
+- O2: hit, 31.39 mm (said 20-80). "The heading error is the largest term" is not scored: the run prints no breakdown.
+- O3: hit. Every cell equals its L = 0 cell (said within 5), and the lowest L = 0 cell is 293 (said >= 288).
+- C1-C6: hit.
+- A0: hit. The circle reached 2901.96 mm (said over 0.5 m).
+- A1: hit. H 45.76 mm (said 40-80), C 42.21 mm (said 40-100).
+- A2: the number is a hit (251518.22 mm, said over 0.5 m). The mechanism is a **miss**: it ran away before the outage,
+  not through it.
+- Bias 0.01 rad/s: hit. H 52.70 mm, C 62.66 mm (said 30-80).
+- E2-mode throws within 5 of tilt mode: hit, every cell equal.
+- L = 2.0:
+  - H: hit (65.92 mm, said 50-150).
+  - C: **miss**. 86.73 mm, against a prediction of over 0.10 m. Its departure from p_ref is 99.51 mm, 0.49 mm under the
+    line.
+- Throws with no update in the hold: **miss**. 2 of 300 (0.7%), said a few percent.
+
+**What this does not show.** Everything the registration lists, and also:
+- That the tilt correction is what keeps the error small, rather than turning Mahony's accelerometer off. With zero gyro
+  bias, the gyro alone holds the attitude for 20 s. A mutant that never applies the correction (M3) passes the test
+  suite as it stood at the run.
+- That throws need the new filter. E2 mode gives the same counts.
+- The error at the instant an outage ends (see the note under the outage rows).
