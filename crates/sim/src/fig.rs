@@ -40,11 +40,24 @@ pub fn section<'a>(record: &'a str, heading: &str) -> Result<&'a str, String> {
     Ok(&record[a..b])
 }
 
+/// A table row's cells. `\|` is a literal pipe inside a cell (the record writes `max \|e\|`), not a cell boundary.
 fn split_row(line: &str) -> Vec<String> {
     let t = line.trim();
     let t = t.strip_prefix('|').unwrap_or(t);
-    let t = t.strip_suffix('|').unwrap_or(t);
-    t.split('|').map(|c| c.trim().to_string()).collect()
+    let t = if t.ends_with('|') && !t.ends_with("\\|") { &t[..t.len() - 1] } else { t };
+    let mut cells = vec![String::new()];
+    let mut it = t.chars().peekable();
+    while let Some(c) = it.next() {
+        match c {
+            '\\' if it.peek() == Some(&'|') => {
+                it.next();
+                cells.last_mut().unwrap().push('|');
+            }
+            '|' => cells.push(String::new()),
+            _ => cells.last_mut().unwrap().push(c),
+        }
+    }
+    cells.into_iter().map(|c| c.trim().to_string()).collect()
 }
 
 /// Every table in a section, indented ones (inside a list) included.
@@ -287,6 +300,23 @@ impl Plot {
             esc(label)
         );
     }
+    /// As `reference`, with the label above the line's left end (where a series crosses near its right end).
+    fn reference_above_left(&mut self, y: f64, a: f64, b: f64, label: &str) {
+        let (xa, xb, yy) = (self.sx(a), self.sx(b), self.sy(y));
+        let _ = writeln!(
+            self.s,
+            "<line x1=\"{xa:.1}\" x2=\"{xb:.1}\" y1=\"{yy:.1}\" y2=\"{yy:.1}\" style=\"stroke:{};stroke-width:1;stroke-dasharray:4 3\"/>",
+            v(INK2)
+        );
+        let _ = writeln!(
+            self.s,
+            "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"start\" style=\"fill:{};font-size:12px\">{}</text>",
+            xa + 4.0,
+            yy - 6.0,
+            v(INK2),
+            esc(label)
+        );
+    }
     fn polyline(&mut self, series: usize, pts: &[(f64, f64)]) {
         let p: Vec<String> = pts.iter().map(|&(x, y)| format!("{:.1},{:.1}", self.sx(x), self.sy(y))).collect();
         let _ = writeln!(
@@ -437,9 +467,17 @@ pub const MORE14: [Def; 1] = [Def {
     build: sens_tornado,
 }];
 
+/// Figures added in session 17 (sim/tests/fig_e2.rs tests these), apart from `MORE` and `MORE14` because their tests pin
+/// their lengths.
+pub const MORE17: [Def; 1] = [Def {
+    name: "e2-noise-reach",
+    about: "post 8: E2-sim, worst RMS position error against the sweep-noise multiplier, hover and circle, open loop",
+    build: e2_noise_reach,
+}];
+
 /// Every figure the generator knows, in listing order.
 pub fn all_defs() -> impl Iterator<Item = &'static Def> {
-    DEFS.iter().chain(MORE.iter()).chain(MORE14.iter())
+    DEFS.iter().chain(MORE.iter()).chain(MORE14.iter()).chain(MORE17.iter())
 }
 
 /// Build one figure by name, from the compiled-in record.
@@ -1011,4 +1049,81 @@ fn hover_integrator(prov: &Prov, _rec: &str) -> Result<Figure, String> {
     p.label(t1 as f64, z1 as f64, 10.0, 18.0, "start", &format!("after: peak {z1:.3} m"));
     p.legend(&["before (integrator always on)", "after (i_zone 0.3 m)"], 440.0);
     Ok(p.finish(md_table(&["", "z peak", "overshoot", "at"], &rows)))
+}
+
+const E2: &str = "E2-sim result";
+
+/// The worst of a "worst / median" cell (exactly two numbers, or an error).
+fn worst_of(cell_text: &str) -> Result<f64, String> {
+    match nums(cell_text)[..] {
+        [w, _] => Ok(w),
+        _ => Err(format!("record: cell '{cell_text}' is not 'worst / median'")),
+    }
+}
+
+/// The millimetre pass line of a main row's line cell ("L1 PASS (< 30 mm)" for `want` = 1 gives 30).
+fn line_mm(cell_text: &str, want: f64) -> Result<f64, String> {
+    match nums(cell_text)[..] {
+        [l, mm, ..] if l == want => Ok(mm),
+        _ => Err(format!("record: line cell '{cell_text}' does not start 'L{want} ... (< N mm'")),
+    }
+}
+
+/// Post 8 (session 16's arc): E2-sim's worst RMS position error over 20 seeds against the sweep-noise multiplier (the
+/// simulated noise and the filter's assumed noise both scaled), log-log, hover and circle, open loop, with their lines.
+/// 1x is the main rows H open and C open; 4x-256x the stress rows S1.
+fn e2_noise_reach(prov: &Prov, rec: &str) -> Result<Figure, String> {
+    let name = "e2-noise-reach";
+    let levels = [(None, 1.0), (Some("S1 sigma x 4"), 4.0), (Some("S1 sigma x 16"), 16.0), (Some("S1 sigma x 64"), 64.0), (Some("S1 sigma x 256"), 256.0)];
+    let (mut hover, mut circle) = (Vec::new(), Vec::new());
+    for (row, m) in levels {
+        let (h, c) = match row {
+            None => (worst_of(&cell(rec, E2, "H open", "RMS_e worst / median")?)?, worst_of(&cell(rec, E2, "C open", "RMS_e worst / median")?)?),
+            Some(r) => (worst_of(&cell(rec, E2, r, "H: RMS_e worst / median")?)?, worst_of(&cell(rec, E2, r, "C: RMS_e worst / median")?)?),
+        };
+        hover.push((m, h));
+        circle.push((m, c));
+    }
+    let l_h = line_mm(&cell(rec, E2, "H open", "line")?, 1.0)?;
+    let l_c = line_mm(&cell(rec, E2, "C open", "line")?, 2.0)?;
+    let sigma = crate::LhSim::placeholder().sigma;
+    let d = desc(
+        "E2-sim: worst RMS position error over 20 seeds against the sweep-noise multiplier, open loop, hover and circle",
+        name,
+        prov,
+        "docs/EXPERIMENTS.md, 'E2-sim result': the main rows H open and C open, column 'RMS_e worst / median' (1x), and the stress rows S1 sigma x 4, x 16, x 64 and x 256, columns 'H: RMS_e worst / median' and 'C: RMS_e worst / median'; the worst of each. Lines from the main rows' 'line' cells",
+        "i = 0-19: gyro 1600 + i, accel 1700 + i, Lighthouse 1800 + i",
+        "estimated-state sim; IMU- and Lighthouse-model sim, PLACEHOLDER Lighthouse, IMU and airframe",
+    );
+    let l = |x: f64| x.log10();
+    let (xr, yr) = ((l(0.7), l(360.0)), (l(0.5), l(400.0)));
+    let mut p = Plot::new(name, xr, yr, "Estimated-state sim: worst RMS position error against sweep noise, hover and circle, open loop", &d);
+    p.y_ticks_labelled(&[0.5, 1.0, 10.0, 100.0].map(|t| (l(t), format!("{t}"))));
+    p.x_ticks(&levels.map(|(_, m)| (l(m), format!("{m}x"))));
+    p.axis_titles(
+        &format!("sweep noise, simulated and assumed by the filter, as a multiple of the PLACEHOLDER {sigma:e} rad (log scale)"),
+        "worst RMS position error over 20 seeds, mm (log scale)",
+    );
+    // The hover crosses both lines between 64x and 256x, near their right ends: both labels go at the left, each on the
+    // side away from the other line.
+    p.reference_above_left(l(l_c), xr.0, xr.1, &format!("circle line (L2): {l_c} mm"));
+    p.reference_at(l(l_h), xr.0, xr.1, &format!("hover line (L1): {l_h} mm"), true);
+    let pts = |v: &[(f64, f64)], what: &str| -> Vec<(f64, f64, String)> { v.iter().map(|&(m, y)| (l(m), l(y), format!("{what}: {y:.2} mm at {m}x"))).collect() };
+    p.series(1, &pts(&hover, "hover"));
+    p.series(2, &pts(&circle, "circle"));
+    // The first break: the circle's first level over its line, labelled from the record, below right of its marker (the
+    // hover's is left to the table; any label beside it at 256x sits on the 100 mm gridline or the circle).
+    let &(m, y) = circle.iter().find(|&&(_, y)| y >= l_c).ok_or("record: the circle never crosses its line")?;
+    p.label(l(m), l(y), 10.0, 16.0, "start", &format!("{y:.2} mm"));
+    p.legend(&["hover, open loop", "circle, open loop"], 470.0);
+    let mut f = p.finish(md_table(
+        &["sweep noise", "hover, worst RMS", "circle, worst RMS"],
+        &hover.iter().zip(&circle).map(|(&(m, h), &(_, c))| vec![format!("{m}x"), format!("{h:.2} mm"), format!("{c:.2} mm")]).collect::<Vec<_>>(),
+    ));
+    // The marks are drawn at log10; record the values themselves.
+    for (pt, (m, y)) in f.points.iter_mut().zip(hover.iter().chain(&circle)) {
+        pt.x = *m;
+        pt.y = *y;
+    }
+    Ok(f)
 }
