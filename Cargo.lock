@@ -21,3 +21,11 @@ version = "0.1.0"
 dependencies = [
  "murmur-core",
 ]
+
+[[package]]
+name = "murmur-wasm"
+version = "0.1.0"
+dependencies = [
+ "murmur-core",
+ "murmur-sim",
+]
