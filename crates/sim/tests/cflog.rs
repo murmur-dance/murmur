@@ -20,7 +20,7 @@ fn every_type() -> EventType {
 fn rows(n: u64) -> Vec<(u16, u64, Vec<f64>)> {
     (0..n).map(|k| {
         let x = k as f64;
-        (0xFFFF, 5_000_000 + 1000 * k, vec![x, -x, 1000.0 * x, -1000.0 * x, 3e9 + x, -2e9 + x, 0.125 * x - 3.0, 0.5 * x])
+        (0xFFFF, 5_000_000 + 1000 * k, vec![x, -x, 1000.0 * x, -500.0 * x, 3e9 + x, -2e9 + x, 0.125 * x - 3.0, 0.5 * x])
     }).collect()
 }
 
@@ -201,4 +201,12 @@ fn the_still_analysis_converts_units_and_refuses_what_it_should() {
 fn six_faces_give_half_the_sum_in_metres_per_second_squared() {
     let b = accel_bias([(1.02, -0.98), (0.99, -1.01), (1.0, -1.0)]);
     assert!((b[0] - 0.02 * G).abs() < 1e-12 && (b[1] + 0.01 * G).abs() < 1e-12 && b[2].abs() < 1e-12, "{b:?}");
+}
+
+#[test]
+#[should_panic(expected = "does not fit i16")]
+fn the_fixture_encoder_refuses_a_value_its_type_cannot_hold() {
+    // Found in session 17: -33000 in an i16 used to be stored as -32768, silently.
+    let e = EventType { id: 0xFFFF, name: "fixedFrequency".into(), vars: vec![v("d", VarType::I16)] };
+    encode_fixture(2, &[e], &[(0xFFFF, 0, vec![-33000.0])]);
 }

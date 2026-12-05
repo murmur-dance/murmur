@@ -405,13 +405,32 @@ pub fn encode_fixture(version: u16, events: &[EventType], records: &[(u16, u64, 
             b.extend_from_slice(&t.to_le_bytes());
         }
         for (v, x) in e.vars.iter().zip(vals) {
+            let fits = |y: f64| y == *x; // an integer value the type cannot hold would be stored changed
             match v.ty {
-                VarType::U8 => b.push(*x as u8),
-                VarType::I8 => b.push(*x as i8 as u8),
-                VarType::U16 => b.extend_from_slice(&(*x as u16).to_le_bytes()),
-                VarType::I16 => b.extend_from_slice(&(*x as i16).to_le_bytes()),
-                VarType::U32 => b.extend_from_slice(&(*x as u32).to_le_bytes()),
-                VarType::I32 => b.extend_from_slice(&(*x as i32).to_le_bytes()),
+                VarType::U8 => {
+                    assert!(fits(*x as u8 as f64), "{} = {x} does not fit u8", v.name);
+                    b.push(*x as u8)
+                }
+                VarType::I8 => {
+                    assert!(fits(*x as i8 as f64), "{} = {x} does not fit i8", v.name);
+                    b.push(*x as i8 as u8)
+                }
+                VarType::U16 => {
+                    assert!(fits(*x as u16 as f64), "{} = {x} does not fit u16", v.name);
+                    b.extend_from_slice(&(*x as u16).to_le_bytes())
+                }
+                VarType::I16 => {
+                    assert!(fits(*x as i16 as f64), "{} = {x} does not fit i16", v.name);
+                    b.extend_from_slice(&(*x as i16).to_le_bytes())
+                }
+                VarType::U32 => {
+                    assert!(fits(*x as u32 as f64), "{} = {x} does not fit u32", v.name);
+                    b.extend_from_slice(&(*x as u32).to_le_bytes())
+                }
+                VarType::I32 => {
+                    assert!(fits(*x as i32 as f64), "{} = {x} does not fit i32", v.name);
+                    b.extend_from_slice(&(*x as i32).to_le_bytes())
+                }
                 VarType::F32 => b.extend_from_slice(&(*x as f32).to_le_bytes()),
                 VarType::F16 => b.extend_from_slice(&f64_to_f16(*x).to_le_bytes()),
             }
