@@ -7,7 +7,7 @@ use murmur_core::control::PositionGains;
 use murmur_core::estimator::{Mahony, MahonyGains, ThrowAccelPolicy};
 use murmur_core::lighthouse::MAX_SENSORS;
 use murmur_core::math::{Quat, V3};
-use murmur_core::position::PosEstParams;
+use murmur_core::position::{PosEstParams, PosEstimator};
 use murmur_core::tiltpos::TiltPosParams;
 use murmur_sim::*;
 
@@ -49,6 +49,8 @@ enum Scen {
 enum Mode {
     E2,
     Tilt,
+    /// `--diag` only: E2-sim's filter, Mahony's accelerometer off, no tilt correction.
+    AccelOff,
 }
 
 fn setpoint(s: Scen) -> fn(f32) -> V3 {
@@ -72,6 +74,7 @@ fn est_for(mode: Mode, qa: f32, sigma: f32, p0: V3) -> OutState {
     match mode {
         Mode::E2 => OutState::e2(PosEstParams { sigma, accel_psd: qa, ..PosEstParams::default() }, p0),
         Mode::Tilt => OutState::tilt(TiltPosParams { sigma, accel_psd: qa, ..TiltPosParams::default() }, p0),
+        Mode::AccelOff => OutState::E2AccelOff(PosEstimator::new(PosEstParams { sigma, accel_psd: qa, ..PosEstParams::default() }, p0, V3::ZERO)),
     }
 }
 
@@ -435,6 +438,11 @@ fn print_t(name: &str, r: &TRow) {
 
 fn main() {
     let t_start = std::time::Instant::now();
+    if std::env::args().any(|a| a == "--diag") {
+        diag();
+        println!("elapsed {:.1} s", t_start.elapsed().as_secs_f64());
+        return;
+    }
     let (_, imu0, _, lh0) = e2_case(e2_hover, 0);
     println!(
         "E2-sim-out | domain: closed loop estimated-state sim; open-loop rows and controls fly the controller on the truth; \
@@ -664,4 +672,41 @@ fn main() {
     }
     println!("E2-sim-out: {}", if all { "PASS" } else { "not PASS" });
     println!("elapsed {:.1} s", t_start.elapsed().as_secs_f64());
+}
+
+/// `--diag`: NOT registered, attribution only, written after the registered result was recorded (945f28f). Does the tilt
+/// correction matter, or is it enough to turn Mahony's accelerometer off? E2-sim's 6-state filter with the accelerometer
+/// off and no tilt correction, closed loop, L = 1.0, each row against its own no-outage run.
+fn diag() {
+    println!(
+        "E2-sim-out DIAGNOSTIC (not registered; accelerometer off without the tilt correction; no pass line) | domain: closed loop estimated-state sim; \
+         IMU- and Lighthouse-model sim, every parameter PLACEHOLDER | {}",
+        provenance::line()
+    );
+    let rows: Vec<(String, Scen, f32, bool)> = [(Scen::H, "H"), (Scen::C, "C")]
+        .iter()
+        .flat_map(|&(s, tag)| {
+            [
+                (format!("D1 accel off, E2 filter q_a {QA_E2} {tag} closed L=1"), s, QA_E2, false),
+                (format!("D2 accel off, E2 filter q_a {QA_TILT} {tag} closed L=1"), s, QA_TILT, false),
+                (format!("D3 accel off, E2 filter q_a {QA_TILT}, bias {BIAS} {tag} closed L=1"), s, QA_TILT, true),
+            ]
+        })
+        .collect();
+    let out: Vec<(Vec<OneHc>, Vec<OneHc>)> = std::thread::scope(|sc| {
+        let h: Vec<_> = rows
+            .iter()
+            .map(|&(_, s, qa, bias)| {
+                sc.spawn(move || {
+                    let c = Hc { s, mode: Mode::AccelOff, qa, closed: true, l: Some(1.0), bias };
+                    (run_hc_row(c), run_hc_row(Hc { l: None, ..c }))
+                })
+            })
+            .collect();
+        h.into_iter().map(|x| x.join().unwrap()).collect()
+    });
+    for ((name, ..), (r, refs)) in rows.iter().zip(&out) {
+        print_out(name, r, Some(&departure(r, refs, 1.0)), 1.0);
+        println!("    no-outage run: RMS_e over [{}, {}) worst {:.2} mm, kills {}", W.0, W.1, mm(worst(refs.iter().map(|o| o.rms_e))), refs.iter().filter(|o| o.killed).count());
+    }
 }
