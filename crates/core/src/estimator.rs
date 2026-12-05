@@ -107,6 +107,14 @@ impl Mahony {
         let n = r * (s / a);
         self.q = Quat { w: c, x: n.x, y: n.y, z: n.z }.hamilton(self.q).normalized();
     }
+    /// Add `db` (rad/s, body frame) to the gyro-bias estimate, clamped per axis to `bias_limit` as the integral is
+    /// (E2-sim-bias, session 20: the position filter's bias correction, `biaspos::BiasPosEstimator::take_bias`). The
+    /// attitude is unchanged.
+    pub fn add_bias(&mut self, db: V3) {
+        let b = self.bias + db;
+        let l = self.g.bias_limit;
+        self.bias = V3::new(b.x.clamp(-l, l), b.y.clamp(-l, l), b.z.clamp(-l, l));
+    }
     /// Angle between the measured specific force and the *estimated* "up", both body frame, rad. Under thrust
     /// the reading lies along body z, so this is the estimator's own tilt, not the true one. PI for a zero reading.
     pub fn accel_innovation(&self, accel: V3) -> f32 {
