@@ -22,3 +22,32 @@ jobs:
         run: scripts/hooks/test-guard-tests.sh
       - name: Experiment table (informational)
         run: cargo run --release -p murmur-sim
+  wasm:
+    # #57: murmur-sim's live runs for wasm32-unknown-unknown (crates/wasm/README.md). The toolchain is pinned here only.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The commit itself (the PR head on a pull request), so the artifact's name is a commit that exists.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+          targets: wasm32-unknown-unknown
+      - name: Toolchain and Node (rustc pinned to 1.99.1; Node from the runner, no packages)
+        run: rustc -V && cargo -V && node --version && git rev-parse HEAD
+      - name: Build the wasm, its probe twin and the native driver (--locked, remapped paths)
+        run: crates/wasm/check/build.sh "$RUNNER_TEMP/dist"
+      - name: Identity check, both directions (bit-equal, no tolerance; blind checks b and c must differ)
+        run: crates/wasm/check/identity.sh "$RUNNER_TEMP/dist"
+      - name: Name the artifact by the commit built; drop the probe and the native driver
+        id: name
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          rm "$RUNNER_TEMP/dist/probe.wasm" "$RUNNER_TEMP/dist/trace"
+          ls -l "$RUNNER_TEMP/dist"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: murmur-sim-wasm-${{ steps.name.outputs.sha }}
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
