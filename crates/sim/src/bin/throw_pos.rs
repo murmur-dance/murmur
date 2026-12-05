@@ -45,6 +45,8 @@ enum Mode {
     E2,
     Tilt,
     Bias,
+    /// `--diag` only: tilt mode with E2 mode's q_a (0.01).
+    TiltQaE2,
 }
 
 fn unit(rng: &mut Rng) -> V3 {
@@ -62,6 +64,7 @@ fn est_for(mode: Mode, sigma: f32, p0: V3) -> OutState {
         Mode::E2 => OutState::e2(PosEstParams { sigma, accel_psd: QA_E2, ..PosEstParams::default() }, p0),
         Mode::Tilt => OutState::tilt(TiltPosParams { sigma, accel_psd: QA, ..TiltPosParams::default() }, p0),
         Mode::Bias => OutState::bias(BiasPosParams { sigma, accel_psd: QA, ..BiasPosParams::default() }, p0),
+        Mode::TiltQaE2 => OutState::tilt(TiltPosParams { sigma, accel_psd: QA_E2, ..TiltPosParams::default() }, p0),
     }
 }
 
@@ -283,6 +286,11 @@ fn print_row(name: &str, r: &TRow) {
 
 fn main() {
     let t_start = std::time::Instant::now();
+    if std::env::args().any(|a| a == "--diag") {
+        diag();
+        println!("elapsed {:.1} s", t_start.elapsed().as_secs_f64());
+        return;
+    }
     let lh0 = lh_flight();
     println!(
         "E9-sim-pos | domain: closed loop estimated-state sim; reference and control runs fly the position controller on the truth (attitude estimated); \
@@ -392,4 +400,68 @@ fn main() {
     }
     println!("E9-sim-pos: {}", if all { "PASS" } else { "not PASS" });
     println!("elapsed {:.1} s", t_start.elapsed().as_secs_f64());
+}
+
+/// max |p - p_ref| over the trace samples in [t0, t1). NaN if the traces' instants differ.
+fn departure_in(r: &Report, rf: &Report, t0: f32, t1: f32) -> f32 {
+    if r.trace.len() != rf.trace.len() || r.trace.iter().zip(&rf.trace).any(|(a, b)| a.t != b.t) {
+        return f32::NAN;
+    }
+    r.trace.iter().zip(&rf.trace).filter(|(a, _)| a.t >= t0 && a.t < t1).map(|(a, b)| (a.p - b.p).norm()).fold(0.0, |m, x| if m.is_nan() || x.is_nan() { f32::NAN } else { m.max(x) })
+}
+
+/// `--diag`: NOT registered, no line, written after the registered result was recorded (24c72ae); forecast first
+/// (8268709). Why does E2 mode depart less than tilt and bias mode? D split at arm + 2 s, and the estimate error late in
+/// the flight, at L = 0, with tilt mode at E2 mode's q_a as the separating row.
+fn diag() {
+    println!(
+        "E9-sim-pos DIAGNOSTIC (not registered; no pass line) | domain: closed loop estimated-state sim; p_ref flies the position controller on the truth; \
+         IMU-, Lighthouse- and hand-model sim, every parameter PLACEHOLDER | {}",
+        provenance::line()
+    );
+    let est = |mode| Tc { mode, l: 0.0, b: 0.0, on_est: true, off: 0.0 };
+    let list = [("D1 tilt L=0", est(Mode::Tilt)), ("D2 bias L=0", est(Mode::Bias)), ("D3 E2 L=0", est(Mode::E2)), ("D4 tilt q_a 0.01 L=0", est(Mode::TiltQaE2))];
+    let ds = draws();
+    let out: Vec<[[Vec<f32>; 4]; 3]> = std::thread::scope(|sc| {
+        let dsr = &ds;
+        let h: Vec<_> = list
+            .iter()
+            .map(|&(_, c)| {
+                sc.spawn(move || {
+                    let mut v: [[Vec<f32>; 4]; 3] = Default::default();
+                    for d in dsr {
+                        let path = out_path(&d.wind, d.q, d.w, d.v);
+                        let truth = hand_truth(&path, p_release(), d.v);
+                        let p = pre(d, &path, &truth, c);
+                        for (j, &delay) in DELAYS.iter().enumerate() {
+                            let (r, pt) = flight(d, &p, c, delay, true, None);
+                            let (rf, _) = flight(d, &p, c, delay, false, None);
+                            let ok = r.min_z() >= 0.05 && r.rms(6.0, 8.0) < 0.10;
+                            if ok {
+                                v[j][0].push(departure(&r, &rf, delay));
+                                v[j][1].push(departure_in(&r, &rf, delay, delay + 2.0));
+                                v[j][2].push(departure_in(&r, &rf, delay + 2.0, 8.0 + 1.0));
+                            }
+                            v[j][3].push(pt.max_err(2.0, 8.0));
+                        }
+                    }
+                    v
+                })
+            })
+            .collect();
+        h.into_iter().map(|x| x.join().unwrap()).collect()
+    });
+    for ((name, _), v) in list.iter().zip(&out) {
+        for (j, &d) in DELAYS.iter().enumerate() {
+            println!(
+                "{name} | {:.0} ms | D p95 {:.2} mm | over [arm, arm + 2) p95 {:.2} mm | over [arm + 2, 8) p95 {:.2} mm | max |e| over [2, 8) s p95 {:.2} mm | ok throws {}",
+                d * 1000.0,
+                mm(p95(&v[j][0])),
+                mm(p95(&v[j][1])),
+                mm(p95(&v[j][2])),
+                mm(p95(&v[j][3])),
+                v[j][0].len()
+            );
+        }
+    }
 }
