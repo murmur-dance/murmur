@@ -663,3 +663,27 @@ Newest at the bottom. Failures stay in.
   pipe.
 - Wart: a `|`-delimited perl substitution, with `|` in its pattern, wrote the new table-splitter function into line 1
   of fig.rs. The compiler caught it, and I repaired it before the commit.
+
+## 2026-12-05 (session 18): controls that compute their reference rows (#40)
+
+- Scott's decision (relayed by murmur-dance-be): session 18 is #40, session 19 is #46. The controls in `gyro_cal` and
+  `throw_heading` compute their comparison rows instead of hard-coding them. Bit-equal output at the default gains, no
+  line loosened.
+- Decided unless Scott objects: the reference rows come from the reference experiments' own loops, copied unchanged into
+  `sim::refrows` (E9-sim from `bin/throw`, E9-sim-est and -est2 from `bin/throw_est2`, E9-sim-est3 from
+  `bin/throw_est3`). A reference computed through the binary's own harness could only pass. The reference binaries are
+  not edited (e3a8663).
+- Identity diff against main: `gyro_cal` and `throw_heading` at e3a8663 (clean) against aa609bb (clean). Every line but
+  the first is identical (57 and 428 lines). The first differs only in sha and the binary's path. Both exit 0. Runtime:
+  `gyro_cal` 12 -> 17 s; `throw_heading` 135 -> 163 s, though that run overlapped the probes.
+- Probes in scratch worktrees (exit codes and verdicts only; trees dirty by construction):
+  - Harness break: `gyro_cal`'s IC seed 42 -> 43 VOIDs 15 cells (truth and uncal), and `throw_heading`'s tilt-axis seed
+    17 -> 18 VOIDs 15 pol+tilt cells. Both exit 2.
+  - Stillness rule as the default: at aa609bb both exit 2 (`gyro_cal` 5 uncal cells, `throw_heading` 15 pol+tilt),
+    which is #40 reproduced. At e3a8663 both exit 0, with E9-sim-cal A, B and C PASS and E9-sim-heading PASS.
+    Estimated-attitude, ideal-position sim, a controller that is not the default.
+- Tests: new `sim/tests/refrows.rs`, 3 tests (1489c63). They run `bin/throw` and `bin/throw_est2` at the same commit and
+  compare every row with `refrows`, which holds at any controller. 4 mutants, 4 killed.
+- #50 filed: eleven more binaries hard-code their control rows, the same class as #40. Not in scope.
+- Wart: my forecast's third mutant, "the bias direction drawn before the throw's state", is equivalent: the two draws come
+  from separate streams. I saw it before the run and drew the state from the bias stream instead.
