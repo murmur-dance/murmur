@@ -13,3 +13,4 @@ pub mod gyrocal;
 pub mod lighthouse;
 pub mod math;
 pub mod mixer;
+pub mod position;
