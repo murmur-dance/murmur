@@ -38,6 +38,7 @@ controller and mixer, not the estimator or the hardware.
 | E9-sim-detect2 | D2: D1's magnitude run plus a gyro check that the motion is torque-free over the run (detector inertia PLACEHOLDER), same sequences as E9-sim-detect; IMU-model sim (a, b) and estimated-attitude, ideal-position sim with heading aligned (c) | as E9-sim-detect | as E9-sim-detect, with D2 | (a) PASS: D2 latency equals D1's in every throw, max 100 ms, none missed; (b) PASS: 0 false triggers in 8,100 no-release and 0 early fires in 14,400 throws (D1 control: 30 + 44); (c) PASS: lowest 296 of 300. Rests on the PLACEHOLDER hand rotating the drone during its 0 g phase; detector Izz off 10% puts up to 328 of 14,400 latencies past 125 ms (`bin/throw_detect2`, e364015); #23, #25 |
 | E9-sim-detect3 | D3: D2 with any precession rate within +-beta of the detector's accepted (an inertia-ratio band, beta PLACEHOLDER), detector Izz x0.8-x1.2, same sequences as E9-sim-detect2; IMU-model sim | (a) latency; (b) false triggers, at each detector Izz scale | (a) every release detected, max latency <= 125 ms in all 48, at each of Izz x0.8, x0.9, x1.0, x1.1, x1.2; (b) zero false triggers in 8,100 no-release and 14,400 throw sequences at each | (a) PASS at all five: latency 100 / 100 / 100 ms, equal to D2's at the true inertia in every throw, D2's 120 + 328 over-budget throws inside 100 ms; (b) PASS at all five: 0 + 0. Outside the band (Izz x0.7 / x1.3) restarts return (72 / 224 over budget). Rests on the PLACEHOLDER hand changing \|w\| (`bin/throw_detect3`, 06a57d1); #25 |
 | E9-sim-lh | Lighthouse yaw fix (PLACEHOLDER two-station model, 4 photodiodes on top, the hand covering some while held) fused into the Mahony estimator, over the session 08 hand range with a level table; IMU- and Lighthouse-model sim (a), estimated-attitude, ideal-position sim (b) | (a) release heading and tilt error p95; (b) throw success, D3-armed and on the timer | (a) heading p95 <= 0.1 rad and tilt p95 <= 0.2 rad in all 48; (b) >= 95% in all 48, D3-armed and at 50 / 100 / 150 ms | run (session 11): (a) PASS, (b) PASS; stress misses at sigma x 4 and rectangle / 3 (both FAIL (a)); #29 |
+| E9-sim-pos | Throw recovery that a position estimate can fail (#52): E2-sim-out's throws with the controller on the estimate, scored against the same throw flown on the true position; estimated-state sim | per throw: E9's ok, and max \|p - p_ref\| from arming to 8 s (p_ref: the same throw, controller on the true position) | >= 95% of 300 throws ok and within 5 cm of p_ref at 50 / 100 / 150 ms, tilt mode and bias mode; E9's lines unchanged | registered (session 21) |
 | E9 | Hand-throw recovery on hardware | success rate, altitude lost (p50/p95), time to hover | set after sim-vs-bench check | not started |
 | E10 | Show timing | clock offset between drones; LED sync error (camera-timed); trajectory tracking error | clock < 1 ms; LED < 1 frame at 60 fps | not started |
 | E11 | Human-reactive latency | dancer motion -> drone motor command latency, p50/p95 | set after first measurement | not started |
@@ -3255,3 +3256,93 @@ speed is 0.953 m/s. No kills. All four PASS.
 - Whether a smaller start sd or q_b removes the zero-bias cost. That would be a new registration.
 - The crossover bias.
 - That throws need the bias states: every cell equals tilt mode's and E9-sim's.
+
+## E9-sim-pos registration (session 21, #52; committed before any E9-sim-pos code or run)
+
+**Question (#52).** E9's throw line is no ground contact and RMS |p - p_des| over [6, 8) s under 0.10 m, in at least
+95% of 300 throws. It gives 299 / 298 / 293 with every position filter tried: E2-sim-out's (session 19), E2-sim-bias's
+(session 20) and E2-sim's older filter, at every hand cover up to 2 s and with a gyro bias. Those are E9-sim's counts
+with the true state. So the line cannot fail a position estimate. What throw line can, and do the current filters pass
+it? E9's lines and verdicts are not changed. This adds one.
+
+**Domain.**
+- Closed loop is estimated-state sim. The reference and control runs fly the position controller on the truth, with
+  the attitude still estimated.
+- IMU-, Lighthouse- and hand-model sim. Every number is PLACEHOLDER.
+
+**Protocol.** E2-sim-out's throws (`bin/pos_out`, `bin/pos_bias`), unchanged:
+- 300 throws from IC seed 42, released at 2.0 m, setpoint z 1.5 m, 8 s, arm delays 50 / 100 / 150 ms;
+- the hand, the cover (f 0.25, and all of it over the last L s), the 0.3 s dropout after release;
+- the pre-release and flight seeds, and the bias directions from Rng(7).
+
+**What it measures (new).** For each throw and arm delay:
+- **p_ref**: the same throw, seeds and estimator, with the position controller fed the true position and velocity
+  (E2-sim-out's open loop). The attitude estimate runs the same code in both runs.
+- **D** = max |p - p_ref| over the trace samples from the arm delay to 8 s, true positions. This is where the drone
+  actually went because of its position estimate.
+- **ok_pos**: E9's ok (no ground contact, RMS over [6, 8) s under 0.10 m) and D under 0.05 m.
+- Why 0.05 m: E2's moving line. A recovered drone should be within 5 cm of where a perfect position estimate would have
+  put it, a swarm-spacing scale.
+  - Chosen knowing the printed estimate errors in these throws. |e| at arming, p95, at L = 0: tilt mode 13.53-16.31 mm,
+    bias mode 15.52-18.67 mm, E2 mode 48.20-53.41 mm. Max |e| over [0, 2) s, p95: 19.70-22.02, 24.26-27.80 and
+    62.65-66.01 mm.
+  - D itself has never been computed.
+- Printed per row, with no line:
+  - E9's ok counts;
+  - D's p95 and worst over ok throws;
+  - |e| at arming, p95, and max |e| over [0, 2) s, p95;
+  - max |p - p_des| over [arm + 2 s, 8), p95: how far it strays after the recovery.
+
+**Estimators.** Each with its registered parameters:
+- tilt mode (E2-sim-out);
+- bias mode (E2-sim-bias);
+- E2 mode (E2-sim's filter, q_a 0.01).
+
+**Feedback offset (new sim option, controls only).**
+- From release, the position controller is fed p_fb + (d, 0, 0) m, a constant horizontal offset. The estimator and
+  the yaw fit are not changed.
+- A drone flown on the truth plus d settles d from p_ref.
+- With no offset, the flight loop is bit-equal to E2-sim-out's.
+
+**Pass lines.** E9-sim-pos passes only if both do.
+- **P1**: tilt mode, zero bias, L = 0 and L = 1.0: ok_pos >= 285 of 300 at each delay.
+- **P2**: bias mode, the same.
+- E9's lines and E2-sim-out's O3 are unchanged. They are re-measured only as K0.
+
+**Controls.** If any fails, the run exits 2 and prints no line.
+- **K0**, the flights are E2-sim-out's and E2-sim-bias's. Each row must reproduce the printed ok counts
+  (299 / 298 / 293) and the |e| at arming p95, to the printed 0.01 mm:
+  - tilt mode: 13.53 / 14.79 / 16.31 mm at L = 0, and 12.04 / 12.97 / 14.10 mm at L = 1.0;
+  - bias mode: 15.52 / 17.13 / 18.67 mm at L = 0, and 13.49 / 13.96 / 14.68 mm at L = 1.0;
+  - E2 mode: 48.20 / 50.95 / 53.41 mm at L = 0.
+- **K1**, it passes a small error: the truth plus 0.02 m (tilt mode's attitude path, L = 0) gives ok_pos >= 285 at
+  each delay.
+- **K2**, it fails a large error: the truth plus 0.08 m gives ok_pos < 285 at each delay. Also printed: E9's ok count
+  for the same runs, which is the old line's verdict on a drone that settles 8 cm off.
+- **K3**, it fails a filter with a defect: tilt mode plus 0.08 m gives ok_pos < 285 at each delay.
+- **K4**: in tilt mode at L = 0 and 100 ms, the closed loop differs from p_ref in every throw, so D is not 0 by
+  construction.
+
+**Informational rows (no line).**
+- E2 mode at L = 0 and 1.0.
+- Tilt and bias mode at b = 0.01 rad/s, L = 1.0.
+- Tilt and bias mode at L = 2.0.
+- The truth plus 0.04 and 0.06 m (the line's edge).
+
+**Predictions (scored in the result).**
+- K0-K4 hold.
+- K1: ok_pos equals the ok counts, 299 / 298 / 293. D p95 20-25 mm.
+- K2: ok_pos 0-5 at each delay, while E9's ok stays at 299 / 298 / 293: the old line passes a drone 8 cm off.
+- K3: ok_pos 0-10 at each delay.
+- P1 PASS: D p95 10-30 mm. ok_pos 290-299 / 288-298 / 285-293. 150 ms is the tightest, with 8 throws to spare after
+  E9's 7 crashes.
+- P2 PASS: D p95 within 20% of tilt mode's.
+- E2 mode: D p95 30-60 mm, and ok_pos under 285 at every delay. The line separates it from tilt mode.
+- At b = 0.01, L = 1.0: tilt mode's D p95 is above bias mode's.
+- Runtime under 1 min.
+
+**What this will not show.**
+- Hardware; throws outside E9's draw; a real hand.
+- Whether 5 cm is the right spacing for a real swarm.
+- The attitude estimate's own cost, which p_ref shares.
+- E9 on hardware.
