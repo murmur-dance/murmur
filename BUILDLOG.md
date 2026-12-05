@@ -605,3 +605,32 @@ Newest at the bottom. Failures stay in.
   reading est3's "unsettled" column as crashes.
 - Wart: my mutation script passed several test targets to one `cargo test`, which stops at the first failing binary.
   So only the core test file ever saw a mutant.
+
+## 2026-12-05 (session 16): the E2 position estimator in sim (E2-sim)
+
+- Relayed by murmur-dance-be from Scott: session 16 is the E2 position estimator, from main, registered first. Scott
+  merged #41 during the session (8456f3d; CI green on the merge commit). The branch had no commits yet, so it starts there.
+- Decided, unless Scott objects:
+  - A 6-state Kalman filter on (p, v). The accelerometer through the attitude estimate drives it, and each Lighthouse
+    sweep angle is a scalar update.
+  - q_a 0.01, chosen by analysis, not by a run.
+  - No innovation gate, because the sim has no outliers.
+  - "Moving" means a circle.
+  - Only the Lighthouse stack.
+- Registered first (723dadc). Code a7dc33d, e4f0887, 0248833: additions only, 0 deleted lines against main. Tests: new
+  `core/tests/position.rs` (7) and `sim/tests/position.rs` (6). Binary `bin/pos_lh` (50aecac). 17 mutants, 14 killed;
+  the 3 survivors were forecast. Five line probes as forecast.
+- Result, one run at f09c8b8, clean, 2.6 s: **E2-sim PASS**.
+  - Worst RMS_e 0.95 mm hover and 2.15 mm circle, open loop; 0.95 and 2.21 mm closed loop. Hover tracking RMS 4.37 mm.
+  - Stress: one station off fails (42.00 mm hover, #47). A 1 s outage in the circle reaches 1180.15 mm (#46).
+  - Station poses 2 cm / 2 mrad off give a 15.32 mm offset.
+  - The circle breaks between sigma x 16 and x 64.
+- Wart: the registration's circle speed ("about 1.0 m/s") came from a linear analysis that used the z gains. The x and y
+  gains give 0.875 m/s, the run flew 1.418 m/s, and the gap is not explained. The guard held.
+- Wart: my first feedback test assumed closed-loop dead reckoning settles. With Lighthouse off it runs away, the truth at
+  (-4.05, 5.84, 0.71) m after 5 s. That is now part of #46. The replacement's first window, [3, 6) s, caught the xy
+  integrator still unwinding (4.2 mm against a 3 mm tolerance); I moved the window, not the tolerance.
+- Wart: line probe P2 printed one number from unmutated code on shifted seeds (lowest hover RMS_e 0.9 mm). It is not a
+  registered row, but it previews one. Probes should print verdicts only.
+- Wart: rule 3, twice, both caught by a mechanical check of every number before the commit. I wrote "#48" before the
+  issue existed (it is #46), and 0.04 mm for a 0.03 mm difference.
