@@ -95,6 +95,18 @@ impl Mahony {
         let (s, c) = (libm::sinf(0.5 * angle), libm::cosf(0.5 * angle));
         self.q = Quat { w: c, x: 0.0, y: 0.0, z: s }.hamilton(self.q).normalized();
     }
+    /// Turn the estimate by the rotation vector `r` (rad) in the world frame: q <- exp(r) q (E2-sim-out, session 19: the
+    /// position filter's tilt correction, `tiltpos::TiltPosEstimator::take_tilt`). The bias estimate is unchanged. A zero
+    /// `r` changes nothing.
+    pub fn rotate_world(&mut self, r: V3) {
+        let a = r.norm();
+        if a <= 0.0 || !a.is_finite() {
+            return;
+        }
+        let (s, c) = (libm::sinf(0.5 * a), libm::cosf(0.5 * a));
+        let n = r * (s / a);
+        self.q = Quat { w: c, x: n.x, y: n.y, z: n.z }.hamilton(self.q).normalized();
+    }
     /// Angle between the measured specific force and the *estimated* "up", both body frame, rad. Under thrust
     /// the reading lies along body z, so this is the estimator's own tilt, not the true one. PI for a zero reading.
     pub fn accel_innovation(&self, accel: V3) -> f32 {
