@@ -2,7 +2,9 @@
 //! before this binary existed. Parts A and B: IMU-model sim (prescribed motion, no flight). Part C: estimated-attitude,
 //! ideal-position sim (E9-sim-est2 protocol). Every IMU, calibration and airframe number is PLACEHOLDER.
 //! Part C controls, checked before any calibrated row (mismatch: VOID, exit code 2): truth reproduces E9-sim and the
-//! uncalibrated policy at b = 0.05 and 0.2 reproduces E9-sim-est2.
+//! uncalibrated policy at b = 0.05 and 0.2 reproduces E9-sim-est2. Since session 18 (#40) the reference rows are
+//! computed at the commit this runs on, by those experiments' own harnesses (`murmur_sim::refrows`), not hard-coded, so
+//! a controller change that moves them does not VOID this run; a harness here that drifts from theirs still does.
 use murmur_core::estimator::{MahonyGains, ThrowAccelPolicy};
 use murmur_core::gyrocal::{CalOutcome, CalParams};
 use murmur_core::math::{Quat, V3};
@@ -20,12 +22,6 @@ const BIAS_DIR_SEED: u64 = 7;
 const CAL_GYRO_SEED: u64 = 19;
 const CAL_ACCEL_SEED: u64 = 23;
 const MOTION_SEED: u64 = 29;
-/// E9-sim: successes and crashes out of 300 per delay.
-const E9_OK: [usize; 5] = [299, 298, 293, 283, 201];
-const E9_CRASH: [usize; 5] = [1, 2, 7, 17, 99];
-/// E9-sim-est2 policy rows at b = 0.05 and 0.2, as printed by `bin/throw_est2` at 33bb4b4 (session 02).
-const EST2_OK: [[usize; 5]; 2] = [[299, 298, 293, 283, 202], [117, 115, 115, 111, 77]];
-const EST2_CRASH: [[usize; 5]; 2] = [[1, 2, 7, 17, 98], [1, 2, 7, 18, 98]];
 
 /// How a condition's bias is drawn from the unit direction `d` (from `Rng(7)`).
 #[derive(Clone, Copy)]
@@ -216,16 +212,18 @@ fn main() {
         "part C", "delay", "success", "ok", "crash", "unsetl", "refused", "p50_m", "fbias_p95"
     );
     let mut void = Vec::new();
-    for (i, &d) in DELAYS.iter().enumerate() {
+    let differs = |r: &Row, want: refrows::Counts| r.ok != want.ok || r.crash != want.crash;
+    for &d in DELAYS.iter() {
         let r = throws(&qp, "truth", d, None, false, CalMotion::Still);
-        if r.ok != E9_OK[i] || r.crash != E9_CRASH[i] {
+        if differs(&r, refrows::e9(&qp, d)) {
             void.push(format!("truth {d}s"));
         }
     }
-    for (j, bk) in [Bias::Random(0.05), Bias::Random(0.2)].into_iter().enumerate() {
-        for (i, &d) in DELAYS.iter().enumerate() {
+    for b in [0.05f32, 0.2] {
+        let bk = Bias::Random(b);
+        for &d in DELAYS.iter() {
             let r = throws(&qp, &format!("uncal {}", bk.label()), d, Some(bk), false, CalMotion::Still);
-            if r.ok != EST2_OK[j][i] || r.crash != EST2_CRASH[j][i] {
+            if differs(&r, refrows::est2_policy(&qp, MahonyGains::default(), ThrowAccelPolicy::default(), b, d)) {
                 void.push(format!("uncal {} {d}s", bk.label()));
             }
         }

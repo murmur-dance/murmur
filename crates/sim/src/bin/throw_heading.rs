@@ -5,7 +5,9 @@
 //! Domain: estimated-attitude, ideal-position sim. Every IMU and airframe parameter is PLACEHOLDER.
 //! Controls, checked before any psi0 > 0 row runs (mismatch: VOID, exit code 2): truth reproduces E9-sim; at psi0 = 0,
 //! through the new path, the policy reproduces E9-sim-est2 and the gate E9-sim-est (tilt 0), and the policy reproduces
-//! E9-sim-est3's e0 = 0.20 rows (tilt 0.20).
+//! E9-sim-est3's e0 = 0.20 rows (tilt 0.20). Since session 18 (#40) the reference rows are computed at the commit this
+//! runs on, by those experiments' own harnesses (`murmur_sim::refrows`), not hard-coded, so a controller change that
+//! moves them does not VOID this run; a harness here that drifts from theirs still does.
 use murmur_core::estimator::{MahonyGains, ThrowAccelPolicy};
 use murmur_core::math::{Quat, V3};
 use murmur_sim::*;
@@ -19,19 +21,6 @@ const BIASES: [f32; 3] = [0.0, 0.01, 0.05];
 const PSIS: [f32; 9] = [0.0, 0.10, 0.20, 0.30, 0.40, 0.50, 0.75, 1.00, 1.50];
 /// Main grid has no tilt error; the combined grid sits at the E9-sim-est3 / #13 spec edge.
 const TILT_COMBINED: f32 = 0.20;
-/// E9-sim: successes and crashes out of 300 per delay.
-const E9_OK: [usize; 5] = [299, 298, 293, 283, 201];
-const E9_CRASH: [usize; 5] = [1, 2, 7, 17, 99];
-/// E9-sim-est (gate), per b then delay, as printed by `bin/throw_est2` at 33bb4b4 (session 02; also `bin/throw_est3`).
-const EST_OK: [[usize; 5]; 3] = [[294, 289, 280, 268, 189], [294, 290, 280, 268, 189], [294, 291, 277, 268, 189]];
-const EST_CRASH: [[usize; 5]; 3] = [[1, 2, 7, 17, 98], [1, 2, 7, 17, 98], [1, 2, 7, 17, 98]];
-/// E9-sim-est2 (policy), per b then delay, as printed by `bin/throw_est2` at 33bb4b4 (session 02; also `bin/throw_est3`).
-const EST2_OK: [[usize; 5]; 3] = [[299, 298, 293, 283, 201], [299, 298, 293, 283, 202], [299, 298, 293, 283, 202]];
-const EST2_CRASH: [[usize; 5]; 3] = [[1, 2, 7, 17, 99], [1, 2, 7, 17, 98], [1, 2, 7, 17, 98]];
-/// E9-sim-est3 policy rows at e0 = 0.20, per b then delay, as printed by `bin/throw_est3` rerun in session 07 at
-/// 3a93cc6 (code identical to the base b469311; the rerun reproduced session 03's 96.3% at 150 ms).
-const EST3_OK: [[usize; 5]; 3] = [[299, 295, 289, 279, 195], [299, 295, 289, 279, 195], [298, 294, 289, 277, 186]];
-const EST3_CRASH: [[usize; 5]; 3] = [[0, 2, 8, 17, 102], [0, 2, 8, 17, 102], [0, 2, 8, 17, 102]];
 const ACCEL_NOISE: f32 = 0.05; // m/s^2, PLACEHOLDER
 const ACCEL_SEED: u64 = 13;
 const BIAS_DIR_SEED: u64 = 7;
@@ -132,9 +121,10 @@ fn main() {
     // rows[grid][psi][b][delay]
     let mut rows = [[[[Row::default(); 5]; 3]; PSIS.len()]; 3];
     let mut void = Vec::new();
-    for (i, &d) in DELAYS.iter().enumerate() {
+    let differs = |r: Row, want: refrows::Counts| r.ok != want.ok || r.crash != want.crash;
+    for &d in DELAYS.iter() {
         let r = run_condition(&qp, "truth", d, &|_, _, _| Attitude::Truth);
-        if r.ok != E9_OK[i] || r.crash != E9_CRASH[i] {
+        if differs(r, refrows::e9(&qp, d)) {
             void.push(format!("truth {d}s"));
         }
     }
@@ -146,12 +136,12 @@ fn main() {
                     let r = run_condition(&qp, &format!("{name} psi={psi} b={b}"), d, &est(b, e_t, psi, policy));
                     rows[m][k][j][i] = r;
                     if k == 0 {
-                        let (want_ok, want_crash) = match m {
-                            0 => (EST2_OK[j][i], EST2_CRASH[j][i]),
-                            1 => (EST_OK[j][i], EST_CRASH[j][i]),
-                            _ => (EST3_OK[j][i], EST3_CRASH[j][i]),
+                        let want = match m {
+                            0 => refrows::est2_policy(&qp, g, pol, b, d),
+                            1 => refrows::est_gate(&qp, g, b, d),
+                            _ => refrows::est3(&qp, g, Some(pol), b, e_t, d),
                         };
-                        if r.ok != want_ok || r.crash != want_crash {
+                        if differs(r, want) {
                             void.push(format!("{name} psi=0 b={b} {d}s"));
                         }
                     }

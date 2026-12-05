@@ -396,6 +396,10 @@ direction), with the calibration window rotating about vertical. Estimated-attit
 A residual at the 0.05 rad/s spec costs nothing within 8 s; 0.10 rad/s fails the line through unsettled throws (18-26 per
 cell). The window has to be taken with the drone set down. The 8 s horizon hides yaw drift that keeps growing (#2).
 
+**Session 18 (#40).** The part C controls now compute their reference rows at the commit they run on (`sim::refrows`,
+the E9-sim and E9-sim-est2 loops) instead of comparing with fixed counts. At e3a8663 (clean) `bin/gyro_cal` prints what
+it printed at aa609bb, every line but the provenance line. No line or threshold changed.
+
 ## E9-sim-hand registration (session 05, committed before any E9-sim-hand code or run)
 
 **Question (#17, from #13 option 1).** E9-sim-est3 set a spec: the tilt estimate must be within 0.2 rad of the truth at
@@ -865,6 +869,10 @@ With the estimator in the loop the cliff is at 0.4-0.5. So most of the lost tole
 error, the position loop's correction goes in a rotated direction, the drone keeps accelerating sideways, and accelerometer
 samples admitted during that motion pull the tilt estimate off (the tilt p95 above). Not proven: no per-throw trace was
 inspected, and the policy's 2 s window, after which it is the magnitude gate, was not separated out.
+
+**Session 18 (#40).** The controls now compute their reference rows at the commit they run on (`sim::refrows`, the
+E9-sim, E9-sim-est, -est2 and -est3 loops) instead of comparing with fixed counts. At e3a8663 (clean)
+`bin/throw_heading` prints what it printed at aa609bb, every line but the provenance line. No line or threshold changed.
 
 ## E9-sim-detect registration (session 08, committed before any E9-sim-detect code or run)
 

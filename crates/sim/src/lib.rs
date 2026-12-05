@@ -16,6 +16,7 @@ use murmur_core::position::{PosEstParams, PosEstimator};
 pub mod cflog;
 pub mod fig;
 pub mod refbench;
+pub mod refrows;
 pub mod provenance;
 
 #[derive(Clone, Copy)]
