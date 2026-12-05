@@ -1632,3 +1632,25 @@ pub fn e2_hover(_t: f32) -> V3 {
 pub fn e2_circle(t: f32) -> V3 {
     V3::new(0.7 * (2.0 * t).cos(), 0.7 * (2.0 * t).sin(), 1.0)
 }
+
+/// E2-sim's start: on the ground at the origin, at rest, level, motors off.
+pub fn e2_start() -> State {
+    State { p: V3::ZERO, v: V3::ZERO, q: Quat::IDENTITY, w: V3::ZERO, thrust: [0.0; 4] }
+}
+
+/// E2-sim's start error of the position estimate, m: p_hat starts at the truth plus this.
+pub const E2_P0_ERR: V3 = V3::new(0.2, -0.3, 0.1);
+
+/// E2-sim's case for seed index `i` (the registration's rows use i = 0-19): the 20 s scenario on `setpoint` (gyro seed
+/// 1600 + i), the IMU (accelerometer seed 1700 + i), the Mahony start, and the Lighthouse model with the gated fit
+/// (seed 1800 + i). Every number PLACEHOLDER.
+pub fn e2_case(setpoint: fn(f32) -> V3, i: u64) -> (Scenario, ImuParams, Mahony, LhSim) {
+    fn none(_t: f32) -> V3 {
+        V3::ZERO
+    }
+    let sc = Scenario { duration: 20.0, setpoint, yaw: 0.0, disturbance: none, gyro_noise: 0.05, seed: 1600 + i };
+    let imu = ImuParams { gyro_bias: V3::ZERO, accel_noise: 0.05, accel_seed: 1700 + i };
+    let start = Mahony::new(MahonyGains::default(), Quat::IDENTITY);
+    let lh = LhSim { seed: 1800 + i, rule: FitRule::Gated, ..LhSim::placeholder() };
+    (sc, imu, start, lh)
+}
