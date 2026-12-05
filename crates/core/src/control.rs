@@ -24,8 +24,14 @@ pub struct PositionGains {
     pub max_tilt: f32,
     pub max_accel_xy: f32,
     pub i_limit: f32,
-    /// Integrate only when the position error norm is below this (m).
+    /// Integrate only when the position error norm is below this (m), or once the drone has been still (below).
     pub i_zone: f32,
+    /// "Still": speed below this (m/s) on every update for at least `i_still_time` (s). Outside the zone the integrator
+    /// runs only then, so a drone that settles short of the setpoint (a plant heavier than `Airframe::mass`) closes the
+    /// gap, while a takeoff or a throw recovery, which moves while it is outside the zone, does not wind it up.
+    /// `i_still_time = f32::INFINITY` is the zone-only rule of sessions 00-14 (E9-sim-izone, #37).
+    pub i_still_speed: f32,
+    pub i_still_time: f32,
 }
 
 impl Default for PositionGains {
@@ -41,6 +47,8 @@ impl Default for PositionGains {
             max_accel_xy: 4.0,
             i_limit: 2.0,
             i_zone: 0.3,
+            i_still_speed: 0.3,
+            i_still_time: 0.5,
         }
     }
 }
@@ -48,6 +56,8 @@ impl Default for PositionGains {
 pub struct PositionController {
     pub g: PositionGains,
     integ: V3,
+    /// Time the speed has been below `i_still_speed`, s.
+    still: f32,
 }
 
 pub struct AttitudeTarget {
@@ -58,10 +68,11 @@ pub struct AttitudeTarget {
 
 impl PositionController {
     pub fn new(g: PositionGains) -> Self {
-        PositionController { g, integ: V3::ZERO }
+        PositionController { g, integ: V3::ZERO, still: 0.0 }
     }
     pub fn reset(&mut self) {
         self.integ = V3::ZERO;
+        self.still = 0.0;
     }
     #[allow(clippy::too_many_arguments)]
     pub fn update(
@@ -79,8 +90,10 @@ impl PositionController {
         let ev = v_des - v;
         // Conditional integration: only accumulate when close to the setpoint, so a takeoff from
         // the ground or a large step does not wind the integrator up (found in sim: 18.6% z
-        // overshoot on takeoff before this change).
-        if ep.norm() < self.g.i_zone {
+        // overshoot on takeoff before this change). Outside the zone, only once the drone is still: a heavy plant
+        // settles where P alone holds its extra weight, which is outside the zone above 1.245x (E9-sim-sens, #37).
+        self.still = if v.norm() < self.g.i_still_speed { self.still + dt } else { 0.0 };
+        if ep.norm() < self.g.i_zone || self.still >= self.g.i_still_time {
             self.integ = self.integ + ep * dt;
         }
         self.integ.x = self.integ.x.clamp(-self.g.i_limit, self.g.i_limit);
