@@ -2313,3 +2313,114 @@ moving the zone moves it:
 - Mechanism probes: all four as stated. 0 of 300 in every condition at i_zone 0.15 / x 1.15 and at x 0.7.
 - With the fix, x 0.7 passes (288-298), x 1.4 is borderline (270-292) and x 1.5 fails on speed, not on the cliff
   (200-285).
+
+## E9-sim-izone result (session 15; registration above unchanged)
+
+**Runs.**
+- The registered throw run: `bin/throw_izone` once, at a9f3d09, tree clean, rustc 1.99.1, release.
+  2026-12-05T00:48:41Z to 00:50:37Z, 116 s, exit 0.
+- L3: every existing binary except `throw_sens` and `throw_izone`, at 32c427b (00:27:59Z-00:39:18Z) and at a9f3d09
+  (00:39:18Z-00:47:49Z), both clean.
+- L4: `sim/tests/izone.rs` at 6d6bafe, clean.
+
+Domain: throws, estimated-attitude, ideal-position sim (heading and tilt from the IMU- and Lighthouse-model sim); hover,
+ideal-state sim. Every parameter PLACEHOLDER. "Fix" is the stillness rule at a9f3d09's default gains.
+
+**Controls.** C1 (old nominal: 0.037, 0.018, 298, 14,304 / 96), C2 (old x 1.3: B 0, 0 / 384) and C3 (old x 1.15: 294,
+14,152 / 248) reproduce E9-sim-sens.
+
+**Lines.**
+
+| line | result |
+|---|---|
+| L1, the fix at x 0.9, 1.15, 1.2, 1.25, 1.3: B >= 285 in all 48 | **FAIL**: x 1.3 gives B 279, with all 48 conditions under 285 |
+| L2, fix nominal bit-equal to the old rule, throw by throw | PASS |
+| L3, every other binary's output identical to 32c427b's | **FAIL**: 8 of 15 simulation binaries and murmur-sim differ; 2 of them now VOID on their own controls |
+| L4, plant x 1.3 on E1-sim's hover: fix RMS 10-20 s < 0.10 m and peak < 1.10 m; the old rule fails | PASS: fix 0.0022 m, peak 1.0000 m; old rule 0.3679 m |
+
+**Throw rows** (H, T in rad; B the fewest recovered of 300 over 48 conditions; M the E9-sim-sens margin):
+
+| rule | plant mass | H | T | B | sum ok / crash | conditions under 285 | M |
+|---|---|---|---|---|---|---|---|
+| fix | x 1 (nominal) | 0.037 | 0.018 | 298 | 14,304 / 96 | 0 | 0.631 |
+| fix | x 0.7 | 0.037 | 0.018 | 300 | 14,400 / 0 | 0 | 0.631 |
+| fix | x 0.9 | 0.037 | 0.018 | 298 | 14,304 / 96 | 0 | 0.631 |
+| fix | x 1.15 | 0.037 | 0.018 | 294 | 14,152 / 248 | 0 | 0.600 |
+| fix | x 1.2 | 0.037 | 0.018 | 294 | 14,112 / 288 | 0 | 0.600 |
+| fix | x 1.25 | 0.037 | 0.018 | 287 | 13,811 / 308 | 0 | 0.133 |
+| fix | x 1.3 | 0.037 | 0.018 | 279 | 13,393 / 384 | 48 | -0.400 |
+| fix | x 1.4 | 0.037 | 0.018 | 229 | 11,064 / 504 | 48 | -3.733 |
+| fix | x 1.5 | 0.037 | 0.018 | 133 | 6,662 / 988 | 48 | -10.133 |
+| old | x 0.7 | 0.037 | 0.018 | 63 | 3,158 / 0 | 48 | -14.800 |
+| old | x 0.9 | 0.037 | 0.018 | 298 | 14,304 / 96 | 0 | 0.631 |
+| old | x 1.15 (C3) | 0.037 | 0.018 | 294 | 14,152 / 248 | 0 | 0.600 |
+| old | x 1.2 | 0.037 | 0.018 | 288 | 13,827 / 288 | 0 | 0.200 |
+| old | x 1.3 (C2) | 0.037 | 0.018 | 0 | 0 / 384 | 48 | -19.000 |
+| old, i_zone 0.45 | x 1.3 | 0.037 | 0.018 | 287 | 13,812 / 384 | 0 | 0.133 |
+| old, i_zone 0.15 | x 1.15 | 0.037 | 0.018 | 0 | 0 / 248 | 48 | -19.000 |
+
+Every row's release heading and tilt are bit-equal to C1's, since these are plant-only rows. With the fix, mass by
+E9-sim-sens's rule has F 0.094 over 0.9-1.3, and the break is at x 1.2625 (computed from these rows after the run).
+That compares with F 0.364 in E9-sim-sens.
+
+**The mechanism is confirmed.** All four probes came out as predicted:
+- x 1.2 under the old rule recovers (288);
+- moving the zone to 0.45 m moves the cliff past x 1.3 (287);
+- shrinking it to 0.15 m moves the cliff below x 1.15 (0 of 300 in all 48);
+- x 0.7, which settles 0.37 m above the setpoint, fails in all 48 (63).
+
+The zone sets the cliff in both directions. The crash counts at each mass are the same under both rules, so the
+remaining losses are throws that haven't settled within 0.10 m RMS by 6-8 s.
+
+**L3, what changed.** Identical: `throw`, `throw_est`, `throw_detect`, `throw_detect2`, `throw_detect3`,
+`throw_heading_diag`, `throw_lh`, and all 18 figure files. The hover-integrator figure is among them, as is its
+1.031 m peak. Different:
+- **`throw_lh2`:** only the m = 8 stress row changed, ok 4,737 to 4,734. Its five registered lines are unchanged and
+  PASS.
+- **`throw_est2`:** only the informational b = 0.2 rows changed, for example 117 to 113 ok at 50 ms. Its line still
+  PASSes.
+- **`throw_est3`:** 42 of 210 rows changed, with 210 more throws unsettled in total and no change in crashes.
+  - Three of those rows are on its line: policy, e0 = 0.1, b = 0.05 drops from 299 / 298 / 293 to 298 / 294 / 290 at
+    50 / 100 / 150 ms.
+  - The line (>= 95% at every delay <= 150 ms, e0 <= 0.10) still PASSes.
+- **`hand_throw`:** the magnitude gate's throw counts ("gate ok") drop in 43 rows, by up to 12 of 300. The worst is 292
+  to 280 at 100 ms (b 0.05, T_w 0.5, A 0.5, Om 4). The held policy's counts are unchanged. Line (a) is still FAIL and
+  (b) still PASS, as before.
+- **`held_trigger` and `held_trigger_diag`:** only the failing T1 sway rows and the drift rows, all near 60 of 300.
+  T1 is still FAIL, as before.
+- **murmur-sim:** `step_and_gust` RMS over the last 5 s dropped from 0.0162 to 0.0078 m. A steady gust holds the drone
+  still outside the zone, and the rule now closes it. Its CSVs differ.
+- **`gyro_cal` and `throw_heading`:** both exit 2, CONTROL MISMATCH. Their controls hard-code E9-sim-est2's b = 0.2 rows
+  and E9-sim-est3's tilt rows, and the fix moves those rows. In a diagnostic with the two exits skipped (scratch code,
+  unregistered), every registered line still PASSes: E9-sim-cal A, B and C, and E9-sim-heading's line.
+
+So the fix doesn't only act on the heavy plant. It acts wherever the drone moves slowly outside the zone: a steady gust,
+or the slow drift of a wrong attitude estimate. Every existing verdict holds, but the record no longer reproduces at this
+commit, and two binaries can't run to completion. Why the drift regimes come out unsettled was not checked.
+
+**Prediction scored.**
+- **Hits:**
+  - controls;
+  - L2;
+  - L4's old rule (0.36-0.38; it was 0.368) and peak (0.99-1.01; it was 1.000);
+  - all four mechanism probes, with 0 of 300 in all 48 at i_zone 0.15 / x 1.15;
+  - x 0.9 bit-equal.
+- **Misses:**
+  - **L1.** I named speed as the risk and still predicted 286-296 at x 1.3; it was 279.
+  - **L3.** I predicted every output identical and didn't think of slow drift with a wrong estimate, or a steady gust.
+  - x 1.15 and x 1.2 aren't bit-equal to the old rule. x 1.2 is better: 294, against 288.
+  - x 1.25: 287, against my 290-298.
+  - x 1.4: 229, against 270-292. x 1.5: 133, against 200-285.
+  - x 0.7: 300, against 288-298, better than predicted.
+  - L4's fix RMS: 0.0022 m, against 0.005-0.03, better than predicted.
+
+**Decided after the result, unless Scott objects:** the stillness rule doesn't become the default. L3 is a registered
+regression line, and it failed. The next commit puts the default back to the zone-only rule and keeps the stillness rule
+as `PositionGains::still_rule()`. `throw_izone`, `izone.rs` and `position_still.rs` name it explicitly, with the same
+values. A follow-up needs its own registration. Candidates: z only, since mass is a z problem; a faster rate outside the
+zone, since L1 failed on speed; or gating on the estimate's health.
+
+**What this does not show.**
+- Joint variation, or a real airframe. Position is ideal: on hardware "still" would come from E2's velocity estimate.
+- Why the drift regimes come out unsettled.
+- Whether a z-only rule would keep L3. That's the follow-up.
