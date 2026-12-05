@@ -1671,6 +1671,10 @@ pub enum OutState {
     /// The 8-state filter with tilt, reset into the attitude estimate after each sweep; Mahony's accelerometer off
     /// outside the throw window.
     Tilt(TiltPosEstimator),
+    /// DIAGNOSTIC (session 19, not registered; written after the E2-sim-out result, 945f28f): E2-sim's 6-state filter
+    /// with Mahony's accelerometer off outside the throw window, as in tilt mode, and no tilt correction. It separates
+    /// turning the accelerometer off from correcting the tilt.
+    E2AccelOff(PosEstimator),
 }
 
 impl OutState {
@@ -1683,29 +1687,30 @@ impl OutState {
     }
     pub fn p(&self) -> V3 {
         match self {
-            OutState::E2(e) => e.p(),
+            OutState::E2(e) | OutState::E2AccelOff(e) => e.p(),
             OutState::Tilt(e) => e.p(),
         }
     }
     pub fn v(&self) -> V3 {
         match self {
-            OutState::E2(e) => e.v(),
+            OutState::E2(e) | OutState::E2AccelOff(e) => e.v(),
             OutState::Tilt(e) => e.v(),
         }
     }
-    pub fn is_tilt(&self) -> bool {
-        matches!(self, OutState::Tilt(_))
+    /// Mahony's accelerometer is off outside the throw window (tilt mode and the diagnostic).
+    pub fn accel_off(&self) -> bool {
+        matches!(self, OutState::Tilt(_) | OutState::E2AccelOff(_))
     }
     fn predict(&mut self, accel: V3, q: Quat, dt: f32) {
         match self {
-            OutState::E2(e) => e.predict(accel, q, dt),
+            OutState::E2(e) | OutState::E2AccelOff(e) => e.predict(accel, q, dt),
             OutState::Tilt(e) => e.predict(accel, q, dt),
         }
     }
     /// One station's sweep at the attitude estimate `m`; in tilt mode, then the reset of the tilt correction into `m`.
     fn sweep(&mut self, st: &Station, rx: &Receiver, sw: &Sweep, m: &mut Mahony) -> SweepUpdate {
         match self {
-            OutState::E2(e) => e.update_sweep(st, rx, sw, m.q()),
+            OutState::E2(e) | OutState::E2AccelOff(e) => e.update_sweep(st, rx, sw, m.q()),
             OutState::Tilt(e) => {
                 let u = e.update_sweep(st, rx, sw, m.q());
                 m.rotate_world(e.take_tilt());
@@ -1818,7 +1823,7 @@ pub fn simulate_out(
         let up_true = s.q.rotate_inv(up);
         let q_k = m.q();
         let since_arm = if r.throw_mode { Some(t - r.arm_delay) } else { None };
-        let admit = if pe.is_tilt() {
+        let admit = if pe.accel_off() {
             since_arm.is_some_and(|x| x < policy.window) && policy.admit(&m, accel, since_arm)
         } else {
             policy.admit(&m, accel, since_arm)
