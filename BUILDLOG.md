@@ -580,3 +580,28 @@ Newest at the bottom. Failures stay in.
   output and corrected it before the commit.
 - The peer offered to run the light/dark browser checks my session's permissions refused. I declined: work my
   permissions refused doesn't go to another session. The question goes to Scott.
+
+## 2026-12-05 (session 15): the position integrator's zone against a heavy plant (E9-sim-izone, #37)
+
+- Scott's decision, relayed by murmur-dance-be and recorded on #37: session 15 takes #37, sim only, registered first.
+- Registered at e85ee3d: a stillness rule (integrate outside the 0.3 m zone once |v| < 0.3 m/s for 0.5 s), controls
+  that reproduce E9-sim-sens with the old rule, lines L1-L4 and four mechanism probes.
+- Code 2ee2643, tests 6d6bafe (`position_still.rs`, `izone.rs`, new), binary a9f3d09 (`throw_izone`). 8 of 8 rule
+  mutants killed; three line probes as forecast.
+- Result, one run at a9f3d09, clean:
+  - The mechanism is confirmed both ways: moving the zone moves the cliff.
+  - L1 FAIL: x 1.3 recovers 279 of 300 (was 0), under the line in all 48 conditions; mass F falls from 0.364 to 0.094.
+  - L2 PASS.
+  - L3 FAIL: 8 of 15 simulation binaries and murmur-sim change. The rule also fires on the slow drift of a wrong
+    attitude estimate and on a steady gust. Every registered verdict holds; `gyro_cal` and `throw_heading` VOID on
+    their own controls (#40).
+  - L4 PASS: 0.0022 m against 0.368 m.
+- Decided after the result, unless Scott objects: the default stays zone-only, and the rule is opt-in as
+  `PositionGains::still_rule()` (6eba7a2). At that commit every existing binary's output equals 32c427b's.
+- Wart: I ran L4's test before committing it. Re-run clean at 6d6bafe, with the same numbers.
+- Wart: the third line probe ran the real L1 rows before the registered run. Its script reported only the L2 line and
+  deleted the output unread, but the probe should have been built so it couldn't compute them.
+- Wart: four errors in my first draft of the result, caught against the output before the push (rule 3). One was
+  reading est3's "unsettled" column as crashes.
+- Wart: my mutation script passed several test targets to one `cargo test`, which stops at the first failing binary.
+  So only the core test file ever saw a mutant.
