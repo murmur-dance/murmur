@@ -29,7 +29,8 @@ pub struct PositionGains {
     /// "Still": speed below this (m/s) on every update for at least `i_still_time` (s). Outside the zone the integrator
     /// runs only then, so a drone that settles short of the setpoint (a plant heavier than `Airframe::mass`) closes the
     /// gap, while a takeoff or a throw recovery, which moves while it is outside the zone, does not wind it up.
-    /// `i_still_time = f32::INFINITY` is the zone-only rule of sessions 00-14 (E9-sim-izone, #37).
+    /// The default, `i_still_time = f32::INFINITY`, is the zone-only rule of sessions 00-14. `still_rule()` is
+    /// E9-sim-izone's rule (#37): not the default, because it failed that experiment's L1 and L3 (docs/EXPERIMENTS.md).
     pub i_still_speed: f32,
     pub i_still_time: f32,
 }
@@ -48,8 +49,16 @@ impl Default for PositionGains {
             i_limit: 2.0,
             i_zone: 0.3,
             i_still_speed: 0.3,
-            i_still_time: 0.5,
+            i_still_time: f32::INFINITY,
         }
+    }
+}
+
+impl PositionGains {
+    /// E9-sim-izone's stillness rule: the default gains, plus integration outside the zone once |v| < 0.3 m/s for
+    /// 0.5 s. Recorded in docs/EXPERIMENTS.md ("E9-sim-izone result"); not the default.
+    pub fn still_rule() -> Self {
+        PositionGains { i_still_time: 0.5, ..PositionGains::default() }
     }
 }
 
@@ -90,8 +99,9 @@ impl PositionController {
         let ev = v_des - v;
         // Conditional integration: only accumulate when close to the setpoint, so a takeoff from
         // the ground or a large step does not wind the integrator up (found in sim: 18.6% z
-        // overshoot on takeoff before this change). Outside the zone, only once the drone is still: a heavy plant
-        // settles where P alone holds its extra weight, which is outside the zone above 1.245x (E9-sim-sens, #37).
+        // overshoot on takeoff before this change). With `still_rule()`, also outside the zone once the drone is still: a
+        // heavy plant settles where P alone holds its extra weight, outside the zone above 1.245x (E9-sim-izone, #37).
+        // With the default (`i_still_time` infinite) the second condition is never true.
         self.still = if v.norm() < self.g.i_still_speed { self.still + dt } else { 0.0 };
         if ep.norm() < self.g.i_zone || self.still >= self.g.i_still_time {
             self.integ = self.integ + ep * dt;

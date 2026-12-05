@@ -103,7 +103,7 @@ fn nominal() -> Knobs {
         om_k: 1.0,
         tr_k: 1.0,
         tw_k: 1.0,
-        gains: PositionGains::default(),
+        gains: PositionGains::still_rule(),
     }
 }
 /// The truth's Lighthouse. The fit's assumptions (`fix`, including its sigma) are never changed; the receiver is a design
@@ -361,7 +361,7 @@ fn heavy(x: f32, gains: PositionGains) -> Knobs {
 
 fn main() {
     let t_start = std::time::Instant::now();
-    let (fix, old) = (PositionGains::default(), old_rule(0.3));
+    let (fix, old) = (PositionGains::still_rule(), old_rule(0.3));
     println!(
         "E9-sim-izone | domain: heading/tilt IMU- and Lighthouse-model sim; recovery estimated-attitude, ideal-position sim; every parameter PLACEHOLDER; \
          plant mass varies, firmware mass nominal | {}",
@@ -450,7 +450,7 @@ mod tests {
 
     #[test]
     fn the_old_rule_is_the_zone_only_rule_and_the_fix_is_the_default() {
-        let (o, f) = (old_rule(0.3), PositionGains::default());
+        let (o, f) = (old_rule(0.3), PositionGains::still_rule());
         assert!(o.i_still_time.is_infinite() && o.i_zone == f.i_zone && o.kp_z == f.kp_z && o.ki_z == f.ki_z && o.i_limit == f.i_limit);
         assert!(f.i_still_time == 0.5 && f.i_still_speed == 0.3);
         assert_eq!(old_rule(0.45).i_zone, 0.45);

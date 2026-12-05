@@ -35,7 +35,7 @@ fn zmax(r: &Report) -> f32 {
 
 #[test]
 fn l4_a_heavy_plant_hovers_inside_e1_line_with_the_fix() {
-    let r = fly(&heavy(), &e1(), PositionGains::default());
+    let r = fly(&heavy(), &e1(), PositionGains::still_rule());
     assert!(!r.killed);
     let (rms, zm) = (r.rms(10.0, 20.0), zmax(&r));
     println!("izone L4 fix: rms 10-20 s {rms:.4} m, peak z {zm:.4} m (ideal-state sim, plant mass x 1.3, PLACEHOLDER)");
@@ -57,7 +57,7 @@ fn with_the_nominal_plant_the_fix_flies_exactly_the_old_rule() {
     let takeoff = Scenario { duration: 10.0, setpoint: hover, yaw: 0.0, disturbance: none, gyro_noise: 0.0, seed: 1 };
     for sc in [e1(), takeoff] {
         let n = QuadParams::micro45();
-        let (a, b) = (fly(&n, &sc, PositionGains::default()), fly(&n, &sc, old()));
+        let (a, b) = (fly(&n, &sc, PositionGains::still_rule()), fly(&n, &sc, old()));
         assert_eq!(a.trace.len(), b.trace.len());
         assert!(a.trace.iter().zip(&b.trace).all(|(x, y)| x.p.x == y.p.x && x.p.y == y.p.y && x.p.z == y.p.z && x.tilt == y.tilt));
     }
