@@ -2243,3 +2243,73 @@ accelerometer bias, photodiode field of view. **Then (F = 0, M_plaus < 0.3):** r
   meeting the truth (the calibration's checks, the integrator zone, the fit's sigma), and the firmware could be changed
   instead.
 - Position is ideal, hands are made up, and nothing touched hardware.
+
+## E9-sim-izone registration (session 15, committed before any E9-sim-izone code or run)
+
+**Question (#37).** E9-sim-sens found the throw line failing at a plant 1.3x heavier than the firmware's mass: 0 of 300
+recovered in every condition, only 384 of 14,400 crashed. My analysis after that run: the position controller's hover
+feed-forward uses the firmware's mass, so a plant k times heavier needs a_z = (k - 1) g from feedback. P alone gives it at a
+z error of (k - 1) g / kp_z = 1.23 (k - 1) m, and the integrator only runs within `i_zone` = 0.3 m of the setpoint. For k
+above k* = 1 + i_zone kp_z / g = 1.245 the drone settles outside the zone and the integrator never starts. Session 15
+checks that mechanism, then fixes it without giving back session 00's takeoff fix (overshoot 18.6% to 3.1%).
+
+**The fix (decided unless Scott objects).** The integrator also runs outside the zone once the drone has been nearly
+still, |v| < `i_still_speed` = 0.3 m/s, for at least `i_still_time` = 0.5 s; any faster sample resets the timer. A
+takeoff or a throw recovery is moving when it is outside the zone, so the old rule applies. A drone stalled short of
+the setpoint is still, so the integrator closes the gap. It is the new default in `PositionGains`, and
+`i_still_time = INFINITY` is the old rule (the control). The alternatives I rejected:
+- a larger zone only moves the cliff (k* = 1.41 at 0.5 m) and lets more windup into the takeoff;
+- an online mass or hover-thrust estimate is a new estimator, out of scope for one session.
+`ki_z * i_limit` = 6 m/s^2 still caps the integrator, at k = 1.61.
+
+**Domain.** Throws: estimated-attitude, ideal-position sim, with the release heading and tilt from the IMU- and
+Lighthouse-model sim as in E9-sim-sens. Hover: ideal-state sim. Every parameter PLACEHOLDER. Truth varies (plant mass,
+max thrust fixed) and the firmware keeps the nominal mass, as in E9-sim-sens.
+
+**Base.** E9-sim-sens's nominal (E9-sim-lh2's main row: 48 conditions x 300 throws, its seeds and draws, D3-armed, gated
+Lighthouse fit). New binary `bin/throw_izone`, with E9-sim-sens's machinery copied and the position gains as a parameter.
+Metric as E9-sim-sens: H, T, B over the 48 conditions; line H <= 0.1 rad, T <= 0.2 rad, B >= 285.
+
+**Controls (any mismatch VOIDs the run, before any other row).** The old rule (`i_still_time` infinite) reproduces
+E9-sim-sens:
+- C1: nominal, H 0.037, T 0.018, B 298, sums 14,304 / 96;
+- C2: mass x 1.3, B 0, sums 0 / 384;
+- C3: mass x 1.15, B 294, sums 14,152 / 248.
+
+**Pass lines.**
+- **L1, the fix on throws.** With the fix, plant mass x 0.9, 1.15, 1.2, 1.25 and 1.3 each give B >= 285 in all 48
+  conditions, so M >= 0 at every swept value in E9-sim-sens's plausible range (0.9-1.3) and F = 0 for mass.
+- **L2, nominal regression.** With the fix, the nominal row's per-throw outcomes are bit-equal to the old rule's: every
+  throw's ok, crash and RMS.
+- **L3, other regressions.** At the fix commit every existing binary except `throw_sens` gives output identical to
+  32c427b's, provenance aside: the 15 simulation binaries (E9-sim-lh2's `throw_lh2` included), murmur-sim with its CSVs,
+  and fig's files (hover-integrator included). `throw_sens` ran its one registered time at a2423a8 and is not run again;
+  L2 and C1-C3 cover its rows. If any binary differs, L3 fails, and that binary's own registered lines are re-checked
+  and reported.
+- **L4, hover with a heavy plant** (new test file, `sim/tests/izone.rs`, ideal-state sim). E1-sim's scenario (hover at
+  1 m from the ground, 20 s, gyro noise 0.05, seed 7), plant mass x 1.3, firmware nominal:
+  - with the fix, RMS over 10-20 s < 0.10 m (E1-sim's line) and peak z < 1.10 m (the takeoff line);
+  - the old rule fails the RMS line. That's the control: without it the test couldn't tell the fix from no change.
+- The inherited tests stay untouched and pass, including `takeoff_overshoot_under_10_percent` and `tests/fig.rs`'s pin of
+  the hover-integrator "after" peak at 1.031 m.
+
+**Mechanism probes (old rule; predictions, both directions; not pass lines for the fix).** If the zone sets the cliff,
+moving the zone moves it:
+- i_zone 0.30 at x 1.2 (below k* = 1.245): B >= 285 in all 48;
+- i_zone 0.45 at x 1.3 (k* = 1.37): B >= 285 in all 48;
+- i_zone 0.15 at x 1.15 (k* = 1.12): B < 285 in at least 40 of 48;
+- x 0.7 at i_zone 0.30 (the drone settles 0.37 m above the setpoint): B < 285 in at least 40 of 48.
+
+**Also reported (with the fix, no line).** x 0.7, 1.4, 1.5.
+
+**Prediction.**
+- C1-C3 reproduce.
+- L1 PASS. With the fix, x 0.9, 1.15 and 1.2 are bit-equal to the old rule, because they settle inside the zone and
+  never meet the stillness condition outside it. x 1.25 gives B 290-298 and x 1.3 gives B 286-296.
+- The risk to L1 is speed. Once the integrator runs, the z error decays with time constant kp_z / ki_z = 2.7 s. At
+  x 1.3 it starts at 0.37 m about 2 s after arming, so it is near 0.08 m at 6 s, against a 0.10 m RMS line over 6-8 s.
+- L2 PASS (bit-equal). L3 PASS (every output identical).
+- L4 PASS: RMS 0.005-0.03 m with the fix, peak 0.99-1.01 m. The old rule's RMS is 0.36-0.38 m.
+- Mechanism probes: all four as stated. 0 of 300 in every condition at i_zone 0.15 / x 1.15 and at x 0.7.
+- With the fix, x 0.7 passes (288-298), x 1.4 is borderline (270-292) and x 1.5 fails on speed, not on the cliff
+  (200-285).
