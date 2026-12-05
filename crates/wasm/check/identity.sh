@@ -48,7 +48,7 @@ d=$(diff "$tmp/n" "$tmp/w" | grep "^< [0-9]" | cut -d" " -f2 | tr "\n" " " || tr
 if [ "$d" = "20000 " ]; then
   echo "(b) one-step gain change on the native side: differs in row 20000 only: PASS"
 else
-  echo "(b) one-step gain change on the native side: differing rows '$d', want '20000 ': FAIL (the check is blind)"
+  echo "(b) one-step gain change on the native side: differing rows '$d', want '20000 ' only: FAIL"
   fail=1
 fi
 
@@ -58,7 +58,7 @@ d=$(diff "$tmp/n" "$tmp/w" | grep "^<" | cut -d" " -f2 | tr "\n" " " || true)
 if [ "$d" = "10000 " ]; then
   echo "(c) probe build: differs in row 10000 only: PASS"
 else
-  echo "(c) probe build: differing rows '$d', want '10000 ': FAIL"
+  echo "(c) probe build: differing rows '$d', want '10000 ' only: FAIL"
   fail=1
 fi
 
