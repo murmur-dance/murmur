@@ -3346,3 +3346,75 @@ it? E9's lines and verdicts are not changed. This adds one.
 - Whether 5 cm is the right spacing for a real swarm.
 - The attitude estimate's own cost, which p_ref shares.
 - E9 on hardware.
+
+## E9-sim-pos result (session 21; registration above unchanged)
+
+**Run.** `bin/throw_pos`, one run.
+- sha d47b49a, clean tree, rustc 1.99.1, release build.
+- Ended 2026-12-05T21:17:27Z (the log's file time), 48.9 s, exit 0.
+- Order: registration f21d3cb; code d9063f0 and d47b49a; then this run.
+- Domain as registered.
+
+**Controls.** All held.
+- K0: every row reproduces E2-sim-out's and E2-sim-bias's printed numbers: ok 299 / 298 / 293, and the |e| at arming
+  p95 to 0.01 mm. The rows are tilt mode at L = 0 and 1.0, bias mode at L = 0 and 1.0, and E2 mode at L = 0.
+- K1, truth plus 0.02 m: ok_pos 299 / 298 / 293.
+- K2, truth plus 0.08 m: ok_pos 0 / 0 / 0. E9's ok for the same runs is 298 / 296 / 292, so the old line passes a drone
+  that settles 8 cm from where it was told.
+- K3, tilt mode plus 0.08 m: ok_pos 0 / 0 / 0.
+- K4: 300 of 300 closed-loop traces differ from p_ref.
+
+**Rows (300 throws per cell; at 50 / 100 / 150 ms).** E9's ok is 299 / 298 / 293 in every estimator row.
+
+| row | ok_pos | D p95 (ok throws) | D worst | \|e\| at arming p95 | max \|e\| over [0, 2) s p95 | line |
+|---|---|---|---|---|---|---|
+| tilt, L = 0 | 298 / 298 / 293 | 37.49-40.31 mm | 139.30 mm | 13.53-16.31 mm | 19.70-22.02 mm | P1 PASS |
+| tilt, L = 1.0 | 298 / 298 / 292 | 37.69-40.15 mm | 128.33 mm | 12.04-14.10 mm | 19.42-21.93 mm | P1 PASS |
+| bias, L = 0 | 298 / 298 / 293 | 33.36-35.52 mm | 1268.93 mm | 15.52-18.67 mm | 24.26-27.80 mm | P2 PASS |
+| bias, L = 1.0 | 298 / 297 / 292 | 33.62-35.68 mm | 858.46 mm | 13.49-14.68 mm | 21.96-25.08 mm | P2 PASS |
+| E2 mode, L = 0 | 297 / 296 / 292 | 25.97-28.06 mm | 110.93 mm | 48.20-53.41 mm | 62.65-66.01 mm | informational |
+| E2 mode, L = 1.0 | 298 / 297 / 290 | 26.47-27.89 mm | 1035.64 mm | 32.41-35.82 mm | 66.06-73.85 mm | informational |
+| tilt, b = 0.01, L = 1.0 | 298 / 296 / 292 | 38.38-39.88 mm | 1040.73 mm | 20.97-24.46 mm | 31.00-31.36 mm | informational |
+| bias, b = 0.01, L = 1.0 | 298 / 295 / 293 | 33.70-36.19 mm | 149.12 mm | 16.90-20.19 mm | 26.57-27.69 mm | informational |
+| tilt, L = 2.0 | 299 / 298 / 292 | 37.94-38.25 mm | 89.85 mm | 31.17-33.78 mm | 43.44-49.42 mm | informational |
+| bias, L = 2.0 | 299 / 296 / 292 | 34.10-35.98 mm | 178.64 mm | 45.71-49.06 mm | 53.72-56.63 mm | informational |
+| truth + 0.02 m (K1) | 299 / 298 / 293 | 22.00-22.17 mm | 33.89 mm | - | - | control |
+| truth + 0.04 m | 299 / 298 / 291 | 43.93-44.33 mm | 71.22 mm | - | - | informational |
+| truth + 0.06 m | 0 / 0 / 0 | 65.93-66.47 mm | 956.01 mm | - | - | informational |
+| truth + 0.08 m (K2) | 0 / 0 / 0 | 87.87-88.70 mm | 1086.59 mm | - | - | control |
+| tilt + 0.08 m (K3) | 0 / 0 / 0 | 100.95-103.00 mm | 1088.55 mm | - | - | control |
+
+- After the recovery, the drone strays 171.55-294.58 mm from the setpoint over [arm + 2 s, 8) (p95), in every row
+  including the truth-fed ones. That is the recovery itself, not the estimate.
+- Some ok throws depart from p_ref by over 0.5 m at some instant (D worst up to 1268.93 mm), and still meet E9's
+  settle line. Not separated: whether p_ref or the tested run took the long way.
+
+**E9-sim-pos: PASS** (P1, P2).
+
+**What it says.**
+- The new line fails a constant feedback error of 6 cm or more (ok_pos 0) and passes 4 cm (291-299). The old line
+  passes them all, down to an 8 cm offset (298 / 296 / 292).
+- It does **not** separate the filters tried. E2 mode passes it too. E2 mode's D is the lowest of the three, 25.97-28.06
+  mm against tilt mode's 37.49-40.31, though its estimate error at arming is about three times tilt mode's. So in these
+  throws, the size of the estimate error early in the recovery is not what sets how far the drone departs.
+- Not explained: why tilt and bias mode depart further than E2 mode.
+
+**Predictions scored.**
+- K0-K4 hold: hit.
+- K1: hit. ok_pos equals the ok counts, and D p95 is 22.00-22.17 mm (said 20-25).
+- K2:
+  - ok_pos 0 at each delay: hit (said 0-5).
+  - "E9's ok stays at 299 / 298 / 293": **miss** in the counts (298 / 296 / 292). The point holds: the old line passes
+    it.
+- K3, ok_pos 0-10: hit (0).
+- P1 PASS: hit, ok_pos within the predicted ranges. D p95 10-30 mm: **miss** (37.49-40.31).
+- P2 PASS: hit. D p95 within 20% of tilt mode's: hit (0.88-0.91x).
+- E2 mode D p95 30-60 mm and failing the line: **miss**. It is 25.97-28.06 mm, and it passes (297 / 296 / 292 and
+  298 / 297 / 290). The line does not separate it from tilt mode.
+- At b = 0.01, tilt mode's D above bias mode's: hit (38.38-39.88 against 33.70-36.19).
+- Runtime under 1 min: hit (48.9 s).
+
+**What this does not show.** Everything the registration lists, and also:
+- why E2 mode departs less than the newer filters;
+- whether a line can be built in this protocol that separates filters whose errors are a few cm and transient.
+  Constant offsets are separated; these filters are not.
