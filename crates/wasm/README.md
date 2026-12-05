@@ -99,6 +99,15 @@ sides (`bin/trace.rs` natively, `check/trace.mjs` in Node with no packages) and 
 The published artifact is `murmur-sim-wasm-<commit>`: `murmur-sim-<commit>.wasm`, its sha256, this file as `ABI.md`
 and `BUILD.txt` (toolchain, flags, size).
 
+**Reproducibility.**
+- The bytes are the same for the same commit, toolchain and build host, whatever the checkout path or target
+  directory.
+- Across hosts (CI's Linux x86_64 against macOS aarch64) they differ. The crate hashes in the symbol names differ,
+  which reorders the functions. Behaviour does not differ in what was checked. CI's build passes the identity
+  check against both hosts' native builds, and the macOS build against macOS native. The measurements are in
+  docs/sessions/22.md.
+- Pin a commit by the CI artifact's sha256. CI artifacts expire, so a site that pins one should keep its own copy.
+
 ## What this does not show
 - Agreement between native and wasm is agreement between two builds of the same code. It does not make the simulator
   right about a real drone: everything here is sim, with PLACEHOLDER parameters.
