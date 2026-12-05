@@ -2418,7 +2418,9 @@ commit, and two binaries can't run to completion. Why the drift regimes come out
 regression line, and it failed. The next commit puts the default back to the zone-only rule and keeps the stillness rule
 as `PositionGains::still_rule()`. `throw_izone`, `izone.rs` and `position_still.rs` name it explicitly, with the same
 values. A follow-up needs its own registration. Candidates: z only, since mass is a z problem; a faster rate outside the
-zone, since L1 failed on speed; or gating on the estimate's health.
+zone, since L1 failed on speed; or gating on the estimate's health. Checked at that commit (6eba7a2, clean): every existing binary
+except `throw_sens` and `throw_izone` gives output identical to 32c427b's, provenance aside. That's 17 outputs, the
+CSVs and 18 figure files, all exit 0.
 
 **What this does not show.**
 - Joint variation, or a real airframe. Position is ideal: on hardware "still" would come from E2's velocity estimate.
