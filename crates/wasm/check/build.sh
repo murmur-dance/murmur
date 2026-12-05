@@ -13,7 +13,9 @@ cd "$root"
 sha=$(git rev-parse HEAD)
 tree=$([ -z "$(git status --porcelain)" ] && echo clean || echo dirty)
 t=${CARGO_TARGET_DIR:-$root/target}
-export RUSTFLAGS="--remap-path-prefix=$root=/murmur --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+# CARGO_ENCODED_RUSTFLAGS (0x1f-separated), not RUSTFLAGS: a checkout path with a space would split RUSTFLAGS.
+unset RUSTFLAGS
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$root=/murmur"$'\x1f'"--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
 w=(--locked --release -p murmur-wasm --lib --target wasm32-unknown-unknown)
 cargo build "${w[@]}" --target-dir "$t/wasm"
 cargo build "${w[@]}" --features probe --target-dir "$t/wasm-probe"
@@ -27,7 +29,7 @@ cp crates/wasm/README.md "$out/ABI.md"
 {
   echo "commit $sha (tree $tree)"
   echo "$(rustc -V) | $(cargo -V)"
-  echo "RUSTFLAGS $RUSTFLAGS"
+  echo "rustflags $(printf %s "$CARGO_ENCODED_RUSTFLAGS" | tr '\037' ' ')"
   echo "size $(wc -c < "$out/murmur-sim-$sha.wasm") bytes"
   cat "$out/murmur-sim-$sha.wasm.sha256"
 } > "$out/BUILD.txt"
