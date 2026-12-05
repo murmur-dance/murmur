@@ -13,7 +13,9 @@ use murmur_core::math::{Quat, V3};
 use murmur_core::mixer::*;
 use murmur_core::position::{PosEstParams, PosEstimator};
 
+pub mod cflog;
 pub mod fig;
+pub mod refbench;
 pub mod provenance;
 
 #[derive(Clone, Copy)]
