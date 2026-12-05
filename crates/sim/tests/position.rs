@@ -52,9 +52,9 @@ fn closed_loop_flies_the_estimate_and_open_loop_flies_the_truth() {
     // (With Lighthouse off, closed loop runs away instead: the tilt estimate under acceleration hides the acceleration
     // the controller keeps commanding. Found writing this test, session 16.)
     let qp = QuadParams::micro45();
-    let (sc, imu, start, lh) = short(e2_hover, 102, 6.0);
+    let (sc, imu, start, lh) = short(e2_hover, 102, 12.0);
     let mean = |f: &dyn Fn(&PosSample) -> V3, pt: &PosTrace| {
-        let w: Vec<V3> = pt.samples.iter().filter(|s| s.t >= 3.0).map(f).collect();
+        let w: Vec<V3> = pt.samples.iter().filter(|s| s.t >= 8.0).map(f).collect();
         w.iter().fold(V3::ZERO, |a, b| a + *b) * (1.0 / w.len() as f32)
     };
     let run = |feedback: bool| {
