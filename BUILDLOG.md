@@ -653,3 +653,13 @@ Newest at the bottom. Failures stay in.
 - Wart: commit 4323ce6 does not compile. I chained the commit after clippy with `;`, so it went in on an error.
 - Wart: the fixture encoder saturated an out-of-range i16 silently (-33000 stored as -32768), so a fixture could carry
   data other than what its test wrote. It now refuses.
+- The E2 post gets a figure after all (murmur-dance-be's suggestion, my call): `fig e2-noise-reach`, worst RMS_e
+  against the sweep-noise multiplier, hover and circle, log-log, the 30 and 50 mm lines dashed, read from the record.
+  It is on session-16-e2 (99615de, #48), so the commit the post cites reaches main with #48. This branch merges it.
+  New `sim/tests/fig_e2.rs`, 6 tests; 4 mutants, 4 killed. Generated clean at 99615de and added to
+  murmur-dance/murmur.dance#34 (87e5662), with the stress table kept as its table view.
+- Found: `fig`'s table reader split the E2 tables' `max \|e\|` header at each escaped pipe, shifting every column after
+  it. It failed closed (a cell of the wrong shape), and no other section has an escaped pipe. It now reads `\|` as a
+  pipe.
+- Wart: a `|`-delimited perl substitution, with `|` in its pattern, wrote the new table-splitter function into line 1
+  of fig.rs. The compiler caught it, and I repaired it before the commit.
