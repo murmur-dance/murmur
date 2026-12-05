@@ -47,19 +47,26 @@ fn c1_open_loop_with_the_fit_at_the_truth_is_simulate_split_bit_for_bit() {
 
 #[test]
 fn closed_loop_flies_the_estimate_and_open_loop_flies_the_truth() {
-    // Lighthouse off, so the estimate keeps its start error: closed loop, the truth settles that far from the setpoint.
+    // Station 0's firmware pose 5 cm off biases the estimate. Closed loop, the controller holds p_hat on the setpoint, so
+    // the truth sits off it by minus the bias; open loop, the truth is on the setpoint and the bias is still there.
+    // (With Lighthouse off, closed loop runs away instead: the tilt estimate under acceleration hides the acceleration
+    // the controller keeps commanding. Found writing this test, session 16.)
     let qp = QuadParams::micro45();
-    let (sc, imu, start, mut lh) = short(e2_hover, 102, 5.0);
-    lh.on = [false, false];
-    let p0 = V3::new(0.0, 0.0, 1.0) + E2_P0_ERR;
-    let end = |feedback: bool| {
-        let (r, _, pt) = simulate_pos(&qp, &sc, hovering(), imu, ThrowAccelPolicy::default(), start, lh, &PosRun::nominal(&lh, p0, feedback));
-        assert_eq!((pt.sweeps, pt.used), (0, 0));
-        r.trace.last().unwrap().p
+    let (sc, imu, start, lh) = short(e2_hover, 102, 6.0);
+    let mean = |f: &dyn Fn(&PosSample) -> V3, pt: &PosTrace| {
+        let w: Vec<V3> = pt.samples.iter().filter(|s| s.t >= 3.0).map(f).collect();
+        w.iter().fold(V3::ZERO, |a, b| a + *b) * (1.0 / w.len() as f32)
     };
-    let (open, closed) = (end(false), end(true));
-    assert!((open - V3::new(0.0, 0.0, 1.0)).norm() < 0.02, "open loop ends at {open:?}");
-    assert!((closed - (V3::new(0.0, 0.0, 1.0) - E2_P0_ERR)).norm() < 0.08, "closed loop ends at {closed:?}");
+    let run = |feedback: bool| {
+        let mut pr = PosRun::nominal(&lh, E2_P0_ERR, feedback);
+        pr.fw_stations[0].origin = pr.fw_stations[0].origin + V3::new(0.05, 0.0, 0.0);
+        let (_, _, pt) = simulate_pos(&qp, &sc, hovering(), imu, ThrowAccelPolicy::default(), start, lh, &pr);
+        (mean(&|s| s.p - V3::new(0.0, 0.0, 1.0), &pt), mean(&|s| s.p_hat - s.p, &pt))
+    };
+    let ((off_open, bias_open), (off_closed, bias_closed)) = (run(false), run(true));
+    assert!(bias_open.norm() > 0.005 && bias_closed.norm() > 0.005, "bias open {bias_open:?} closed {bias_closed:?}");
+    assert!(off_open.norm() < 0.002, "open loop: truth off the setpoint by {off_open:?}");
+    assert!((off_closed + bias_closed).norm() < 0.003, "closed loop: truth off by {off_closed:?}, bias {bias_closed:?}");
 }
 
 #[test]
