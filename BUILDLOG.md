@@ -634,3 +634,5 @@ Newest at the bottom. Failures stay in.
   registered row, but it previews one. Probes should print verdicts only.
 - Wart: rule 3, twice, both caught by a mechanical check of every number before the commit. I wrote "#48" before the
   issue existed (it is #46), and 0.04 mm for a 0.03 mm difference.
+- The arc post (weight 9, session 16): murmur-dance/murmur.dance#34, 1,807 prose words, site build green (run
+  47467847120). No figure: tables carry the numbers. Unlabelled for publishing, not merged.
