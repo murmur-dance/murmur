@@ -11,6 +11,7 @@ controller and mixer, not the estimator or the hardware.
 | E2 | Localization accuracy per stack | RMS vs ground truth | fused < 3 cm static, < 5 cm moving | not started |
 | E2-sim | Lighthouse stack only: IMU + sweep-angle Kalman position estimator, two PLACEHOLDER stations, E1's hover and a 1 m/s circle, controller on the truth (open loop) and on the estimate (closed loop); estimated-state sim | RMS \|p_hat - p\| over [10, 20) s, every one of 20 seeds | E2's: < 3 cm hover, < 5 cm circle; closed-loop hover also E1-sim's < 10 cm | PASS in sim: worst RMS_e 0.95 mm hover, 2.15 mm circle (about 1.4 m/s) open loop; 0.95 / 2.21 mm closed loop, hover track RMS 4.37 mm (`bin/pos_lh`, f09c8b8). One station off fails (42.00 mm hover, #47); a 1 s outage in the circle reaches 1180 mm (#46) |
 | E2-sim-out | Position through a Lighthouse outage (#46): an 8-state filter that also estimates tilt from the sweeps, both stations off for L s in E2-sim's hover and circle, and a throw whose hand covers the receiver for the last L s before release; controller on the estimate; estimated-state sim | max \|p_hat - p\| through the outage and 1 s after; throw success | L <= 1 s: max \|e\| and the truth's departure < 10 cm, E2's line back within 1 s, every seed; throws >= 95% at 50 / 100 / 150 ms; E2-sim's L1-L4 kept | PASS in sim: worst max \|e\| at L = 1 s 19.31 mm hover, 31.39 mm circle, closed loop (E2 mode: 65.49 mm and 2.90 m); throws 299 / 298 / 293 at every L <= 2 s, the same as E2 mode and E9-sim, so the throw line does not separate the estimators; E2-sim's rows 0.61 mm (`bin/pos_out`, 7f7012b) |
+| E2-sim-bias | Gyro bias in flight (#53): E2-sim-out's filter plus three gyro-bias states fed by the tilt correction, gyro bias 0.005-0.02 rad/s, both stations off for up to 1 s in hover and circle; controller on the estimate; estimated-state sim | max \|p_hat - p\| through the outage and 1 s after, every seed | E2-sim-out's lines at every bias; at 0.01 rad/s and 1 s, under 5 cm (session 19's filter: 52.70 / 62.66 mm); E2-sim and E2-sim-out kept | PASS in sim: worst max \|e\| at L = 1 s and b = 0.01 rad/s 20.79 mm hover, 38.13 mm circle (tilt mode 52.70 / 62.66); 20.75-20.95 / 37.72-39.78 mm for b = 0-0.05, but zero bias costs 1.44 / 6.33 mm against tilt mode; x-y bias estimate off by about 1.2 mrad/s at every b; E2-sim's rows 0.61 mm, throws 299 / 298 / 293 (`bin/pos_bias`, 50db652) |
 | REF-bench | Reference platform (Crazyflie 2.1 Brushless, Lighthouse V2) proxy measurements: REF-imu, REF-lh, REF-place, REF-start, REF-throw (#42); bench, the reference platform's parts, not murmur's | per measurement, in the registration | comparisons with the sim's PLACEHOLDERs and breaks; predictions registered | registered (session 17); reader and REF-imu analysis written (`bin/cflog`); no hardware yet |
 | E3 | UWB drone-to-drone range error | error vs reference, 0.5-5 m | < 10 cm | not started |
 | E4 | Radio scaling | latency, trajectory-update loss vs N=2,4,8,16 | loss < 1% at N=8 | not started |
@@ -3054,3 +3055,203 @@ against its own no-outage run.
 - D2 (said H 15-30 mm, C 25-45 mm): **miss**, 90.69 / 89.23 mm.
 - D1 (said within 30% of A1): **miss**, 98.12 / 96.45 against 45.76 / 42.21.
 - D3 (said over 300 mm, about 0.12 rad of tilt): hit, 810.39 / 831.05 mm and 127.31 / 127.47 mrad.
+
+## E2-sim-bias registration (session 20, #53; committed before any E2-sim-bias code or run)
+
+**Question (#53).** In tilt mode (E2-sim-out), nothing estimates the gyro bias in flight. Mahony's accelerometer is off,
+so its integral does not run. A 0.01 rad/s bias took a 1 s outage from 19.31 / 31.39 mm (hover / circle) to
+52.70 / 62.66 mm. Do gyro-bias states in the filter, fed by the same sweeps, take that cost back? And do E2-sim's and
+E2-sim-out's lines still hold?
+
+**Domain.** As in E2-sim-out:
+- Closed loop is estimated-state sim. Open-loop rows and controls fly the controller on the truth.
+- IMU-, Lighthouse- and hand-model sim. Every number is PLACEHOLDER.
+
+**Estimator, bias mode (firmware; new `murmur-core` module `biaspos`; `tiltpos` is not changed).** E2-sim-out's
+8-state filter plus db, the error of Mahony's gyro-bias estimate, body frame, 3 states: 11 in all,
+x = (p, v, theta, db).
+- **Dynamics.** If Mahony's bias estimate is short of the true bias by db, the estimate turns by an extra db (body
+  frame). The tilt correction then drifts: theta_dot = -[R(q_est) db]_xy.
+  - Let B be the x and y rows of R(q_est), 2 x 3. Next to E2-sim-out's F, the new blocks are:
+    - F[theta][db] = -dt B;
+    - F[v][db] = -dt^2/2 G B;
+    - F[p][db] = -dt^3/6 G B.
+  - db is a random walk, q_b dt per axis.
+  - The heading row of R(q_est) db is dropped, because heading is not a state.
+- **Feeding.** The bias states have no measurement of their own. The sweeps correct theta, and the db states follow
+  through the covariance that the dynamics build.
+- **Reset.** After each station's sweep, theta goes into Mahony as in E2-sim-out. db goes into Mahony's bias estimate,
+  through a new method (`Mahony::add_bias`, bias += db, clamped as Mahony clamps it). Then theta and db are set to 0,
+  and P is kept.
+- **Values (PLACEHOLDER).**
+  - E2-sim-out's: q_a 1e-4, q_theta 1e-5, sigma 5e-4, start sd p0 1 m, v0 1 m/s, theta0 0.02 rad.
+  - New: q_b = 1e-8 rad^2/s^3 (0.45 mrad/s of drift in 20 s), and a start sd of 0.02 rad/s per bias axis.
+  - Why 0.02: the registered bias levels reach 0.02 rad/s, and E9-sim-cal's calibration leaves up to 0.0056.
+- **Attitude.** As in tilt mode: in flight Mahony integrates the gyro, minus its bias estimate, with the accelerometer
+  off. Before release it uses the held policy, and for 2 s after arming the throw policy. Mahony's own integral still
+  runs whenever its accelerometer is used. The yaw fit is unchanged.
+- **Why states and not Mahony's integral fed from the tilt correction** (#53 named both; decided unless Scott objects):
+  - With states, the covariance carries the bias uncertainty, so an outage's P growth includes the bias.
+  - The alternative needs a gain with no model behind it.
+  - The cost is 11 states instead of 8. Its MCU cost is not measured.
+
+**Scenarios.**
+- **H, C and T**: E2-sim-out's, unchanged: seeds, streams, start error, outage [12, 12 + L), throws, hand, cover and
+  dropout.
+- **Gyro bias** b rad/s in a random direction:
+  - for H and C, the i-th draw of Rng(7) for seed i;
+  - for T, the throw's draw. These are E2-sim-out's stress-row draws.
+  - b = 0.005, 0.01 and 0.02 are registered; 0.05 is informational.
+  - The bias is in the gyro before release and in flight. The estimate starts at zero bias.
+- **p_ref** for a biased row: the same seed, same bias, closed loop, no outage.
+
+**Pass lines.** E2-sim-bias passes only if every line does.
+- **R1-R4**: E2-sim's L1-L4, in bias mode, zero bias.
+- **O1-O3**: E2-sim-out's, in bias mode, zero bias. L = 0.25, 0.5, 1.0 in H and C; 0, 0.3, 0.5, 1.0 in T.
+- **B1**, closed H and C, each registered b and L, every seed:
+  - O1's or O2's terms: max |e| and max |p - p_ref| over [12, 13 + L) under 0.10 m, RMS_e over [13 + L, 20) under
+    0.03 m (H) or 0.05 m (C), and not killed;
+  - the no-outage run meets E2's line (RMS_e over [10, 20) under 0.03 or 0.05 m) and is not killed;
+  - in C, L2's speed guard (>= 0.8 m/s), in both runs.
+- **B2**: at b = 0.01 and L = 1.0, the worst max |e| over [12, 14) is under 0.05 m, in H and in C.
+  - Why 0.05 m: E2's moving line, taken as a maximum. It asks whether the bias cost is taken back, not only survived.
+  - Chosen knowing session 19's numbers: 19.31 / 31.39 mm without bias, 52.70 / 62.66 mm with it. Session 19's filter
+    misses this line.
+
+**Controls.** If any fails, the run exits 2 and prints no line.
+- **C1**: E2 mode equals `simulate_pos` bit for bit, as in E2-sim-out: H and C, open and closed, no outage and [12, 13),
+  every seed.
+- **C2**: tilt mode, closed, L = 1.0, reproduces E2-sim-out's printed worst max |e| to the printed 0.01 mm:
+  - 19.31 / 31.39 mm at b = 0;
+  - 52.70 / 62.66 mm at b = 0.01. B2 can fail.
+- **C3**: in bias mode, closed H's trace differs from open H's in every seed.
+- **C5**: E2-sim-out's hand truth check, unchanged: landing within 1e-4 m and 1e-4 m/s, and speed before the wind-up
+  under 1e-4 m/s.
+- **C6**: in bias mode, closed T's trace differs from open loop in every throw (100 ms, L = 0).
+
+**Informational rows (no line).**
+- b = 0.05, and L = 2.0, in bias mode.
+- Tilt mode, closed H and C, at every b and L = 1.0: session 19's filter at the same biases.
+- Bias mode throws at b = 0.01, L = 1.0.
+
+**Printed per row.**
+- E2-sim-out's columns.
+- Mahony's bias-estimate error at 12 s, worst over seeds, split into body x-y and body z. Mahony's bias is the bias
+  actually used, after the resets.
+
+**Predictions (scored in the result).**
+- R1-R4 PASS, RMS_e 0.55-0.8 mm.
+- O1 and O2 PASS at zero bias, within 20% of E2-sim-out's 19.31 / 31.39 mm at L = 1.0.
+- O3 PASS at 299 / 298 / 293 in every row (the line is blind, #52).
+- B1 PASS at every registered b.
+- B2 PASS: 20-35 mm in H and 30-45 mm in C.
+- The bias estimate at 12 s:
+  - body x-y within 1 mrad/s at every registered b, every seed;
+  - body z not converged, with an error up to |b_z| in hover.
+- C1-C6 hold.
+- Tilt mode: at 0.005, 30-40 mm; at 0.02, over 0.10 m in at least one of H and C.
+- Bias mode at b = 0.05: under 0.10 m at L = 1.0.
+- Runtime under 2 min.
+
+**What this will not show.**
+- Accelerometer bias.
+- A bias that changes with temperature or time, beyond q_b's random walk.
+- The z bias in hover, which is not observable here.
+- Heading as a state.
+- The 11-state filter's MCU cost.
+- A real venue's outages.
+- What the position loop does when fixes stop.
+- Throws: the throw line cannot tell estimators apart (#52).
+
+## E2-sim-bias result (session 20; registration above unchanged)
+
+**Run.** `bin/pos_bias`, one run.
+- sha 50db652, clean tree, rustc 1.99.1, release build.
+- Ended 2026-12-05T19:45:42Z (the log's file time), 10.5 s, exit 0.
+- Order: registration 5a4e4f0 at 19:37:30Z; code dd428e5 and 50db652; then this run.
+- Domain as registered: closed loop is estimated-state sim; open-loop rows and controls fly on the truth. IMU-,
+  Lighthouse- and hand-model sim, every number PLACEHOLDER.
+
+**Controls.** All held.
+- C1: 160 of 160 bit-equal.
+- C2: tilt mode reproduces E2-sim-out's printed numbers, 19.31 / 31.39 mm at b = 0 and 52.70 / 62.66 mm at b = 0.01.
+- C3: closed H differs from open H in every seed.
+- C5: worst landing error 1.046e-5 m and m/s; worst speed before the wind-up 2.790e-5 m/s.
+- C6: 300 of 300 differ.
+
+**Regression rows (bias mode, zero bias, window [10, 20) s, 20 seeds).** R1-R4: RMS_e worst 0.61 mm in each (medians
+0.58-0.59), as in tilt mode. R3's track RMS is 4.18 mm (tilt mode: 4.04), and R4's 846.39 mm. The lowest mean circle
+speed is 0.953 m/s. No kills. All four PASS.
+
+**Outage rows, L = 1.0, closed loop.** Worst max |e| over [12, 14) over 20 seeds, mm.
+
+| gyro bias b (rad/s) | H, bias mode | H, tilt mode | C, bias mode | C, tilt mode |
+|---|---|---|---|---|
+| 0 | 20.75 | 19.31 | 37.72 | 31.39 |
+| 0.005 | 20.77 | 30.99 | 37.93 | 47.02 |
+| 0.01 | 20.79 | 52.70 | 38.13 | 62.66 |
+| 0.02 | 20.83 | 96.20 | 38.54 | 105.84 |
+| 0.05 (informational) | 20.95 | 226.82 | 39.78 | 235.44 |
+
+- Over the 18 registered B1 rows (b = 0.005-0.02, L = 0.25-1.0, H and C):
+  - worst max |e| 38.54 mm;
+  - worst departure from p_ref 44.41 mm;
+  - worst RMS_e after the outage 0.64 mm;
+  - no kills, and the lowest mean circle speed 0.950 m/s.
+- The six no-outage runs at those biases have a worst RMS_e of 0.61 mm and no kills. The lowest circle speed is
+  0.953 m/s.
+- Zero bias, bias mode:
+  - At L = 0.25 / 0.5 / 1.0 the worst is 2.78 / 6.52 / 20.75 mm in H and 4.21 / 11.82 / 37.72 mm in C.
+  - At L = 2.0 (informational) it is 82.08 mm in H and 121.76 mm in C, with departures of 93.94 and 133.96 mm.
+  - Tilt mode at L = 2.0 had 65.92 and 86.73 mm (E2-sim-out).
+- Mahony's bias-estimate error at 12 s, worst over seeds:
+  - Body x-y: 1.175-1.31 mrad/s in every bias-mode row, zero bias included (1.244 mrad/s in H and 1.194 in C).
+  - Body z, hover: not converged. It is 4.857 / 9.806 / 19.704 / 49.404 mrad/s in the no-outage runs at
+    b = 0.005 / 0.01 / 0.02 / 0.05. The true |b_z| is at most 4.947 / 9.894 / 19.788 / 49.469 mrad/s (tilt mode leaves
+    Mahony's bias at 0, so its z error is |b_z|).
+  - Body z, circle: 3.034-6.224 mrad/s. The lean makes body z partly observable.
+- At 12 s, the tilt error is at most 2.78-3.59 mrad and the heading error at most 14.22-18.42 mrad, over the
+  bias-mode rows.
+
+**Throw rows (bias mode, closed loop, 300 throws per cell).**
+- Every cell is 299 / 298 / 293: zero bias at L = 0, 0.3, 0.5, 1.0 and 2.0, and b = 0.01 at L = 1.0. O3 PASS.
+- The error at arming, p95, at L = 0 is 15.52 / 17.13 / 18.67 mm. Tilt mode had 13.53 / 14.79 / 16.31 mm.
+- The throw line still does not separate estimators (#52).
+
+**E2-sim-bias: PASS** (R1-R4, O1-O3, B1, B2): 35 PASS lines, no FAIL or VOID.
+
+**What it says.**
+- With the bias states, a 1 s outage costs the same at every bias tried. From b = 0 to 0.05 rad/s it goes
+  20.75 -> 20.95 mm in hover and 37.72 -> 39.78 mm in the circle. Tilt mode goes 19.31 -> 226.82 and
+  31.39 -> 235.44 mm.
+- The states cost something at zero bias:
+  - L = 1.0: 1.44 mm in hover and 6.33 mm in the circle.
+  - L = 2.0: 82.08 against 65.92 mm, and 121.76 against 86.73 mm.
+  - The circle at L = 2.0 is over 0.10 m, which tilt mode was not. That row is informational.
+- Bias mode wins from b = 0.005 up, in both scenarios. Tilt mode wins at zero bias. Where the two cross between 0 and
+  0.005 rad/s is not measured.
+- The bias estimate's x-y error is about 1.2 mrad/s whatever the true bias, zero included. Bias mode therefore puts a
+  bias of that size into a drone that has none. Not separated: whether this is the estimate's noise floor at 12 s. The
+  run does not print the filter's bias covariance.
+
+**Predictions scored.**
+- R1-R4, 0.55-0.8 mm: hit (0.61).
+- O1 within 20% of 19.31 mm: hit, 20.75 mm (1.075x).
+- O2 within 20% of 31.39 mm: **miss**, 37.72 mm (1.2017x).
+- O3, 299 / 298 / 293 in every row: hit.
+- B1 PASS: hit.
+- B2: hit. H 20.79 mm (said 20-35), C 38.13 mm (said 30-45).
+- Bias estimate, body x-y within 1 mrad/s at every registered b and seed: **miss**. It is 1.184-1.271 mrad/s over the
+  registered rows, over 1 in every one.
+- Bias estimate, body z not converged in hover, up to |b_z|: hit. Not predicted: the circle's partial convergence.
+- C1-C6 hold: hit (C4 is not in this registration).
+- Tilt mode at 0.005, 30-40 mm: H hit (30.99), C **miss** (47.02).
+- Tilt mode at 0.02, over 0.10 m in at least one of H and C: hit (C 105.84; H 96.20).
+- Bias mode at 0.05, under 0.10 m at L = 1.0: hit (20.95 / 39.78).
+- Runtime under 2 min: hit (10.5 s).
+
+**What this does not show.** Everything the registration lists, and also:
+- Why the x-y bias error sits near 1.2 mrad/s at every bias.
+- Whether a smaller start sd or q_b removes the zero-bias cost. That would be a new registration.
+- The crossover bias.
+- That throws need the bias states: every cell equals tilt mode's and E9-sim's.

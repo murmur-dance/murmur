@@ -14,4 +14,5 @@ pub mod lighthouse;
 pub mod math;
 pub mod mixer;
 pub mod position;
+pub mod biaspos;
 pub mod tiltpos;

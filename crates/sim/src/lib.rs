@@ -12,6 +12,7 @@ use murmur_core::lighthouse::{fuse, wrap, yaw_fix, yaw_fix_gated, FixParams, Rec
 use murmur_core::math::{Quat, V3};
 use murmur_core::mixer::*;
 use murmur_core::position::{PosEstParams, PosEstimator, SweepUpdate};
+use murmur_core::biaspos::{BiasPosEstimator, BiasPosParams};
 use murmur_core::tiltpos::{TiltPosEstimator, TiltPosParams};
 
 pub mod cflog;
@@ -1663,8 +1664,10 @@ pub fn e2_case(setpoint: fn(f32) -> V3, i: u64) -> (Scenario, ImuParams, Mahony,
 // E2-sim-out (session 19, #46): position through a Lighthouse outage. Registered in docs/EXPERIMENTS.md (commit 8059205)
 // before this code. Every number is PLACEHOLDER.
 
-/// Which position estimator `simulate_out` and `pre_out` run, in which attitude mode.
+/// Which position estimator `simulate_out` and `pre_out` run, in which attitude mode. Kept `Copy` (runs copy the start
+/// state), so the 11-state variant is not boxed.
 #[derive(Clone, Copy, Debug)]
+#[allow(clippy::large_enum_variant)]
 pub enum OutState {
     /// E2-sim's 6-state filter; Mahony's accelerometer under the magnitude gate (throw policy in the throw window).
     E2(PosEstimator),
@@ -1675,6 +1678,9 @@ pub enum OutState {
     /// with Mahony's accelerometer off outside the throw window, as in tilt mode, and no tilt correction. It separates
     /// turning the accelerometer off from correcting the tilt.
     E2AccelOff(PosEstimator),
+    /// E2-sim-bias (session 20, #53): the 11-state filter with tilt and gyro-bias error, both reset into the attitude
+    /// estimator after each sweep; Mahony's accelerometer off outside the throw window, as in tilt mode.
+    Bias(BiasPosEstimator),
 }
 
 impl OutState {
@@ -1685,35 +1691,48 @@ impl OutState {
     pub fn tilt(params: TiltPosParams, p0: V3) -> OutState {
         OutState::Tilt(TiltPosEstimator::new(params, p0, V3::ZERO))
     }
+    pub fn bias(params: BiasPosParams, p0: V3) -> OutState {
+        OutState::Bias(BiasPosEstimator::new(params, p0, V3::ZERO))
+    }
     pub fn p(&self) -> V3 {
         match self {
             OutState::E2(e) | OutState::E2AccelOff(e) => e.p(),
             OutState::Tilt(e) => e.p(),
+            OutState::Bias(e) => e.p(),
         }
     }
     pub fn v(&self) -> V3 {
         match self {
             OutState::E2(e) | OutState::E2AccelOff(e) => e.v(),
             OutState::Tilt(e) => e.v(),
+            OutState::Bias(e) => e.v(),
         }
     }
-    /// Mahony's accelerometer is off outside the throw window (tilt mode and the diagnostic).
+    /// Mahony's accelerometer is off outside the throw window (tilt mode, bias mode and the diagnostic).
     pub fn accel_off(&self) -> bool {
-        matches!(self, OutState::Tilt(_) | OutState::E2AccelOff(_))
+        matches!(self, OutState::Tilt(_) | OutState::E2AccelOff(_) | OutState::Bias(_))
     }
     fn predict(&mut self, accel: V3, q: Quat, dt: f32) {
         match self {
             OutState::E2(e) | OutState::E2AccelOff(e) => e.predict(accel, q, dt),
             OutState::Tilt(e) => e.predict(accel, q, dt),
+            OutState::Bias(e) => e.predict(accel, q, dt),
         }
     }
-    /// One station's sweep at the attitude estimate `m`; in tilt mode, then the reset of the tilt correction into `m`.
+    /// One station's sweep at the attitude estimate `m`; in tilt mode, then the reset of the tilt correction into `m`; in
+    /// bias mode, of the tilt correction and the bias error.
     fn sweep(&mut self, st: &Station, rx: &Receiver, sw: &Sweep, m: &mut Mahony) -> SweepUpdate {
         match self {
             OutState::E2(e) | OutState::E2AccelOff(e) => e.update_sweep(st, rx, sw, m.q()),
             OutState::Tilt(e) => {
                 let u = e.update_sweep(st, rx, sw, m.q());
                 m.rotate_world(e.take_tilt());
+                u
+            }
+            OutState::Bias(e) => {
+                let u = e.update_sweep(st, rx, sw, m.q());
+                m.rotate_world(e.take_tilt());
+                m.add_bias(e.take_bias());
                 u
             }
         }
@@ -1748,11 +1767,13 @@ impl OutRun {
     }
 }
 
-/// What `simulate_out` records beyond `PosTrace`: the attitude estimate's tilt and heading error at each trace instant, rad.
+/// What `simulate_out` records beyond `PosTrace`: the attitude estimate's tilt and heading error at each trace instant, rad;
+/// and (E2-sim-bias) Mahony's gyro-bias estimate there, rad/s, body frame.
 #[derive(Clone, Debug, Default)]
 pub struct OutTrace {
     pub tilt_err: Vec<f32>,
     pub head_err: Vec<f32>,
+    pub bias: Vec<V3>,
 }
 
 /// E2-sim-out's flight loop: `simulate_pos` generalized to a throw (`OutRun::throw_mode`) and to the tilt filter. In tilt
@@ -1866,6 +1887,7 @@ pub fn simulate_out(
             pt.samples.push(PosSample { t, p: s.p, v: s.v, p_hat: pe.p(), v_hat: pe.v() });
             ot.tilt_err.push(vec_angle(m.q().rotate_inv(up), s.q.rotate_inv(up)));
             ot.head_err.push(heading_turn(m.q(), s.q).abs());
+            ot.bias.push(m.bias());
         }
     }
     stats.err_end = quat_angle(m.q(), s.q);
