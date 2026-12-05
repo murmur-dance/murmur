@@ -3008,8 +3008,47 @@ E2-sim had 0.95 mm (hover) and 2.15 mm (circle). The circle is also slower, 0.95
 - Throws with no update in the hold: **miss**. 2 of 300 (0.7%), said a few percent.
 
 **What this does not show.** Everything the registration lists, and also:
-- That the tilt correction is what keeps the error small, rather than turning Mahony's accelerometer off. With zero gyro
-  bias, the gyro alone holds the attitude for 20 s. A mutant that never applies the correction (M3) passes the test
-  suite as it stood at the run.
+- Which part of the change keeps the error small: the tilt correction, or turning Mahony's accelerometer off. The
+  registered rows do not separate the two. A mutant that never applies the correction (M3) passed the test suite as it
+  stood at the run. The unregistered diagnostic below separates them.
+  - Corrected after that diagnostic ran: I first wrote here that, with zero gyro bias, the gyro alone holds the attitude
+    for 20 s. It does not. The gyro alone drifts up to 12.98 mrad of tilt by 12 s (row D2), and M3 survived because the
+    tests were short and their thresholds loose.
 - That throws need the new filter. E2 mode gives the same counts.
 - The error at the instant an outage ends (see the note under the outage rows).
+
+## E2-sim-out diagnostic (session 19; unregistered, written after the result was recorded, 945f28f)
+
+**Run.** `pos_out --diag`.
+- sha 490e202, clean tree, 2026-12-05T04:31:17Z, 0.2 s, exit 0.
+- Not registered: attribution only, no pass line. The forecast was committed before the code (7ec062b, in
+  docs/sessions/19.md).
+- Domain: closed loop estimated-state sim, every number PLACEHOLDER.
+- At 490e202 the registered rows print exactly what they printed at 7f7012b, except the provenance line and the
+  elapsed time.
+
+**Question.** Does the tilt correction matter, or is it enough to turn Mahony's accelerometer off? Each D row runs
+E2-sim's 6-state filter with the accelerometer off and no tilt correction. Closed loop, L = 1.0, 20 seeds, each row
+against its own no-outage run.
+
+| row | H: max \|e\| worst / median | H: max \|p - p_ref\| | C: max \|e\| worst / median | C: max \|p - p_ref\| | tilt error at 12 s, worst (H / C) |
+|---|---|---|---|---|---|
+| D1 accel off, q_a 0.01 | 98.12 / 40.17 mm | 96.22 mm | 96.45 / 44.65 mm | 89.59 mm | 13.01 / 12.79 mrad |
+| D2 accel off, q_a 1e-4 | 90.69 / 43.49 mm | 80.56 mm | 89.23 / 49.51 mm | 73.57 mm | 12.98 / 12.77 mrad |
+| D3 D2 with bias 0.01 rad/s | 810.39 / 627.39 mm | 916.41 mm | 831.05 / 619.40 mm | 1061.76 mm | 127.31 / 127.47 mrad |
+| tilt mode (registered O rows) | 19.31 / 8.77 mm | 22.41 mm | 31.39 / 11.98 mm | 35.49 mm | 2.87 / 2.85 mrad |
+| tilt mode, bias 0.01 (registered stress row) | 52.70 / 37.15 mm | 63.26 mm | 62.66 / 34.38 mm | 88.79 mm | 5.38 / 6.32 mrad |
+
+- The tilt correction matters at zero bias too.
+  - The gyro alone drifts up to about 13 mrad of tilt by 12 s (its noise), and a 1 s outage then costs up to 98.12 mm.
+  - With the correction, the drift is 2.87 mrad and the worst error 19.31-31.39 mm.
+- With a 0.01 rad/s bias, the accelerometer off without the correction reaches 810.39-831.05 mm. With it: 52.70-62.66.
+- Without an outage, the D rows' RMS_e is worst 0.95 mm (D1) and 1.64 / 1.70 mm (D2), against tilt mode's 0.61. With the
+  bias (D3) it is 14.35 / 14.16 mm.
+- Turning the accelerometer off alone would meet the 0.10 m outage terms at L = 1.0 with zero bias, but only just: D1's
+  hover reaches 98.12 mm.
+
+**Forecast scored.**
+- D2 (said H 15-30 mm, C 25-45 mm): **miss**, 90.69 / 89.23 mm.
+- D1 (said within 30% of A1): **miss**, 98.12 / 96.45 against 45.76 / 42.21.
+- D3 (said over 300 mm, about 0.12 rad of tilt): hit, 810.39 / 831.05 mm and 127.31 / 127.47 mrad.
