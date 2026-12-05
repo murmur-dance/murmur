@@ -2828,7 +2828,13 @@ In flight:
   `simulate_split` with `EstimatedFromStateLh` bit for bit. That run starts from the pre-release estimator state and uses
   the flight Lighthouse with a 0.3 s dropout. Every throw, each delay, L = 0.
 - **C5**: the hand truth. Integrating forward from the hold's start lands within 1e-4 m and 1e-4 m/s of the release state,
-  and the position moves less than 1e-4 m before the wind-up. Every throw.
+  and the speed before the wind-up is below 1e-4 m/s. Every throw.
+  - Amended before any registered run (session 19). As first registered, C5 said the position moves less than 1e-4 m
+    before the wind-up. The 300-step half-sine wind-up sums to v0 (1 - 9.14e-6), not v0. So the backward integration
+    leaves the hold moving at up to 2.74e-5 m/s, which is 0.110 mm over the 4 s hold and turn at 3 m/s. The test
+    measured 0.123 mm at |v0| = 2.69 m/s (analysis 0.098 mm; the rest is f32 rounding). The 1e-4 m tolerance would
+    have VOIDed the run on the fastest throws. That was my error in the tolerance, not a defect in the construction. No
+    pass line changes.
 - **C6**: in tilt mode, closed T's trace differs from the open-loop one in every throw (100 ms, L = 0).
 
 **Informational rows (no line).**
