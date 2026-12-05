@@ -11,7 +11,8 @@ use murmur_core::failsafe::{evaluate, Action, Inputs, Limits};
 use murmur_core::lighthouse::{fuse, wrap, yaw_fix, yaw_fix_gated, FixParams, Receiver, Station, Sweep, YawFix, MAX_SENSORS};
 use murmur_core::math::{Quat, V3};
 use murmur_core::mixer::*;
-use murmur_core::position::{PosEstParams, PosEstimator};
+use murmur_core::position::{PosEstParams, PosEstimator, SweepUpdate};
+use murmur_core::tiltpos::{TiltPosEstimator, TiltPosParams};
 
 pub mod cflog;
 pub mod fig;
@@ -1656,4 +1657,331 @@ pub fn e2_case(setpoint: fn(f32) -> V3, i: u64) -> (Scenario, ImuParams, Mahony,
     let start = Mahony::new(MahonyGains::default(), Quat::IDENTITY);
     let lh = LhSim { seed: 1800 + i, rule: FitRule::Gated, ..LhSim::placeholder() };
     (sc, imu, start, lh)
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// E2-sim-out (session 19, #46): position through a Lighthouse outage. Registered in docs/EXPERIMENTS.md (commit 8059205)
+// before this code. Every number is PLACEHOLDER.
+
+/// Which position estimator `simulate_out` and `pre_out` run, in which attitude mode.
+#[derive(Clone, Copy, Debug)]
+pub enum OutState {
+    /// E2-sim's 6-state filter; Mahony's accelerometer under the magnitude gate (throw policy in the throw window).
+    E2(PosEstimator),
+    /// The 8-state filter with tilt, reset into the attitude estimate after each sweep; Mahony's accelerometer off
+    /// outside the throw window.
+    Tilt(TiltPosEstimator),
+    /// DIAGNOSTIC (session 19, not registered; written after the E2-sim-out result, 945f28f): E2-sim's 6-state filter
+    /// with Mahony's accelerometer off outside the throw window, as in tilt mode, and no tilt correction. It separates
+    /// turning the accelerometer off from correcting the tilt.
+    E2AccelOff(PosEstimator),
+}
+
+impl OutState {
+    /// E2-sim's start: at `p0`, velocity 0.
+    pub fn e2(params: PosEstParams, p0: V3) -> OutState {
+        OutState::E2(PosEstimator::new(params, p0, V3::ZERO))
+    }
+    pub fn tilt(params: TiltPosParams, p0: V3) -> OutState {
+        OutState::Tilt(TiltPosEstimator::new(params, p0, V3::ZERO))
+    }
+    pub fn p(&self) -> V3 {
+        match self {
+            OutState::E2(e) | OutState::E2AccelOff(e) => e.p(),
+            OutState::Tilt(e) => e.p(),
+        }
+    }
+    pub fn v(&self) -> V3 {
+        match self {
+            OutState::E2(e) | OutState::E2AccelOff(e) => e.v(),
+            OutState::Tilt(e) => e.v(),
+        }
+    }
+    /// Mahony's accelerometer is off outside the throw window (tilt mode and the diagnostic).
+    pub fn accel_off(&self) -> bool {
+        matches!(self, OutState::Tilt(_) | OutState::E2AccelOff(_))
+    }
+    fn predict(&mut self, accel: V3, q: Quat, dt: f32) {
+        match self {
+            OutState::E2(e) | OutState::E2AccelOff(e) => e.predict(accel, q, dt),
+            OutState::Tilt(e) => e.predict(accel, q, dt),
+        }
+    }
+    /// One station's sweep at the attitude estimate `m`; in tilt mode, then the reset of the tilt correction into `m`.
+    fn sweep(&mut self, st: &Station, rx: &Receiver, sw: &Sweep, m: &mut Mahony) -> SweepUpdate {
+        match self {
+            OutState::E2(e) | OutState::E2AccelOff(e) => e.update_sweep(st, rx, sw, m.q()),
+            OutState::Tilt(e) => {
+                let u = e.update_sweep(st, rx, sw, m.q());
+                m.rotate_world(e.take_tilt());
+                u
+            }
+        }
+    }
+}
+
+/// How `simulate_out` runs (E2-sim-out). With `OutState::E2`, no throw and no dropout it is `simulate_pos` (C1); with
+/// `OutState::E2`, a throw, open loop and `fit_start_truth` it is `simulate_split` with `Attitude::EstimatedFromStateLh` (C4).
+#[derive(Clone, Copy, Debug)]
+pub struct OutRun {
+    /// The estimator at the start: fresh for H and C, the pre-release's at release for a throw.
+    pub est: OutState,
+    /// The firmware's station poses (yaw fit and position update); the sim sweeps with `lh.stations`.
+    pub fw_stations: [Station; 2],
+    /// Closed loop: the position controller flies on (p_hat, v_hat). Open loop: on the truth.
+    pub feedback: bool,
+    /// Start the yaw fit at the true position instead of the estimate (C1, C4).
+    pub fit_start_truth: bool,
+    /// Both stations off over [t0, t1) s. Their sweeps are still drawn, so the noise streams stay aligned.
+    pub outage: Option<(f32, f32)>,
+    /// Throw: motors off until `arm_delay`, throw-mode policy and tilt kill for 2 s after it.
+    pub throw_mode: bool,
+    pub arm_delay: f32,
+    /// No sweep is drawn before this time, s (E9-sim-lh's tumble dropout after release; 0 for H and C).
+    pub dropout: f32,
+}
+
+impl OutRun {
+    /// H and C: fresh estimator `est`, firmware stations = the sim's, no throw.
+    pub fn scenario(lh: &LhSim, est: OutState, feedback: bool, outage: Option<(f32, f32)>) -> OutRun {
+        OutRun { est, fw_stations: lh.stations, feedback, fit_start_truth: false, outage, throw_mode: false, arm_delay: 0.0, dropout: 0.0 }
+    }
+}
+
+/// What `simulate_out` records beyond `PosTrace`: the attitude estimate's tilt and heading error at each trace instant, rad.
+#[derive(Clone, Debug, Default)]
+pub struct OutTrace {
+    pub tilt_err: Vec<f32>,
+    pub head_err: Vec<f32>,
+}
+
+/// E2-sim-out's flight loop: `simulate_pos` generalized to a throw (`OutRun::throw_mode`) and to the tilt filter. In tilt
+/// mode, Mahony uses the accelerometer only inside the throw window (the throw policy) and the filter's tilt correction
+/// is applied after every sweep.
+#[allow(clippy::too_many_arguments)]
+pub fn simulate_out(
+    qp: &QuadParams,
+    sc: &Scenario,
+    s0: State,
+    imu: ImuParams,
+    policy: ThrowAccelPolicy,
+    start: Mahony,
+    lh: LhSim,
+    r: &OutRun,
+) -> (Report, EstStats, PosTrace, OutTrace) {
+    const DT: f32 = 0.001;
+    let mut s = s0;
+    let mut pos = PositionController::new(PositionGains::default());
+    let att = AttitudeController { kq: 15.0, max_rate: 12.0 };
+    let mut rate = RateController::new(V3::new(25.0, 25.0, 12.0), V3::new(20.0, 20.0, 5.0));
+    let mut rng = Rng::new(sc.seed);
+    let mut m = start;
+    let mut arng = Rng::new(imu.accel_seed);
+    let mut lrng = Rng::new(lh.seed);
+    let lh_fw = LhSim { stations: r.fw_stations, ..lh };
+    let mut pe = r.est;
+    let mut target = AttitudeTarget { q_des: Quat::IDENTITY, thrust: qp.af.mass * GRAVITY };
+    let mut last_sat = false;
+    let mut trace = Vec::new();
+    let mut pt = PosTrace::default();
+    let mut ot = OutTrace::default();
+    let steps = (sc.duration / DT) as usize;
+    let mut killed = false;
+    let mut stats = EstStats::default();
+    let (mut win_n, mut bad_n) = (0u32, 0u32);
+    let up = V3::new(0.0, 0.0, 1.0);
+    for k in 0..steps {
+        let t = k as f32 * DT;
+        let p_des = (sc.setpoint)(t);
+        let gyro_noise = V3::new(rng.gauss(), rng.gauss(), rng.gauss()) * sc.gyro_noise;
+        let out = r.outage.is_some_and(|(a, b)| t >= a && t < b);
+        if t >= r.dropout {
+            for j in 0..2 {
+                if lh.on[j] && k % lh.period == lh.offset[j] {
+                    let sw = lh_sweep(&lh, j, s.p, s.q, &[false; MAX_SENSORS], &mut lrng);
+                    if out {
+                        continue;
+                    }
+                    pt.sweeps += 1;
+                    if sw.seen.iter().filter(|x| **x).count() >= 3 {
+                        pt.sweeps_seen3 += 1;
+                    }
+                    let p_fit = if r.fit_start_truth { s.p } else { pe.p() };
+                    if let Some(f) = lh_fit(&lh_fw, j, &sw, m.q(), p_fit, Some(&mut pt.rejects)) {
+                        fuse(&mut m, &f, &lh.fix);
+                        stats.lh_fixes += 1;
+                    }
+                    let u = pe.sweep(&lh_fw.stations[j], &lh.rx, &sw, &mut m);
+                    pt.used += u.used;
+                    pt.skipped += u.skipped;
+                }
+            }
+        }
+        let gyro = s.w + imu.gyro_bias + gyro_noise;
+        let an = V3::new(arng.gauss(), arng.gauss(), arng.gauss()) * imu.accel_noise;
+        let accel = specific_force(qp, &s, (sc.disturbance)(t)) + an;
+        let up_true = s.q.rotate_inv(up);
+        let q_k = m.q();
+        let since_arm = if r.throw_mode { Some(t - r.arm_delay) } else { None };
+        let admit = if pe.accel_off() {
+            since_arm.is_some_and(|x| x < policy.window) && policy.admit(&m, accel, since_arm)
+        } else {
+            policy.admit(&m, accel, since_arm)
+        };
+        let used = m.update_with(gyro, accel, DT, admit);
+        if t >= r.arm_delay && t < r.arm_delay + 1.0 {
+            win_n += 1;
+            stats.peak_err_recovery = stats.peak_err_recovery.max(quat_angle(m.q(), s.q));
+            if used && vec_angle(accel, up_true) > 0.1 {
+                bad_n += 1;
+            }
+        }
+        let (q_fb, rate_fb) = (m.q(), m.rate(gyro));
+        if k % 10 == 0 {
+            let (p_fb, v_fb) = if r.feedback { (pe.p(), pe.v()) } else { (s.p, s.v) };
+            target = pos.update(&qp.af, p_fb, v_fb, q_fb, p_des, V3::ZERO, sc.yaw, 0.01);
+        }
+        let limits = if r.throw_mode && t < r.arm_delay + 2.0 { Limits { kill_tilt: 4.0, ..Limits::default() } } else { Limits::default() };
+        let action = evaluate(
+            &limits,
+            &Inputs { tilt: q_fb.tilt(), setpoint_age: 0.0, kill_switch: false, battery_low: false, outside_geofence: false },
+        );
+        let cmd = if t < r.arm_delay {
+            [0.0; 4]
+        } else if action == Action::Kill {
+            killed = true;
+            [0.0; 4]
+        } else {
+            let wc = att.update(q_fb, target.q_des);
+            let tq = rate.update(&qp.af, wc, rate_fb, DT, last_sat);
+            let mx = mix(&qp.geom, target.thrust, tq);
+            last_sat = mx.saturated;
+            mx.thrust
+        };
+        let cmd = cmd.map(|c| c.min(qp.geom.max_thrust));
+        plant_step(qp, &mut s, &cmd, (sc.disturbance)(t), DT);
+        pe.predict(accel, q_k, DT);
+        if k % 10 == 0 {
+            trace.push(Sample { t, p: s.p, p_des, tilt: s.q.tilt(), sat: last_sat });
+            pt.samples.push(PosSample { t, p: s.p, v: s.v, p_hat: pe.p(), v_hat: pe.v() });
+            ot.tilt_err.push(vec_angle(m.q().rotate_inv(up), s.q.rotate_inv(up)));
+            ot.head_err.push(heading_turn(m.q(), s.q).abs());
+        }
+    }
+    stats.err_end = quat_angle(m.q(), s.q);
+    stats.tilt_err_end = vec_angle(m.q().rotate_inv(up), s.q.rotate_inv(up));
+    stats.bad_admit_frac = if win_n > 0 { bad_n as f32 / win_n as f32 } else { 0.0 };
+    stats.heading_err_end = heading_aligned(&s, m.q()).1;
+    (Report { trace, killed }, stats, pt, ot)
+}
+
+/// The truth position and velocity at the start of each step of `path`, integrated backward from the release state
+/// (`p_rel`, `v_rel`) through the samples' world acceleration: the forward step is p += v dt + a dt^2 / 2, v += a dt.
+/// Element `path.samples.len()` is the release state itself.
+pub fn hand_truth(path: &PreReleasePath, p_rel: V3, v_rel: V3) -> Vec<(V3, V3)> {
+    let n = path.samples.len();
+    let dt = path.dt;
+    let mut out = vec![(p_rel, v_rel); n + 1];
+    for k in (0..n).rev() {
+        let a = path.samples[k].a;
+        let v = out[k + 1].1 - a * dt;
+        let p = out[k + 1].0 - v * dt - a * (0.5 * dt * dt);
+        out[k] = (p, v);
+    }
+    out
+}
+
+/// The forward integration of `hand_truth`'s step from its first element: where it lands after the last sample (C5).
+pub fn hand_truth_forward(path: &PreReleasePath, p0: V3, v0: V3) -> (V3, V3) {
+    let dt = path.dt;
+    let (mut p, mut v) = (p0, v0);
+    for x in &path.samples {
+        p = p + v * dt + x.a * (0.5 * dt * dt);
+        v = v + x.a * dt;
+    }
+    (p, v)
+}
+
+/// E2-sim-out's throw before release, and what it hands to the flight.
+#[derive(Clone, Copy, Debug)]
+pub struct OutPre {
+    pub m: Mahony,
+    pub est: OutState,
+    /// Scalar position updates applied over [0, `hold_end`) (the still hold), and yaw fixes over the whole pre-release.
+    pub hold_used: u32,
+    pub fixes: u32,
+}
+
+/// The pre-release of an E2-sim-out throw: the hand path `path` with truth (p, v) `truth` (`hand_truth`), the IMU
+/// (gyro noise `gyro_noise` from `gyro_seed`, accelerometer from `imu`), Lighthouse sweeps of `lh` at the true position
+/// with `cover` covered and, from step `all_from` on, every photodiode covered. Mahony uses `ThrowAccelPolicy::admit_held`
+/// in both modes; the yaw fit starts at the estimate; in tilt mode each sweep's tilt correction goes into Mahony.
+#[allow(clippy::too_many_arguments)]
+pub fn pre_out(
+    path: &PreReleasePath,
+    truth: &[(V3, V3)],
+    imu: &ImuParams,
+    gyro_noise: f32,
+    gyro_seed: u64,
+    policy: ThrowAccelPolicy,
+    start: Mahony,
+    lh: &LhSim,
+    cover: [bool; MAX_SENSORS],
+    all_from: usize,
+    hold_end: usize,
+    est: OutState,
+) -> OutPre {
+    let mut m = start;
+    let mut pe = est;
+    let mut lrng = Rng::new(lh.seed);
+    let mut grng = Rng::new(gyro_seed);
+    let mut arng = Rng::new(imu.accel_seed);
+    let (mut hold_used, mut fixes) = (0u32, 0u32);
+    for (k, x) in path.samples.iter().enumerate() {
+        let covered = if k >= all_from { [true; MAX_SENSORS] } else { cover };
+        for j in 0..2 {
+            if lh.on[j] && k % lh.period == lh.offset[j] {
+                let sw = lh_sweep(lh, j, truth[k].0, x.q, &covered, &mut lrng);
+                if let Some(f) = lh_fit(lh, j, &sw, m.q(), pe.p(), None) {
+                    fuse(&mut m, &f, &lh.fix);
+                    fixes += 1;
+                }
+                let u = pe.sweep(&lh.stations[j], &lh.rx, &sw, &mut m);
+                if k < hold_end {
+                    hold_used += u.used;
+                }
+            }
+        }
+        let gyro = x.w + imu.gyro_bias + V3::new(grng.gauss(), grng.gauss(), grng.gauss()) * gyro_noise;
+        let accel = x.q.rotate_inv(x.a + V3::new(0.0, 0.0, GRAVITY)) + V3::new(arng.gauss(), arng.gauss(), arng.gauss()) * imu.accel_noise;
+        let q_k = m.q();
+        let admit = policy.admit_held(&m, accel);
+        m.update_with(gyro, accel, path.dt, admit);
+        pe.predict(accel, q_k, path.dt);
+    }
+    OutPre { m, est: pe, hold_used, fixes }
+}
+
+/// E2-sim-out's pre-release path: held level and still for 3.0 s (steps `0..table_end`), a 1.0 s turn to the wind-up's
+/// start attitude, then the wind-up `wind` ending at release (q0, w0, v0). `level_table_path` with no pick-up, no hold
+/// and no release ramp. PLACEHOLDER hand.
+pub fn out_path(wind: &HandParams, q0: Quat, w0: V3, v0: V3) -> PreReleasePath {
+    let z = V3::ZERO;
+    let pp = PreReleaseParams {
+        table: 3.0,
+        pickup: 0.0,
+        pickup_rate: 0.0,
+        pickup_lift: 0.0,
+        hold: 0.0,
+        tremor_rate: 0.0,
+        tremor_accel: 0.0,
+        tremor_hz: 0.0,
+        sway: 0.0,
+        sway_hz: 0.0,
+        pickup_axis: z,
+        tremor_axis: z,
+        tremor_dir: z,
+        sway_dir: z,
+    };
+    level_table_path(&pp, wind, 0.0, 1.0, q0, w0, v0)
 }
