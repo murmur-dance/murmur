@@ -120,7 +120,7 @@ fn a_bad_log_fails_closed() {
 fn gaps_count_the_missing_samples_and_the_checks_void_on_them() {
     let ff = EventType { id: 0xFFFF, name: "fixedFrequency".into(), vars: IMU_VARS.iter().map(|n| v(n, VarType::F32)).collect() };
     let mut recs: Vec<(u16, u64, Vec<f64>)> = (0..10_000u64).map(|k| (0xFFFF, 1000 * k, vec![0.0, 0.0, 0.0, 0.0, 0.0, 1.0])).collect();
-    let all = parse(&encode_fixture(2, &[ff.clone()], &recs), ReadMode::Strict).unwrap();
+    let all = parse(&encode_fixture(2, std::slice::from_ref(&ff), &recs), ReadMode::Strict).unwrap();
     assert_eq!(all.gaps("fixedFrequency", 1000, 1.5).unwrap().missing, 0);
     assert_eq!(check(&all, &IMU_VARS, true), Ok(()));
     assert_eq!(check(&all, &IMU_VARS, false), Err(Void::Synthetic));
@@ -132,12 +132,12 @@ fn gaps_count_the_missing_samples_and_the_checks_void_on_them() {
         }
     };
     drop(10, &mut recs);
-    let log = parse(&encode_fixture(2, &[ff.clone()], &recs), ReadMode::Strict).unwrap();
+    let log = parse(&encode_fixture(2, std::slice::from_ref(&ff), &recs), ReadMode::Strict).unwrap();
     let g = log.gaps("fixedFrequency", 1000, 1.5).unwrap();
     assert_eq!((g.missing, g.max_step_us), (10, 11_000));
     assert_eq!(check(&log, &IMU_VARS, true), Ok(()));
     recs.remove(100);
-    let log = parse(&encode_fixture(2, &[ff.clone()], &recs), ReadMode::Strict).unwrap();
+    let log = parse(&encode_fixture(2, std::slice::from_ref(&ff), &recs), ReadMode::Strict).unwrap();
     assert!(matches!(check(&log, &IMU_VARS, true), Err(Void::Gaps(_))));
     // A timestamp going backwards voids too.
     let mut back = recs.clone();
@@ -149,7 +149,7 @@ fn gaps_count_the_missing_samples_and_the_checks_void_on_them() {
 #[test]
 fn the_allan_deviation_recovers_a_known_white_noise_density_and_a_random_walk_slope() {
     // White rate noise of density N = 0.01 /sqrt(Hz) at 1 kHz: per-sample sd N sqrt(1000). 30 min.
-    let (dt, n_density) = (0.001, 0.01);
+    let (dt, n_density): (f64, f64) = (0.001, 0.01);
     let mut r = Rng::new(17);
     let x: Vec<f64> = (0..1_800_000).map(|_| r.gauss() as f64 * n_density / dt.sqrt()).collect();
     let d = density(&x, dt);
@@ -176,7 +176,7 @@ fn the_still_analysis_converts_units_and_refuses_what_it_should() {
     let mut r = Rng::new(23);
     let mut g = |m: f64, s: f64| m + r.gauss() as f64 * s;
     let recs: Vec<(u16, u64, Vec<f64>)> = (0..300_000u64).map(|k| (0xFFFF, 1000 * k, vec![g(0.5, 0.2), g(-0.5, 0.2), g(0.0, 0.2), g(0.0, 0.002), g(0.0, 0.002), g(1.0, 0.002)])).collect();
-    let log = parse(&encode_fixture(2, &[ff.clone()], &recs), ReadMode::Strict).unwrap();
+    let log = parse(&encode_fixture(2, std::slice::from_ref(&ff), &recs), ReadMode::Strict).unwrap();
     assert_eq!(imu_still(&log, false), Err(Void::Synthetic));
     let s = imu_still(&log, true).unwrap();
     let rad = std::f64::consts::PI / 180.0;
