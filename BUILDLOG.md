@@ -727,3 +727,33 @@ Newest at the bottom. Failures stay in.
 - Wart: I ran a bare `python3 -` (empty stdin, no effect) outside `uv`. This is the second time; rule 14.
 - Found while writing the forecast's tilt-recovery test: at a 1 rad heading, a reset in the body frame still converges
   (cos 1 > 0). The test uses 2.5 rad instead.
+
+## 2026-12-05 (session 20): gyro bias in flight (#53)
+
+- Scott's decision (relayed by murmur-dance-be): session 20 is #53, sim only, pre-registered before any code. Bias
+  levels include 0.01 rad/s, outages go up to 1 s in hover and circle, and E2-sim and E2-sim-out stay as regressions.
+  Registration and forecast at 5a4e4f0.
+- Decided unless Scott objects:
+  - Three body-frame gyro-bias error states are added to session 19's filter (`murmur-core::biaspos`, 11 states). They
+    are fed through the tilt dynamics, with no measurement of their own, and reset into Mahony's bias
+    (`Mahony::add_bias`).
+  - `tiltpos` is unchanged.
+  - The names: E2-sim-bias, `bin/pos_bias`.
+- **E2-sim-bias: PASS in sim.** `bin/pos_bias`, 50db652, clean, 10.5 s. Closed loop, estimated-state sim, every number
+  PLACEHOLDER.
+  - A 1 s outage at 0.01 rad/s costs 20.79 mm in hover and 38.13 mm in the circle. Session 19's filter: 52.70 /
+    62.66 mm.
+  - From 0 to 0.05 rad/s the cost is flat: 20.75-20.95 / 37.72-39.78 mm.
+  - E2-sim's rows hold at 0.61 mm. Throws are 299 / 298 / 293.
+- Finding, not fixed (#55): the bias states cost something at zero bias.
+  - L = 1: 1.44 / 6.33 mm.
+  - L = 2: the circle reaches 121.76 mm, against tilt mode's 86.73 (informational).
+  - Mahony's x-y bias estimate is off by about 1.2 mrad/s at every bias, zero included.
+- Tests: `sim/tests/bias_out.rs` (4). Mutants, 5 forecast, all as forecast: four killed, and the dt³/6 term survives.
+- 3 registered predictions missed:
+  - O2 within 20% (1.2017x);
+  - the x-y bias estimate within 1 mrad/s (1.184-1.271);
+  - tilt mode at 0.005 in the circle (47.02 mm, said 30-40).
+- Wart: I did not forecast that the bias states would cost anything at zero bias, and the registration has no line for
+  it. B1 and B2 test only the biased rows, and O1 / O2 have room for the cost, so this PASS does not say that bias mode
+  is better than tilt mode everywhere.
