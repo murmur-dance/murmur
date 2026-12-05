@@ -209,7 +209,7 @@ impl Live {
                 (m.q(), m.rate(gyro))
             }
         };
-        if k % 10 == 0 {
+        if k.is_multiple_of(10) {
             self.target = self.pos.update(&self.qp.af, self.s.p, self.s.v, q_fb, p_des, V3::ZERO, 0.0, 0.01);
         }
         let limits =
@@ -234,7 +234,7 @@ impl Live {
         plant_step(&self.qp, &mut self.s, &cmd, V3::ZERO, DT);
         self.q_fb = q_fb;
         self.k += 1;
-        if k % 10 == 0 {
+        if k.is_multiple_of(10) {
             Some(Sample { t, p: self.s.p, p_des, tilt: self.s.q.tilt(), sat: self.last_sat })
         } else {
             None
