@@ -687,3 +687,43 @@ Newest at the bottom. Failures stay in.
 - #50 filed: eleven more binaries hard-code their control rows, the same class as #40. Not in scope.
 - Wart: my forecast's third mutant, "the bias direction drawn before the throw's state", is equivalent: the two draws come
   from separate streams. I saw it before the run and drew the state from the bias stream instead.
+
+## 2026-12-05 (session 19): position through a Lighthouse outage (#46)
+
+- Scott's decision (relayed by murmur-dance-be): session 19 is #46, pre-registered before any code, with outages up to
+  at least 1 s in hover, circle and throw, and E2-sim's rows kept as regressions. Registration and forecast at 8059205.
+- Decided unless Scott objects:
+  - A new 8-state filter, `murmur-core::tiltpos`: p, v and a world-frame tilt correction. The sweeps correct all eight,
+    and after each sweep the correction goes into Mahony (`Mahony::rotate_world`).
+  - Mahony's accelerometer is off in flight. It stays on in the hand and in the 2 s throw window.
+  - q_a is 1e-4. Heading stays with the yaw fit, and there are no bias states.
+  - The names: E2-sim-out, `bin/pos_out`.
+- **E2-sim-out: PASS in sim.** `bin/pos_out`, 7f7012b, clean, 7.5 s. Closed loop, estimated-state sim, every number
+  PLACEHOLDER.
+  - E2-sim's L1-L4 hold at 0.61 mm.
+  - A 1 s outage costs 19.31 mm in hover and 31.39 mm in the circle (line 100 mm). E2-sim's filter gets 65.49 mm and
+    2901.96 mm, and in the circle the drone leaves the room.
+  - Throws: 299 / 298 / 293 in every row, both filters and every hand cover up to 2 s. These are E9-sim's counts, so the
+    throw line does not test the estimator (#52).
+- Unregistered diagnostic (490e202; forecast first, at 7ec062b): Mahony's accelerometer off without the tilt correction.
+  - A 1 s outage reaches 90.69 / 89.23 mm with zero bias, and 810.39 / 831.05 mm with 0.01 rad/s.
+  - So the tilt correction does the work, not just turning the accelerometer off.
+  - A gyro bias still costs: 52.70 / 62.66 mm at 0.01 rad/s with the correction (#53).
+- Measured on the way: E2-sim's unexplained fast circle (1.418 m/s against 0.875 by analysis) came from its attitude
+  estimate under-reading the lean. Tilt mode flies the same setpoint at 0.954 m/s.
+- Tests:
+  - `sim/tests/tilt_out.rs` (7) and `sim/tests/tilt_out_bias.rs` (1).
+  - Mutants: 5 forecast. G's sign, the body-frame reset and the backward half step were killed. The lever arm in H
+    survives, as forecast.
+  - The no-reset mutant (M3) survived `tilt_out.rs`, and I had forecast it killed. The bias test kills it.
+- #52 and #53 filed. Result commented on #46.
+- Wart: C5's registered tolerance (the hold moves less than 1e-4 m) was wrong. The 300-step half-sine wind-up sums to
+  v0 (1 - 9.14e-6), so a 3 m/s throw's hold drifts 0.11 mm. Amended before any run, in its own commit with the data
+  (ab0dfb2).
+- Wart: I wrote in the result that, with zero bias, the gyro alone holds the attitude for 20 s. The diagnostic showed
+  13 mrad of drift by 12 s. Corrected in place, with a note.
+- Wart: the registered "|e| at 12 + L" is sampled after that step's returning sweep, so it is not the error at the
+  outage's end. It is left out of the table. E2-sim's S3 "|e| at 13 s" has the same flaw, now noted there.
+- Wart: I ran a bare `python3 -` (empty stdin, no effect) outside `uv`. This is the second time; rule 14.
+- Found while writing the forecast's tilt-recovery test: at a 1 rad heading, a reset in the body frame still converges
+  (cos 1 > 0). The test uses 2.5 rad instead.
