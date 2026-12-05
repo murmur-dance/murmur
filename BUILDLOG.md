@@ -636,3 +636,20 @@ Newest at the bottom. Failures stay in.
   issue existed (it is #46), and 0.04 mm for a 0.03 mm difference.
 - The arc post (weight 9, session 16): murmur-dance/murmur.dance#34, 1,807 prose words, site build green (run
   47467847120). No figure: tables carry the numbers. Unlabelled for publishing, not merged.
+
+## 2026-12-05 (session 17): REF-bench registered, and a Crazyflie SD-log reader (#42)
+
+- Relayed by murmur-dance-be from Scott: after E2, pre-register #42's proxy measurements and write a Crazyflie SD-log
+  reader into murmur-sim. Stacked on session 16's branch (#48), unless Scott objects.
+- Registered first (7b205da), with no hardware yet: REF-imu, REF-lh, REF-place, REF-start, REF-throw on the reference
+  platform. A log is VOID on a bad magic, version or CRC, a missing variable, or more than 0.1% of samples missing.
+  REF-start's motors are run by Scott in person from cfclient, and no code here commands a motor. Every log variable
+  named was checked in crazyflie-firmware's source at 2231bbf.
+- Code: `sim::cflog`, the reader, re-implemented from `usddeck.c` and `cfusdlog.py` (GPL-3.0, nothing copied);
+  `sim::refbench`, the REF-imu analysis; and `bin/cflog`. New `sim/tests/cflog.rs`, 9 tests. 14 mutants, 13 killed, and
+  the survivor was forecast.
+- Bitcraze's decoder read my fixture the same as mine: 460 values, 0 mismatches, CRC f921178a equal to zlib's. The check
+  can fail: one altered value gives 1 mismatch. A real log is still the real test.
+- Wart: commit 4323ce6 does not compile. I chained the commit after clippy with `;`, so it went in on an error.
+- Wart: the fixture encoder saturated an out-of-range i16 silently (-33000 stored as -32768), so a fixture could carry
+  data other than what its test wrote. It now refuses.
