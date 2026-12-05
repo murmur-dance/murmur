@@ -551,3 +551,32 @@ Newest at the bottom. Failures stay in.
   hit circle, a dropped point). Generated at 9afad13, clean. `fig all` now writes 8 figures.
 - Wart: the light/dark check of the post was the figure only (the site's `--viz-*` values substituted, rendered with rsvg).
   A headless-browser screenshot of the built page was refused by the permission system, and I did not work around it.
+
+## 2026-12-04 (session 14): the PLACEHOLDER sensitivity sweep (E9-sim-sens, #34)
+
+- Relayed by murmur-dance-be from Scott: vary each PLACEHOLDER the throw line rests on, alone, and rank them for the bench
+  kit (#34). Stacked on session 13's branch (it needs the gated fit); #36 has since merged as 60d1fa2.
+- Registered first (86c748c): 32 parameters with ranges (my estimates, PLACEHOLDER), margin M, the share F of each range
+  where M < 0, controls C1-C5 and a predicted ranking. Truth varies and the firmware stays nominal.
+- Code: `simulate_split` (plant drives the dynamics, the accelerometer and a thrust clamp; the model drives what the
+  firmware assumes) and an accelerometer bias in all three IMU streams (b78d38d, 71a3ada). New `sim/tests/sensitivity.rs`
+  (4 tests); 10 of 11 mutants killed, the survivor equivalent. Binary `throw_sens` (553313e); a wrong C1 target and a C5
+  leak each VOID it.
+- Result (one run, at a2423a8, clean, 1,020 s): measure first arm latency (breaks at 93 ms), the true sweep noise against
+  the fit's sigma (x 2.6), plant mass against the firmware's (x 1.155 interpolated), accelerometer bias (0.503 m/s^2),
+  photodiode FOV (49.8 deg). The hand model and the flight IMU noise do not move the line in range.
+- Not predicted: sweep noise (the registration named the mechanism and halved its size) and mass. The mass cliff is the
+  position integrator's 0.3 m zone: above about x 1.245 the P error alone exceeds it, so the integrator never starts
+  (analysis after the run; #37). The fit's sigma: #38.
+- Figure `sens-tornado` in a third registry `fig::MORE14`, tested by the new `sim/tests/fig_sens.rs` (11 of 11 mutants).
+  Ranking posted on #34 (comment 7426725168), with four rows for its measurement table.
+- Wart: I restored the mut scratch worktree with `git checkout -q -- .` without looking at what it held, and it discarded
+  an uncommitted change to `lighthouse2.rs` there (rule 10). Scratch only; the committed test is intact, but I can't say
+  what the change was.
+- Wart: session 13's `fig_more.rs` pins `MORE.len() == 1`, the same pin pattern as session 12's `DEFS` pin that forced
+  `MORE` in the first place. A third registry was the only way to add a figure without editing an inherited test. The
+  new test checks names are unique instead of pinning a count.
+- Wart: four claims in my first draft of the result were not taken from a command (rule 3). I checked each against the
+  output and corrected it before the commit.
+- The peer offered to run the light/dark browser checks my session's permissions refused. I declined: work my
+  permissions refused doesn't go to another session. The question goes to Scott.

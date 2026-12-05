@@ -308,6 +308,17 @@ impl Plot {
         );
         self.points.push(Point { series, x, y, title });
     }
+    /// A marker at SVG coordinates (`cx`, `cy`) rather than data coordinates, recording `value` as its y.
+    fn marker_at(&mut self, series: usize, cx: f64, cy: f64, value: f64, title: String) {
+        let _ = writeln!(
+            self.s,
+            "<g><title>{}</title><circle cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"10\" style=\"fill:transparent\"/><circle cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"4\" style=\"fill:{};stroke:{};stroke-width:2\"/></g>",
+            esc(&title),
+            v(SERIES[series - 1]),
+            v(SURFACE)
+        );
+        self.points.push(Point { series, x: cx, y: value, title });
+    }
     /// A line through the points, with a marker on each.
     fn series(&mut self, series: usize, pts: &[(f64, f64, String)]) {
         let xy: Vec<(f64, f64)> = pts.iter().map(|p| (p.0, p.1)).collect();
@@ -419,6 +430,18 @@ pub const MORE: [Def; 1] = [Def {
     build: lh_noise_reach,
 }];
 
+/// Figures added in session 14, whose sim/tests/fig_more.rs pins `MORE` at 1 (sim/tests/fig_sens.rs tests these).
+pub const MORE14: [Def; 1] = [Def {
+    name: "sens-tornado",
+    about: "session 14: E9-sim-sens, the margin over each parameter's plausible range, highest-ranked first",
+    build: sens_tornado,
+}];
+
+/// Every figure the generator knows, in listing order.
+pub fn all_defs() -> impl Iterator<Item = &'static Def> {
+    DEFS.iter().chain(MORE.iter()).chain(MORE14.iter())
+}
+
 /// Build one figure by name, from the compiled-in record.
 pub fn build(name: &str, prov: &Prov) -> Result<Figure, String> {
     build_from(name, prov, RECORD)
@@ -426,7 +449,7 @@ pub fn build(name: &str, prov: &Prov) -> Result<Figure, String> {
 
 /// Build one figure by name from the record text `rec` (a test can hand it an altered copy).
 pub fn build_from(name: &str, prov: &Prov, rec: &str) -> Result<Figure, String> {
-    let d = DEFS.iter().chain(MORE.iter()).find(|d| d.name == name).ok_or_else(|| format!("no figure '{name}' (see --list)"))?;
+    let d = all_defs().find(|d| d.name == name).ok_or_else(|| format!("no figure '{name}' (see --list)"))?;
     (d.build)(prov, rec)
 }
 
@@ -842,6 +865,93 @@ fn lh_noise_reach(prov: &Prov, rec: &str) -> Result<Figure, String> {
         pt.series = s;
         pt.x = m;
         pt.y = y;
+    }
+    Ok(f)
+}
+
+const SENS: &str = "E9-sim-sens result";
+
+/// Session 14: a tornado of the registered margin M over each parameter's plausible range (the lowest and highest M at a
+/// swept value inside it), for the parameters ranked above those that stay within 0.02 of nominal, at most 12. Read from
+/// the result's ranking table and its nominal row.
+/// A row label without the record's longer notes in parentheses ("(fit assumes 5e-4)"); units like "(ms)" stay. The table
+/// keeps the full name.
+fn short(name: &str) -> String {
+    let mut out = String::new();
+    let mut rest = name;
+    while let Some(i) = rest.find(" (") {
+        let Some(j) = rest[i..].find(')') else { break };
+        out.push_str(&rest[..i]);
+        if !rest[i + 2..i + j].contains(' ') {
+            out.push_str(&rest[i..=i + j]);
+        }
+        rest = &rest[i + j + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn sens_tornado(prov: &Prov, rec: &str) -> Result<Figure, String> {
+    let name = "sens-tornado";
+    let m0 = num(&cell(rec, SENS, "nominal", "M")?)?;
+    let mut rows = Vec::new();
+    for rank in 1..=32 {
+        let r = rank.to_string();
+        let lohi = nums(&cell(rec, SENS, &r, "M_plaus / highest in range")?);
+        if lohi.len() != 2 {
+            return Err(format!("record: rank {rank} M range holds {} numbers", lohi.len()));
+        }
+        let f = num(&cell(rec, SENS, &r, "F")?)?;
+        rows.push((rank, cell(rec, SENS, &r, "parameter")?, cell(rec, SENS, &r, "plausible")?, f, lohi[0], lohi[1]));
+    }
+    let shown: Vec<_> = rows.iter().take_while(|r| r.3 > 0.0 || r.4 < m0 - 0.02 || r.5 > m0 + 0.02).take(12).cloned().collect();
+    let d = desc(
+        "E9-sim-sens: the margin M over each parameter's plausible range, highest-ranked first",
+        name,
+        prov,
+        "docs/EXPERIMENTS.md, 'E9-sim-sens result', the ranking table (columns F and 'M_plaus / highest in range') and the nominal row's M",
+        "initial conditions 42, bias direction 7, hand 43, motion 53, pre-release 31 / 37, flight 11 / 13, post-release gyro 71, cover 67, Lighthouse 79 / 83, accelerometer bias direction 89",
+        "IMU- and Lighthouse-model sim (a), estimated-attitude, ideal-position sim (b1); every parameter and plausible range PLACEHOLDER",
+    );
+    let mut p = Plot::new(name, (0.0, 1.0), (0.0, 1.0), "Sim, PLACEHOLDER: the throw line's margin over each parameter's plausible range", &d);
+    let lo_axis = if shown.iter().any(|r| r.4 < -1.0) { -2.0 } else { -1.0 };
+    let (x0, x1) = (300.0, 600.0);
+    let sx = |m: f64| x0 + (m.max(lo_axis) - lo_axis) / (1.0 - lo_axis) * (x1 - x0);
+    let (top, pitch) = (60.0, 22.0);
+    let bottom = top + pitch * shown.len() as f64;
+    for t in [-2.0, -1.0, -0.5, 0.0, 0.5, 1.0].iter().filter(|&&t| t >= lo_axis) {
+        let x = sx(*t);
+        let _ = writeln!(p.s, "<line x1=\"{x:.1}\" x2=\"{x:.1}\" y1=\"{top}\" y2=\"{bottom}\" style=\"stroke:{};stroke-width:1\"/>", v(GRID));
+        let _ = writeln!(p.s, "<text x=\"{x:.1}\" y=\"{:.1}\" text-anchor=\"middle\" style=\"fill:{};font-variant-numeric:tabular-nums\">{t}</text>", bottom + 16.0, v(INK2));
+    }
+    let xz = sx(0.0);
+    let _ = writeln!(p.s, "<line x1=\"{xz:.1}\" x2=\"{xz:.1}\" y1=\"{:.1}\" y2=\"{bottom}\" style=\"stroke:{};stroke-width:1;stroke-dasharray:4 3\"/>", top - 8.0, v(INK2));
+    let _ = writeln!(p.s, "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"end\" style=\"fill:{};font-size:12px\">a line fails (M &lt; 0)</text>", xz - 4.0, top - 12.0, v(INK2));
+    let xn = sx(m0);
+    let _ = writeln!(p.s, "<line x1=\"{xn:.1}\" x2=\"{xn:.1}\" y1=\"{:.1}\" y2=\"{bottom}\" style=\"stroke:{};stroke-width:1\"/>", top - 8.0, v(AXIS));
+    let _ = writeln!(p.s, "<text x=\"{xn:.1}\" y=\"{:.1}\" text-anchor=\"middle\" style=\"fill:{};font-size:12px\">nominal {m0:.2}</text>", top - 12.0, v(INK2));
+    let _ = writeln!(p.s, "<text x=\"{:.1}\" y=\"{:.1}\" style=\"fill:{};font-size:12px\">F</text>", 612.0, top - 12.0, v(INK2));
+    for (i, (rank, pname, plaus, f, lo, hi)) in shown.iter().enumerate() {
+        let y = top + pitch * i as f64 + pitch / 2.0;
+        let _ = writeln!(p.s, "<text x=\"292\" y=\"{:.1}\" text-anchor=\"end\" style=\"fill:{};font-size:12px\">{}</text>", y + 4.0, v(INK), esc(&format!("{rank}. {}, {plaus}", short(pname))));
+        let (a, b) = (sx(*lo), sx(*hi));
+        let _ = writeln!(p.s, "<rect x=\"{a:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"12\" style=\"fill:{};fill-opacity:0.35\"/>", y - 6.0, (b - a).max(1.0), v(SERIES[0]));
+        let clipped = *lo < lo_axis;
+        let _ = writeln!(p.s, "<text x=\"612\" y=\"{:.1}\" style=\"fill:{};font-size:12px;font-variant-numeric:tabular-nums\">{f:.2}{}</text>", y + 4.0, v(INK), if clipped { format!(" (M {lo:.1})") } else { String::new() });
+        p.marker_at(1, a, y, *lo, format!("{pname}: lowest M {lo:.3} over {plaus}{}", if clipped { " (off the axis)" } else { "" }));
+        p.marker_at(1, b, y, *hi, format!("{pname}: highest M {hi:.3} over {plaus}"));
+    }
+    let _ = writeln!(p.s, "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" style=\"fill:{}\">margin M at the swept values inside the plausible range (1: no failures; below 0: a line fails)</text>", 360.0, bottom + 36.0, v(INK2));
+    let _ = writeln!(p.s, "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" style=\"fill:{}\">F: the share of the plausible range where M &lt; 0; ranked by F, then the lowest M</text>", 360.0, bottom + 54.0, v(INK2));
+    let table = md_table(
+        &["rank", "parameter", "plausible", "F", "lowest M", "highest M"],
+        &rows.iter().map(|r| vec![r.0.to_string(), r.1.clone(), r.2.clone(), format!("{:.3}", r.3), format!("{:.3}", r.4), format!("{:.3}", r.5)]).collect::<Vec<_>>(),
+    );
+    let mut f = p.finish(table);
+    // Record the values themselves: x is the rank, y the margin.
+    for (pt, (i, lo_or_hi)) in f.points.iter_mut().zip(shown.iter().flat_map(|r| [(r.0, r.4), (r.0, r.5)])) {
+        pt.x = i as f64;
+        pt.y = lo_or_hi;
     }
     Ok(f)
 }
