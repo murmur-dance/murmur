@@ -757,3 +757,28 @@ Newest at the bottom. Failures stay in.
 - Wart: I did not forecast that the bias states would cost anything at zero bias, and the registration has no line for
   it. B1 and B2 test only the biased rows, and O1 / O2 have room for the cost, so this PASS does not say that bias mode
   is better than tilt mode everywhere.
+
+## 2026-12-05 (session 21): a throw line that a position estimate can fail (#52)
+
+- Scott's decision (relayed by murmur-dance-be): session 21 is #52. Make throw recovery sensitive to the position
+  estimate. Register before any code, with controls in both directions. Keep E9's verdicts. Registration at f21d3cb.
+- Decided unless Scott objects:
+  - Score each throw against the same throw flown on the true position: D = max |p - p_ref| after arming.
+  - The new line needs E9's ok and D under 5 cm in 95% of throws.
+  - A feedback offset (`simulate_out_fb`, controls only) gives errors of known size.
+  - The names: E9-sim-pos, `bin/throw_pos`.
+- **E9-sim-pos: PASS in sim.** `bin/throw_pos`, d47b49a, clean, 48.9 s. Estimated-state sim, every number PLACEHOLDER.
+  - Tilt mode and bias mode pass at 292-298 of 300.
+  - The line fails a constant 6 or 8 cm feedback error (0 of 300). E9's old line passes 8 cm (298 / 296 / 292).
+- It does not separate the filters. E2-sim's old filter passes too, and departs least: D p95 25.97-28.06 mm, against
+  37.49-40.31 for tilt mode and 33.36-35.52 for bias mode.
+- Unregistered diagnostic (719a87d; forecast first, 8268709): most of D comes after 2 s. Tilt mode at E2's q_a (0.01)
+  drops to 27.69-28.34 mm. The gap is consistent with the newer filters' q_a of 1e-4, which E2-sim-out's outages
+  needed (#58, not fixed).
+- Tests: `sim/tests/throw_pos.rs` (2). Mutants: 4, all as forecast.
+- 3 registered predictions missed:
+  - E2 mode failing;
+  - tilt mode's D 10-30 mm;
+  - K2's old-line counts.
+- Wart: I wrote the run's end time into the result before the command that reads it had printed. The guess was
+  21:31:23Z and the file says 21:17:27Z. Fixed before the commit. This is the rule-3 failure I forecast for myself.

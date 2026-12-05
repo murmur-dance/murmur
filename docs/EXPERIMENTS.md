@@ -38,7 +38,7 @@ controller and mixer, not the estimator or the hardware.
 | E9-sim-detect2 | D2: D1's magnitude run plus a gyro check that the motion is torque-free over the run (detector inertia PLACEHOLDER), same sequences as E9-sim-detect; IMU-model sim (a, b) and estimated-attitude, ideal-position sim with heading aligned (c) | as E9-sim-detect | as E9-sim-detect, with D2 | (a) PASS: D2 latency equals D1's in every throw, max 100 ms, none missed; (b) PASS: 0 false triggers in 8,100 no-release and 0 early fires in 14,400 throws (D1 control: 30 + 44); (c) PASS: lowest 296 of 300. Rests on the PLACEHOLDER hand rotating the drone during its 0 g phase; detector Izz off 10% puts up to 328 of 14,400 latencies past 125 ms (`bin/throw_detect2`, e364015); #23, #25 |
 | E9-sim-detect3 | D3: D2 with any precession rate within +-beta of the detector's accepted (an inertia-ratio band, beta PLACEHOLDER), detector Izz x0.8-x1.2, same sequences as E9-sim-detect2; IMU-model sim | (a) latency; (b) false triggers, at each detector Izz scale | (a) every release detected, max latency <= 125 ms in all 48, at each of Izz x0.8, x0.9, x1.0, x1.1, x1.2; (b) zero false triggers in 8,100 no-release and 14,400 throw sequences at each | (a) PASS at all five: latency 100 / 100 / 100 ms, equal to D2's at the true inertia in every throw, D2's 120 + 328 over-budget throws inside 100 ms; (b) PASS at all five: 0 + 0. Outside the band (Izz x0.7 / x1.3) restarts return (72 / 224 over budget). Rests on the PLACEHOLDER hand changing \|w\| (`bin/throw_detect3`, 06a57d1); #25 |
 | E9-sim-lh | Lighthouse yaw fix (PLACEHOLDER two-station model, 4 photodiodes on top, the hand covering some while held) fused into the Mahony estimator, over the session 08 hand range with a level table; IMU- and Lighthouse-model sim (a), estimated-attitude, ideal-position sim (b) | (a) release heading and tilt error p95; (b) throw success, D3-armed and on the timer | (a) heading p95 <= 0.1 rad and tilt p95 <= 0.2 rad in all 48; (b) >= 95% in all 48, D3-armed and at 50 / 100 / 150 ms | run (session 11): (a) PASS, (b) PASS; stress misses at sigma x 4 and rectangle / 3 (both FAIL (a)); #29 |
-| E9-sim-pos | Throw recovery that a position estimate can fail (#52): E2-sim-out's throws with the controller on the estimate, scored against the same throw flown on the true position; estimated-state sim | per throw: E9's ok, and max \|p - p_ref\| from arming to 8 s (p_ref: the same throw, controller on the true position) | >= 95% of 300 throws ok and within 5 cm of p_ref at 50 / 100 / 150 ms, tilt mode and bias mode; E9's lines unchanged | registered (session 21) |
+| E9-sim-pos | Throw recovery that a position estimate can fail (#52): E2-sim-out's throws with the controller on the estimate, scored against the same throw flown on the true position; estimated-state sim | per throw: E9's ok, and max \|p - p_ref\| from arming to 8 s (p_ref: the same throw, controller on the true position) | >= 95% of 300 throws ok and within 5 cm of p_ref at 50 / 100 / 150 ms, tilt mode and bias mode; E9's lines unchanged | PASS in sim: ok_pos 292-298 of 300 for tilt and bias mode; fails a 6-8 cm feedback offset (0 of 300) that E9's line passes; does not separate the filters, as E2-sim's passes too with the lowest D p95 (25.97-28.06 mm against 37.49-40.31 tilt), #58 (`bin/throw_pos`, d47b49a) |
 | E9 | Hand-throw recovery on hardware | success rate, altitude lost (p50/p95), time to hover | set after sim-vs-bench check | not started |
 | E10 | Show timing | clock offset between drones; LED sync error (camera-timed); trajectory tracking error | clock < 1 ms; LED < 1 frame at 60 fps | not started |
 | E11 | Human-reactive latency | dancer motion -> drone motor command latency, p50/p95 | set after first measurement | not started |
@@ -3418,3 +3418,32 @@ it? E9's lines and verdicts are not changed. This adds one.
 - why E2 mode departs less than the newer filters;
 - whether a line can be built in this protocol that separates filters whose errors are a few cm and transient.
   Constant offsets are separated; these filters are not.
+
+## E9-sim-pos diagnostic (session 21; unregistered, written after the result was recorded, 24c72ae)
+
+**Run.** `throw_pos --diag`.
+- sha 719a87d, clean tree. It ended 2026-12-05T21:20:47Z, after 50.0 s.
+- The forecast was committed first, at 8268709.
+- No pass line. Domain as the result.
+- At 719a87d, the registered output is identical to d47b49a's apart from provenance and elapsed time.
+
+**Question.** Why does E2 mode depart less than tilt and bias mode? Rows at L = 0, ok throws only, p95, at
+50 / 100 / 150 ms.
+
+| row | D | D over [arm, arm + 2 s) | D over [arm + 2 s, 8) | max \|e\| over [2, 8) s |
+|---|---|---|---|---|
+| tilt mode | 38.60 / 40.31 / 37.49 mm | 17.56 / 18.08 / 16.86 mm | 37.65 / 38.77 / 37.49 mm | 4.22 / 4.55 / 4.19 mm |
+| bias mode | 34.31 / 35.52 / 33.36 mm | 16.39 / 16.91 / 16.46 mm | 33.86 / 34.65 / 33.36 mm | 4.02 / 4.06 / 3.97 mm |
+| E2 mode | 25.97 / 28.06 / 26.61 mm | 18.56 / 16.61 / 13.40 mm | 25.67 / 26.99 / 26.33 mm | 2.14 / 2.17 / 2.19 mm |
+| tilt mode, q_a 0.01 | 28.30 / 28.34 / 27.69 mm | 19.67 / 17.40 / 14.25 mm | 27.56 / 27.14 / 27.24 mm | 2.35 / 2.41 / 2.42 mm |
+
+**What it says.**
+- In every filter, most of D comes after the first 2 s. Over the first 2 s the filters are alike (13.40-19.67 mm).
+- Over [2, 8) s, tilt and bias mode's estimate error is about twice E2 mode's.
+- With E2 mode's q_a, tilt mode's D drops to within 9% of E2 mode's (1.01-1.09x).
+- So the gap is consistent with the newer filters' q_a of 1e-4. A low q_a trusts dead reckoning more, so a late error
+  decays more slowly.
+- Not shown: why a late estimate error of 2-5 mm moves the true path by 25-40 mm. The window [arm + 2 s, 8) includes
+  the tail of the recovery, where the drone is still 17-29 cm from the setpoint (p95) and moving.
+- Not tested: q_a 0.01 in tilt mode's outage rows. E2-sim-out's A1 row gave 45.76 / 42.21 mm there, against 19.31 /
+  31.39 mm at 1e-4, so q_a trades throws against outages.
