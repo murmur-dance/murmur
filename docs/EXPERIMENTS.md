@@ -2578,6 +2578,8 @@ tracking RMS is the controller lagging a setpoint that carries no velocity, not 
 - S3 (worst over seeds):
   - Hover: max |e| 60.12 mm, all of it at the outage's end; under 1 cm again 0.010 s later.
   - Circle: 880.68 mm at 13 s, max 1180.15 mm after it; under 1 cm again 0.120 s later.
+  - Session 19 note: "|e| at 13 s" is the first trace sample at or after 13 s. That step's sweep has already run, so it
+    is not the error at the outage's end. "Max after it" cannot be told apart from the last sample before that sweep.
 - S4: worst and median agree to 0.03 mm in hover. The error is an offset, not noise.
 
 **Predictions scored.**
