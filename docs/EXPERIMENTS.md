@@ -12,6 +12,7 @@ controller and mixer, not the estimator or the hardware.
 | E2-sim | Lighthouse stack only: IMU + sweep-angle Kalman position estimator, two PLACEHOLDER stations, E1's hover and a 1 m/s circle, controller on the truth (open loop) and on the estimate (closed loop); estimated-state sim | RMS \|p_hat - p\| over [10, 20) s, every one of 20 seeds | E2's: < 3 cm hover, < 5 cm circle; closed-loop hover also E1-sim's < 10 cm | PASS in sim: worst RMS_e 0.95 mm hover, 2.15 mm circle (about 1.4 m/s) open loop; 0.95 / 2.21 mm closed loop, hover track RMS 4.37 mm (`bin/pos_lh`, f09c8b8). One station off fails (42.00 mm hover, #47); a 1 s outage in the circle reaches 1180 mm (#46) |
 | E2-sim-out | Position through a Lighthouse outage (#46): an 8-state filter that also estimates tilt from the sweeps, both stations off for L s in E2-sim's hover and circle, and a throw whose hand covers the receiver for the last L s before release; controller on the estimate; estimated-state sim | max \|p_hat - p\| through the outage and 1 s after; throw success | L <= 1 s: max \|e\| and the truth's departure < 10 cm, E2's line back within 1 s, every seed; throws >= 95% at 50 / 100 / 150 ms; E2-sim's L1-L4 kept | PASS in sim: worst max \|e\| at L = 1 s 19.31 mm hover, 31.39 mm circle, closed loop (E2 mode: 65.49 mm and 2.90 m); throws 299 / 298 / 293 at every L <= 2 s, the same as E2 mode and E9-sim, so the throw line does not separate the estimators; E2-sim's rows 0.61 mm (`bin/pos_out`, 7f7012b) |
 | E2-sim-bias | Gyro bias in flight (#53): E2-sim-out's filter plus three gyro-bias states fed by the tilt correction, gyro bias 0.005-0.02 rad/s, both stations off for up to 1 s in hover and circle; controller on the estimate; estimated-state sim | max \|p_hat - p\| through the outage and 1 s after, every seed | E2-sim-out's lines at every bias; at 0.01 rad/s and 1 s, under 5 cm (session 19's filter: 52.70 / 62.66 mm); E2-sim and E2-sim-out kept | PASS in sim: worst max \|e\| at L = 1 s and b = 0.01 rad/s 20.79 mm hover, 38.13 mm circle (tilt mode 52.70 / 62.66); 20.75-20.95 / 37.72-39.78 mm for b = 0-0.05, but zero bias costs 1.44 / 6.33 mm against tilt mode; x-y bias estimate off by about 1.2 mrad/s at every b; E2-sim's rows 0.61 mm, throws 299 / 298 / 293 (`bin/pos_bias`, 50db652) |
+| E2-sim-qa | The q_a setting (#58): tilt and bias mode at one q_a (3e-4 to 1e-2) or a q_a that is raised from release until the throw is recovered, against E2 mode's throw departure, with E2-sim's, E2-sim-out's, E2-sim-bias's and E9-sim-pos's lines as regressions; estimated-state sim | per candidate and filter: D p95 over ok throws against E2 mode's; the regression lines | D p95 <= 1.10 x E2 mode's at L = 0 and 1 s and each delay, and every regression line | by the registered reading, one q_a serves both in sim: tilt mode at 1e-2 (D p95 27.34-29.17 mm, E2 mode 25.97-28.06; the 1 s hover outage 45.76 mm against 19.31 at 1e-4), bias mode at 3e-3 (26.03-28.16 mm; 37.77 mm); the q_a that changes after release (S) fails, D p95 31.32-73.28 mm; nothing adopted (`bin/pos_qa`, 63788ed) |
 | REF-bench | Reference platform (Crazyflie 2.1 Brushless, Lighthouse V2) proxy measurements: REF-imu, REF-lh, REF-place, REF-start, REF-throw (#42); bench, the reference platform's parts, not murmur's | per measurement, in the registration | comparisons with the sim's PLACEHOLDERs and breaks; predictions registered | registered (session 17); reader and REF-imu analysis written (`bin/cflog`); no hardware yet |
 | E3 | UWB drone-to-drone range error | error vs reference, 0.5-5 m | < 10 cm | not started |
 | E4 | Radio scaling | latency, trajectory-update loss vs N=2,4,8,16 | loss < 1% at N=8 | not started |
@@ -3447,3 +3448,211 @@ it? E9's lines and verdicts are not changed. This adds one.
   the tail of the recovery, where the drone is still 17-29 cm from the setpoint (p95) and moving.
 - Not tested: q_a 0.01 in tilt mode's outage rows. E2-sim-out's A1 row gave 45.76 / 42.21 mm there, against 19.31 /
   31.39 mm at 1e-4, so q_a trades throws against outages.
+
+## E2-sim-qa registration (session 23, #58; committed before any E2-sim-qa code or run)
+
+**Question (#58).** In E9-sim-pos's throws, the newer filters depart further from p_ref than E2 mode:
+- D p95 at L = 0 is 37.49-40.31 mm in tilt mode and 33.36-35.52 mm in bias mode, against 25.97-28.06 mm in E2 mode.
+- Session 21's diagnostic put tilt mode at E2 mode's q_a (0.01) at 27.69-28.34 mm.
+- But q_a 1e-4 is what made the outage rows good. Tilt mode's 1 s outage cost 19.31 / 31.39 mm (hover / circle) at
+  1e-4, and 45.76 / 42.21 mm at 0.01 (E2-sim-out's A1).
+
+Does one q_a, or a q_a that changes after release, bring the newer filters' throw departure down to E2 mode's while
+keeping E2-sim's, E2-sim-out's, E2-sim-bias's and E9-sim-pos's lines?
+
+**Domain.** As in E2-sim-out, E2-sim-bias and E9-sim-pos.
+- Closed loop is estimated-state sim. Open-loop rows, p_ref and the controls fly the position controller on the truth,
+  with the attitude still estimated.
+- IMU-, Lighthouse- and hand-model sim. Every number is PLACEHOLDER, q_a and the schedule's thresholds included.
+
+**Candidates.** Each runs in tilt mode and in bias mode. Nothing else in either filter changes: q_theta, q_b, sigma
+and the start sd are as registered. E2 mode (E2-sim's filter at q_a 0.01) does not change; it is the reference.
+- **One q_a**: 3e-4, 1e-3, 3e-3 and 1e-2 m^2/s^3, everywhere (H, C, before release and in flight). These are
+  half-decade steps from the registered 1e-4 to E2 mode's 0.01.
+- **S, q_a by flight phase**:
+  - 1e-4 in H and C and before release, as registered.
+  - 0.01 from release.
+  - From the end of the throw window (arm + 2 s), at each position-controller update: if |p_hat - p_des| < 0.10 m and
+    |v_hat| < 0.10 m/s, q_a goes back to 1e-4 for the rest of the flight.
+  - Why arm + 2 s: that is where tilt and bias mode stop using Mahony's accelerometer.
+  - Why 0.10 m: E1's hover line. The 0.10 m/s is my choice (PLACEHOLDER).
+  - S uses only onboard quantities. It is a small `murmur-core` type, so the firmware would run the same code.
+- **Base**: 1e-4, the registered value, run as a control (K0).
+- A change of q_a in flight changes only the process noise added from then on. The state and covariance carry over.
+
+**Pass lines.** Per candidate and per filter: a candidate passes for a filter only if every line of that filter does.
+- Tilt mode:
+  - **R1-R4**: E2-sim's L1-L4.
+  - **O1, O2, O3**: E2-sim-out's: H and C at L = 0.25, 0.5 and 1.0; T at L = 0, 0.3, 0.5 and 1.0. p_ref for H and C
+    is the candidate's own no-outage run.
+  - **P1**: E9-sim-pos's, at L = 0 and 1.0.
+  - **N1 (new)**: at L = 0 and L = 1.0 and each delay, D p95 over ok throws <= 1.10 x E2 mode's D p95 at the same delay
+    and L, in the same run.
+- Bias mode: R1-R4; O1-O3 (E2-sim-bias's, zero bias); B1 and B2 (E2-sim-bias's); P2; N1.
+- **Why 1.10.** In session 21 one filter's D p95 spread by 1.065-1.080x across the three delays (bias, tilt and E2
+  mode). 10% is just above that spread.
+  - Chosen knowing the session 21 diagnostic. Tilt mode at 0.01 gave 1.0897 / 1.0100 / 1.0406 x E2 mode's at L = 0.
+  - So N1's outcome for that one cell (tilt, 1e-2, L = 0) is already known: it passes, with 0.27 mm to spare at 50 ms.
+    The other cells are not.
+- Every recorded line and verdict stays as it is. These lines apply to the candidates only.
+
+**Reading, fixed now.**
+- For each filter:
+  - if any one-q_a candidate passes, one q_a serves both. I put the smallest passing value to Scott, because outages
+    favour a low q_a;
+  - else, if S passes, a q_a that changes after release serves both, and one q_a does not;
+  - else neither does, and the result reports the trade.
+- Nothing is adopted in this session. `TiltPosParams::default()` and `BiasPosParams::default()` stay at 1e-4, and the
+  registered binaries set q_a themselves. Adoption is Scott's decision.
+
+**Controls.** If any fails, the run exits 2 and prints no line.
+- **K0**: the new binary reproduces these printed numbers, to the printed 0.01 mm.
+  - Base, tilt mode (E2-sim-out):
+    - RMS_e worst 0.61 mm in R1-R4, and R3's track RMS 4.04 mm;
+    - worst max |e| at L = 1.0, 19.31 mm (H) and 31.39 mm (C), with departures of 22.41 and 35.49 mm;
+    - T: ok 299 / 298 / 293 at every registered L, and |e| at arming p95 13.53 / 14.79 / 16.31 mm at L = 0.
+  - Base, bias mode (E2-sim-bias): worst max |e| at L = 1.0 of 20.75 / 37.72 mm at b = 0, and 20.79 / 38.13 mm at
+    b = 0.01.
+  - D p95 at L = 0 and 50 / 100 / 150 ms (E9-sim-pos): tilt 38.60 / 40.31 / 37.49, bias 34.31 / 35.52 / 33.36 and
+    E2 mode 25.97 / 28.06 / 26.61 mm.
+  - One q_a 1e-2, tilt mode:
+    - worst max |e| at L = 1.0, 45.76 / 42.21 mm (E2-sim-out's A1);
+    - D p95 at L = 0, 28.30 / 28.34 / 27.69 mm (E9-sim-pos diagnostic).
+- **K1**, N1 can fail: base fails N1 in both filters at L = 0, at every delay.
+- **K2**: S's H and C runs are bit-equal to base's, in every row and seed (S acts only in throws). S's closed-loop
+  throws differ from base's in every throw at 100 ms, L = 0.
+- **K3**, S's switch is exercised: at L = 0, in each delay, q_a goes back to 1e-4 before 8 s in at least 1 throw.
+  Otherwise S is one q_a in flight.
+
+**Informational rows (no line).**
+- H and C at L = 2.0, every candidate and filter.
+- At L = 0, every candidate and filter, and E2 mode:
+  - p95 over ok throws of D over [arm, arm + 2 s) and over [arm + 2 s, 8);
+  - p95 over all throws of max |e| and max |v_hat - v| over [arm + 2 s, 8).
+- S: the share of throws that switch back, and the median and p95 switch time.
+
+**Predictions (scored in the result).**
+- K0-K3 hold.
+- Every candidate passes R1-R4, O1-O3 and P1 / P2 in both filters. RMS_e worst under 1.5 mm in R1-R4.
+- Every T cell's ok counts are within 2 of 299 / 298 / 293.
+- Tilt mode, worst max |e| at L = 1.0 (H / C):
+  - 3e-4: 19-24 / 31-35 mm;
+  - 1e-3: 22-29 / 32-37 mm;
+  - 3e-3: 28-37 / 34-40 mm;
+  - 1e-2: K0's 45.76 / 42.21 mm.
+- Bias mode, B2 (under 50 mm at b = 0.01 and L = 1.0): passes at 3e-4, 1e-3 and 3e-3. At 1e-2 it is 47-55 mm in at
+  least one of H and C, and fails (55%).
+- D p95 at L = 0 falls as q_a rises, in both filters.
+- N1:
+  - Tilt mode fails at 3e-4 and 1e-3. At 3e-3 it is within 5% of the line. It passes at 1e-2, L = 1.0 as well.
+  - Bias mode passes from 3e-3 up.
+- S: D p95 within 5% of 1e-2's at each delay, in both filters. N1 passes in both.
+- So the reading I expect: one q_a serves both in each filter, 3e-3 or 1e-2 in tilt mode and 3e-3 in bias mode.
+- Mechanism: at base, max |v_hat - v| over [arm + 2 s, 8) p95 is at least 1.5x E2 mode's, and it falls with q_a, as D
+  does.
+- Runtime under 5 min.
+
+**What this will not show.**
+- Hardware, a real IMU's noise or its accelerometer bias, or what q_a a real airframe needs.
+- Why q_a has this effect, beyond the velocity-error column.
+- An outage in flight after a throw. The throws' only outages are the hand cover and the 0.3 s dropout.
+- Other schedules or thresholds, or a q_a per axis.
+- Whether 10% is the right closeness to E2 mode.
+
+## E2-sim-qa result (session 23; registration above unchanged)
+
+**Run.** `bin/pos_qa`, one run.
+- sha 63788ed, clean tree, rustc 1.99.1, release build.
+- 2026-12-06T20:33:22Z to 20:36:10Z, 167.6 s, exit 0.
+- Order: registration 4cc2241; code fdbaff9 and 42d7a1f; mutant predictions c845fc4; a test added at 63788ed; then
+  this run.
+- Domain as registered: closed loop estimated-state sim; open-loop rows, p_ref and controls fly the position controller
+  on the truth. IMU-, Lighthouse- and hand-model sim, every number PLACEHOLDER.
+
+**Controls.** All held.
+- K0: all 24 printed numbers reproduced, to the printed 0.01 mm. These are E2-sim-out's base rows, E2-sim-bias's,
+  E9-sim-pos's D p95 for all three filters, and tilt mode at 1e-2 (A1 and the session 21 diagnostic).
+- K1: base fails N1 in both filters at every delay.
+- K2: S's H and C rows are bit-equal to base's (48 of 48 rows). S's throws differ from base's in 300 of 300, in both
+  filters.
+- K3: S switched back to 1e-4 in 300 of 300 throws at every delay, in both filters.
+
+**Rows.** H and C are the worst max |e| over [12, 14) at L = 1.0, zero bias. B2 is the same at b = 0.01. D p95 is over
+ok throws, at 50-150 ms.
+
+| filter | candidate | H / C, L = 1.0 | B2 H / C | D p95, L = 0 | D p95, L = 1.0 | lowest ok_pos | verdict |
+|---|---|---|---|---|---|---|---|
+| tilt | base (1e-4) | 19.31 / 31.39 mm | - | 37.49-40.31 mm | 37.69-40.15 mm | 292 | not PASS (N1) |
+| tilt | 3e-4 | 24.29 / 25.50 mm | - | 37.80-40.47 mm | 38.63-39.96 mm | 291 | not PASS (N1) |
+| tilt | 1e-3 | 31.11 / 29.75 mm | - | 36.58-38.23 mm | 36.50-38.19 mm | 292 | not PASS (N1) |
+| tilt | 3e-3 | 39.51 / 37.22 mm | - | 32.31-35.00 mm | 32.03-36.69 mm | 293 | not PASS (N1) |
+| tilt | 1e-2 | 45.76 / 42.21 mm | - | 27.69-28.34 mm | 27.34-29.17 mm | 291 | **PASS** (18 of 18 lines) |
+| tilt | S | 19.31 / 31.39 mm | - | 54.85-73.28 mm | 55.11-71.09 mm | 277 | not PASS (P1, N1) |
+| bias | base (1e-4) | 20.75 / 37.72 mm | 20.79 / 38.13 mm | 33.36-35.52 mm | 33.62-35.68 mm | 292 | not PASS (N1) |
+| bias | 3e-4 | 24.16 / 32.57 mm | 24.19 / 33.17 mm | 32.80-34.97 mm | 32.47-34.31 mm | 292 | not PASS (N1) |
+| bias | 1e-3 | 30.28 / 30.09 mm | 30.30 / 30.44 mm | 30.54-31.94 mm | 30.29-32.64 mm | 292 | not PASS (N1) |
+| bias | 3e-3 | 37.77 / 36.50 mm | 37.70 / 36.94 mm | 26.49-27.47 mm | 26.03-28.16 mm | 293 | **PASS** (38 of 38 lines) |
+| bias | 1e-2 | 56.42 / 41.97 mm | 54.75 / 42.18 mm | 23.17-24.35 mm | 21.67-22.17 mm | 293 | not PASS (B2 H) |
+| bias | S | 20.75 / 37.72 mm | 20.79 / 38.13 mm | 31.32-38.71 mm | 33.67-39.98 mm | 281 | not PASS (P2, N1) |
+| E2 mode | (0.01, the reference) | - | - | 25.97-28.06 mm | 26.47-27.89 mm | 290 | - |
+
+- Every candidate passes R1-R4, O1, O2, O3 and B1 in both filters. The worst RMS_e in R1-R4 is 0.95 mm. Every T cell's
+  E9 ok count is within 2 of 299 / 298 / 293; bias mode's S is the only row off them (296 at 100 ms, 292 at 150 ms).
+- Of the 336 candidate lines, 313 PASS and 23 FAIL. None is VOID.
+- N1's thresholds, 1.10 x E2 mode's D p95: 28.57 / 30.86 / 29.27 mm at L = 0, and 29.11 / 30.68 / 29.90 mm at L = 1.0.
+  Tilt mode at 3e-3 misses by 10-18% (33.59, 35.00, 32.31 mm at L = 0). Bias mode at 1e-2 departs less than E2 mode.
+
+**Informational, at L = 0, p95 at 50 / 100 / 150 ms.**
+- S switches back early: the median is 2.00 s after arming, the first instant the rule allows, in both filters at every
+  delay. The p95 is 4.40-5.44 s in tilt mode and 3.05-4.00 s in bias mode.
+  - Early in the flight S departs the least of any row (D over [arm, arm + 2 s): 8.40-10.92 mm tilt, 7.85-10.42 mm bias).
+  - After the switch it departs the most (over [arm + 2 s, 8): 49.10-73.28 mm tilt, 30.04-37.72 mm bias).
+- The velocity column does not track D.
+  - max |v_hat - v| over [arm + 2 s, 8) is 60.17 / 60.22 / 62.57 mm/s for tilt mode at base, and 57.77 / 60.04 /
+    60.91 for E2 mode (0.92-1.04x across both newer filters).
+  - In tilt mode it goes 60.17-62.57 (base), 50.22-51.83 (1e-3) and 61.04-62.42 mm/s (1e-2), while D falls throughout.
+  - The position error over [arm + 2 s, 8) does fall with q_a in tilt mode: 4.10-4.38 mm at base, 2.35-2.42 at 1e-2.
+
+**E2-sim-qa, by the registered reading:**
+- **Tilt mode: one q_a serves both, and the smallest passing value is 1e-2.** The 1 s outage then costs 45.76 / 42.21 mm,
+  against 19.31 / 31.39 at 1e-4.
+- **Bias mode: one q_a serves both, and the smallest passing value is 3e-3.**
+  - The outage costs 37.77 / 36.50 mm at b = 0 (base: 20.75 / 37.72), and B2 is 37.70 / 36.94 mm (base: 20.79 / 38.13).
+  - 1e-2 fails B2 in hover, at 54.75 mm.
+- S serves neither. Raising q_a from release and dropping it on recovery departs further than never raising it.
+- Nothing is adopted. The defaults stay at 1e-4. Adopting 1e-2 (tilt) or 3e-3 (bias) is Scott's decision.
+
+**What it says.**
+- #58's gap is q_a, in both filters. At the passing values D p95 is within 10% of E2 mode's, or below it. The trade is
+  in the hover outage, which costs 1.8-2.4x as much; the circle's costs 0.97-1.34x.
+- A q_a that changes after release, in this form, is worse than either constant. Not separated: whether the drop itself
+  (a step in the filter's gain while the drone still moves) or the switch rule's timing causes it.
+- Not explained: why q_a moves D. It is not the velocity error's p95, which stays about flat while tilt mode's D falls by 26-30%.
+
+**Predictions scored.**
+- K0-K3 hold: hit.
+- Every candidate passes R1-R4, O1-O3 and P1 / P2: **miss**. S fails P1 (ok_pos down to 277) and P2 (down to 281). R
+  RMS_e under 1.5 mm: hit (0.95).
+- T ok counts within 2 of 299 / 298 / 293: hit.
+- Tilt mode outages at L = 1.0, H / C:
+  - 3e-4, said 19-24 / 31-35: **miss** both (24.29 / 25.50; the circle improved);
+  - 1e-3, said 22-29 / 32-37: **miss** both (31.11 / 29.75);
+  - 3e-3, said 28-37 / 34-40: H **miss** (39.51), C hit (37.22).
+  - The hover cost rises faster than I modelled, and the circle's does not rise until 3e-3.
+- Bias mode B2 passes at 3e-4, 1e-3 and 3e-3: hit. At 1e-2, 47-55 mm and fails (55%): hit (54.75 mm in H).
+- D p95 falls as q_a rises: bias mode hit. Tilt mode **miss** at the first step (3e-4 is 0.16-0.46 mm above base at
+  L = 0), then falls.
+- N1:
+  - tilt fails at 3e-4 and 1e-3: hit. "At 3e-3 within 5% of the line": **miss** (10-18% over). Passes at 1e-2,
+    L = 1.0 too: hit.
+  - bias passes from 3e-3 up: hit.
+- S within 5% of 1e-2 and passing N1: **miss**. It is the worst row, at 1.97-2.59x 1e-2's D in tilt mode.
+- The expected reading (tilt 3e-3 or 1e-2, bias 3e-3): hit, at 1e-2 and 3e-3.
+- Mechanism, the velocity error at least 1.5x E2 mode's and falling with q_a: **miss** on both counts.
+- Runtime under 5 min: hit (167.6 s).
+
+**What this does not show.** Everything the registration lists, and also:
+- why q_a moves D, or why S makes it worse;
+- whether a q_a between 3e-3 and 1e-2 serves tilt mode;
+- any other schedule, such as a gradual return or a later switch;
+- an outage during a throw's recovery at the raised q_a.

@@ -816,3 +816,23 @@ Newest at the bottom. Failures stay in.
   - I predicted the mutants' outcomes but did not write them down first.
   - Also missed: CI did not fail on its first run (forecast 50%), and the sha256 did not match across hosts (50%).
 - PR #61 against main closes nothing. #57 stays open for Scott.
+
+## 2026-12-06 (session 23): the position filters' q_a (#58), E2-sim-qa
+
+- Scott's decision (on #58, relayed by murmur-dance-be): session 23 takes the newer filters' throw departure and the
+  q_a setting. Registered at 4cc2241, before any code:
+  - one q_a of 3e-4 to 1e-2, or S (0.01 from release, back to 1e-4 on recovery);
+  - E2-sim's, E2-sim-out's, E2-sim-bias's and E9-sim-pos's lines as regressions;
+  - a new line N1: D p95 <= 1.10 x E2 mode's.
+- Decided unless Scott objects: the name E2-sim-qa, the candidates, N1's 10%, and no change to the defaults.
+- **Result** (`bin/pos_qa`, 63788ed, clean; estimated-state sim, PLACEHOLDER), with K0-K3 held:
+  - Tilt mode passes at one q_a of 1e-2: D p95 27.34-29.17 mm, against E2 mode's 25.97-28.06. The 1 s hover outage
+    costs 45.76 mm instead of 19.31.
+  - Bias mode passes at 3e-3: D p95 26.03-28.16 mm, with the hover outage at 37.77 mm. 1e-2 fails B2 (54.75 mm).
+  - S fails both filters (D p95 up to 73.28 mm; ok_pos down to 277), so it departs further than never raising q_a.
+    Filed as #63.
+- 8 registered predictions marked missed, among them S, the outage costs at 3e-4 to 3e-3, and the velocity-error mechanism.
+- Warts:
+  - the first mutant pass reused stale builds (a restored file kept an older mtime), so I re-ran it;
+  - M1 as written was not the mutant I described.
+- Nothing adopted. #58 stays open for Scott's decision on the value.
