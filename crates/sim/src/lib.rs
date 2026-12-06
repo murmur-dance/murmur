@@ -17,6 +17,7 @@ use murmur_core::tiltpos::{TiltPosEstimator, TiltPosParams};
 
 pub mod cflog;
 pub mod fig;
+pub mod live;
 pub mod refbench;
 pub mod refrows;
 pub mod provenance;

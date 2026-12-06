@@ -1,0 +1,19 @@
+[package]
+name = "murmur-wasm"
+description = "murmur-sim's live runs (E1-sim hover, an E9-sim throw) behind a hand-written C ABI, for wasm32-unknown-unknown"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# The identity check's blind-check probe: flips one bit of one value in the state row after step 10,000. Never in a
+# published build (crates/wasm/README.md).
+probe = []
+
+[dependencies]
+murmur-sim = { path = "../sim" }
+murmur-core = { path = "../core" }

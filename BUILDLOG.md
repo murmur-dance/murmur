@@ -782,3 +782,37 @@ Newest at the bottom. Failures stay in.
   - K2's old-line counts.
 - Wart: I wrote the run's end time into the result before the command that reads it had printed. The guess was
   21:31:23Z and the file says 21:17:27Z. Fixed before the commit. This is the rule-3 failure I forecast for myself.
+
+## 2026-12-05 (session 22): murmur-sim live runs in WebAssembly (#57)
+
+- Scott's decision (on #57, relayed by murmur-dance-be): murmur-sim's own code runs in the reader's browser as
+  WebAssembly. This first step is a `wasm32-unknown-unknown` build with E1's hover and one E9 throw:
+  - a hand-written C ABI, with no wasm-bindgen and no new dependencies;
+  - a CI identity check against native in both directions;
+  - the `.wasm` as a CI artifact named by commit.
+  It is a tool, so there is no pass line. The tolerance (bit-equal) and the forecast are at 7a3fa94, before any code.
+- Decided unless Scott objects:
+  - a new crate `crates/wasm` (`murmur-wasm`);
+  - `murmur_sim::live::Live`, a copy of `simulate_split`'s loop rather than a refactor, so no registered binary's path
+    changes, with `sim/tests/live.rs` holding it to `simulate` bit for bit;
+  - rustc pinned to 1.99.1 in the new CI job only;
+  - Node with no packages for the wasm side.
+- **Identity check: bit-equal, every state row after every step, in 6 cases.**
+  - Hosts: macOS aarch64 native against wasm in Node v26.14.0, and CI (run 47574066091, Linux x86_64, Node v24.22.3).
+  - Both blind checks see their single row: (b) a rate gain changed for the last step; (c) one flipped bit in a probe
+    build.
+  - CI's Linux-built .wasm also passes against macOS native.
+  - The module has 0 imports. ABI v1 is in `crates/wasm/README.md`; `tests/abi.rs` checks its contract.
+- `Live` against the record:
+  - bit-equal to `simulate` on E1 (3 seeds, both attitude modes), 300 E9 truth throws and 30 estimated throws;
+  - E9 ok counts 299 / 298 / 293 through `Live`, in both modes.
+  - Mutants: 5 of 6 killed. `IDENTITY.hamilton(q)` → `q` is bit-exact and survives.
+- Finding, not fixed (#62): the same commit and toolchain give different .wasm bytes on Linux and macOS (84,207 against
+  84,213 bytes). The crate hashes in the symbol names differ. The same host gives identical bytes from different paths.
+  Pin the CI artifact's sha256.
+- Warts:
+  - `build.sh` passed the remap flags in RUSTFLAGS, which split a checkout path with a space. My reproducibility
+    probe found it; fixed at 5acce8a with CARGO_ENCODED_RUSTFLAGS.
+  - I predicted the mutants' outcomes but did not write them down first.
+  - Also missed: CI did not fail on its first run (forecast 50%), and the sha256 did not match across hosts (50%).
+- PR #61 against main closes nothing. #57 stays open for Scott.
