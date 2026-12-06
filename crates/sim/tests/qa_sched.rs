@@ -3,6 +3,8 @@
 use murmur_core::estimator::{Mahony, MahonyGains, ThrowAccelPolicy};
 use murmur_core::math::{Quat, V3};
 use murmur_core::qasched::QaSchedule;
+use murmur_core::biaspos::BiasPosParams;
+use murmur_core::position::PosEstParams;
 use murmur_core::tiltpos::TiltPosParams;
 use murmur_sim::*;
 
@@ -17,13 +19,22 @@ fn none(_t: f32) -> V3 {
 
 /// A moderate throw, released at (0, 0, 2) m, flown closed loop in tilt mode with the filter built at `qa`.
 fn throw(qa: f32, sched: Option<QaSchedule>) -> (Report, PosTrace, OutTrace) {
+    throw_in(false, qa, sched)
+}
+
+/// The same throw in tilt mode, or in bias mode if `bias`.
+fn throw_in(bias: bool, qa: f32, sched: Option<QaSchedule>) -> (Report, PosTrace, OutTrace) {
     let qp = QuadParams::micro45();
     let q = Quat { w: 0.95, x: 0.2, y: -0.15, z: 0.1 }.normalized();
     let s0 = State { p: V3::new(0.0, 0.0, 2.0), v: V3::new(1.0, 0.5, 0.5), q, w: V3::new(2.0, -1.0, 0.5), thrust: [0.0; 4] };
     let sc = Scenario { duration: 8.0, setpoint: target, yaw: 0.0, disturbance: none, gyro_noise: 0.05, seed: 11 };
     let imu = ImuParams { gyro_bias: V3::ZERO, accel_noise: 0.05, accel_seed: 13 };
     let lh = LhSim { seed: 83, rule: FitRule::Gated, ..LhSim::placeholder() };
-    let est = OutState::tilt(TiltPosParams { sigma: lh.fix.sigma, accel_psd: qa, ..TiltPosParams::default() }, s0.p);
+    let est = if bias {
+        OutState::bias(BiasPosParams { sigma: lh.fix.sigma, accel_psd: qa, ..BiasPosParams::default() }, s0.p)
+    } else {
+        OutState::tilt(TiltPosParams { sigma: lh.fix.sigma, accel_psd: qa, ..TiltPosParams::default() }, s0.p)
+    };
     let run = OutRun { est, fw_stations: lh.stations, feedback: true, fit_start_truth: false, outage: None, throw_mode: true, arm_delay: ARM, dropout: 0.3 };
     let start = Mahony::new(MahonyGains::default(), q);
     let (r, _, pt, ot) = simulate_out_qa(&qp, &sc, s0, imu, ThrowAccelPolicy::default(), start, lh, &run, None, sched);
@@ -85,4 +96,20 @@ fn the_switch_comes_after_the_window_and_only_then_changes_the_flight() {
     let cut = a.trace.iter().position(|s| s.t > ARM + ts).unwrap();
     assert_eq!(ra[..cut], rb[..cut], "identical up to the switch");
     assert_ne!(ra[cut..], rb[cut..], "and different after it");
+}
+
+/// Added after mutant M4 (`set_qa` a no-op in bias mode) survived the tests above (session 23).
+#[test]
+fn set_qa_reaches_every_filter() {
+    let p0 = V3::new(0.0, 0.0, 1.0);
+    for mut e in [OutState::e2(PosEstParams::default(), p0), OutState::tilt(TiltPosParams::default(), p0), OutState::bias(BiasPosParams::default(), p0)] {
+        e.set_qa(0.003);
+        assert_eq!(e.qa(), 0.003, "{e:?}");
+    }
+    let never = QaSchedule { after_arm: 100.0, ..QaSchedule::default() };
+    let (a, pa, _) = throw_in(true, 0.01, None);
+    let (b, pb, _) = throw_in(true, 1e-4, Some(never));
+    assert_eq!(rows(&a, &pa), rows(&b, &pb), "bias mode: never recovered is one q_a from release");
+    let (c, pc, _) = throw_in(true, 1e-4, None);
+    assert_ne!(rows(&b, &pb), rows(&c, &pc), "and differs from the low q_a");
 }
