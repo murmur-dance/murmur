@@ -16,3 +16,4 @@ pub mod mixer;
 pub mod position;
 pub mod biaspos;
 pub mod tiltpos;
+pub mod qasched;

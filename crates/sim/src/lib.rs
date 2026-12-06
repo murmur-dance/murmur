@@ -14,6 +14,7 @@ use murmur_core::mixer::*;
 use murmur_core::position::{PosEstParams, PosEstimator, SweepUpdate};
 use murmur_core::biaspos::{BiasPosEstimator, BiasPosParams};
 use murmur_core::tiltpos::{TiltPosEstimator, TiltPosParams};
+use murmur_core::qasched::{QaPhase, QaSchedule};
 
 pub mod cflog;
 pub mod fig;
@@ -1709,6 +1710,22 @@ impl OutState {
             OutState::Bias(e) => e.v(),
         }
     }
+    /// The white-acceleration process noise q_a in force, m^2/s^3.
+    pub fn qa(&self) -> f32 {
+        match self {
+            OutState::E2(e) | OutState::E2AccelOff(e) => e.g.accel_psd,
+            OutState::Tilt(e) => e.g.accel_psd,
+            OutState::Bias(e) => e.g.accel_psd,
+        }
+    }
+    /// Set q_a from now on (E2-sim-qa, session 23, #58): only the process noise added after this changes.
+    pub fn set_qa(&mut self, q: f32) {
+        match self {
+            OutState::E2(e) | OutState::E2AccelOff(e) => e.g.accel_psd = q,
+            OutState::Tilt(e) => e.g.accel_psd = q,
+            OutState::Bias(e) => e.g.accel_psd = q,
+        }
+    }
     /// Mahony's accelerometer is off outside the throw window (tilt mode, bias mode and the diagnostic).
     pub fn accel_off(&self) -> bool {
         matches!(self, OutState::Tilt(_) | OutState::E2AccelOff(_) | OutState::Bias(_))
@@ -1775,6 +1792,9 @@ pub struct OutTrace {
     pub tilt_err: Vec<f32>,
     pub head_err: Vec<f32>,
     pub bias: Vec<V3>,
+    /// E2-sim-qa (session 23): with a q_a schedule in a throw, the time after arming at which q_a went back to low, s;
+    /// `None` if it did not, or with no schedule.
+    pub qa_switch: Option<f32>,
 }
 
 /// E2-sim-out's flight loop: `simulate_pos` generalized to a throw (`OutRun::throw_mode`) and to the tilt filter. In tilt
@@ -1809,7 +1829,28 @@ pub fn simulate_out_fb(
     r: &OutRun,
     fb_offset: Option<V3>,
 ) -> (Report, EstStats, PosTrace, OutTrace) {
+    simulate_out_qa(qp, sc, s0, imu, policy, start, lh, r, fb_offset, None)
+}
+
+/// `simulate_out_fb` with a q_a schedule (E2-sim-qa's S, session 23, #58; registered in docs/EXPERIMENTS.md, 4cc2241,
+/// before this code). In a throw (`OutRun::throw_mode`), at each position-controller update the filter's q_a is set to
+/// `QaPhase::update`'s value, from release on. Outside throws the schedule does nothing, and the filter keeps the q_a
+/// it was built with. `None` is `simulate_out_fb`.
+#[allow(clippy::too_many_arguments)]
+pub fn simulate_out_qa(
+    qp: &QuadParams,
+    sc: &Scenario,
+    s0: State,
+    imu: ImuParams,
+    policy: ThrowAccelPolicy,
+    start: Mahony,
+    lh: LhSim,
+    r: &OutRun,
+    fb_offset: Option<V3>,
+    sched: Option<QaSchedule>,
+) -> (Report, EstStats, PosTrace, OutTrace) {
     const DT: f32 = 0.001;
+    let mut phase = sched.filter(|_| r.throw_mode).map(QaPhase::new);
     let mut s = s0;
     let mut pos = PositionController::new(PositionGains::default());
     let att = AttitudeController { kq: 15.0, max_rate: 12.0 };
@@ -1878,6 +1919,9 @@ pub fn simulate_out_fb(
         }
         let (q_fb, rate_fb) = (m.q(), m.rate(gyro));
         if k % 10 == 0 {
+            if let Some(ph) = phase.as_mut() {
+                pe.set_qa(ph.update(t - r.arm_delay, pe.p(), pe.v(), p_des));
+            }
             let (p_fb, v_fb) = if r.feedback { (pe.p(), pe.v()) } else { (s.p, s.v) };
             let p_fb = match fb_offset {
                 Some(d) => p_fb + d,
@@ -1917,6 +1961,7 @@ pub fn simulate_out_fb(
     stats.tilt_err_end = vec_angle(m.q().rotate_inv(up), s.q.rotate_inv(up));
     stats.bad_admit_frac = if win_n > 0 { bad_n as f32 / win_n as f32 } else { 0.0 };
     stats.heading_err_end = heading_aligned(&s, m.q()).1;
+    ot.qa_switch = phase.and_then(|ph| ph.recovered_at());
     (Report { trace, killed }, stats, pt, ot)
 }
 
