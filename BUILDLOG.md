@@ -831,7 +831,7 @@ Newest at the bottom. Failures stay in.
   - Bias mode passes at 3e-3: D p95 26.03-28.16 mm, with the hover outage at 37.77 mm. 1e-2 fails B2 (54.75 mm).
   - S fails both filters (D p95 up to 73.28 mm; ok_pos down to 277), so it departs further than never raising q_a.
     Filed as #63.
-- 6 registered predictions missed, among them S, the outage costs at 3e-4 to 3e-3, and the velocity-error mechanism.
+- 8 registered predictions marked missed, among them S, the outage costs at 3e-4 to 3e-3, and the velocity-error mechanism.
 - Warts:
   - the first mutant pass reused stale builds (a restored file kept an older mtime), so I re-ran it;
   - M1 as written was not the mutant I described.
