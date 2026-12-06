@@ -1791,6 +1791,24 @@ pub fn simulate_out(
     lh: LhSim,
     r: &OutRun,
 ) -> (Report, EstStats, PosTrace, OutTrace) {
+    simulate_out_fb(qp, sc, s0, imu, policy, start, lh, r, None)
+}
+
+/// `simulate_out` with a feedback offset (E9-sim-pos, session 21, #52; controls only): the position controller is fed its
+/// position (the estimate, or the truth in open loop) plus `fb_offset`. The estimator, the yaw fit and the trace are not
+/// changed. `None` is `simulate_out`.
+#[allow(clippy::too_many_arguments)]
+pub fn simulate_out_fb(
+    qp: &QuadParams,
+    sc: &Scenario,
+    s0: State,
+    imu: ImuParams,
+    policy: ThrowAccelPolicy,
+    start: Mahony,
+    lh: LhSim,
+    r: &OutRun,
+    fb_offset: Option<V3>,
+) -> (Report, EstStats, PosTrace, OutTrace) {
     const DT: f32 = 0.001;
     let mut s = s0;
     let mut pos = PositionController::new(PositionGains::default());
@@ -1861,6 +1879,10 @@ pub fn simulate_out(
         let (q_fb, rate_fb) = (m.q(), m.rate(gyro));
         if k % 10 == 0 {
             let (p_fb, v_fb) = if r.feedback { (pe.p(), pe.v()) } else { (s.p, s.v) };
+            let p_fb = match fb_offset {
+                Some(d) => p_fb + d,
+                None => p_fb,
+            };
             target = pos.update(&qp.af, p_fb, v_fb, q_fb, p_des, V3::ZERO, sc.yaw, 0.01);
         }
         let limits = if r.throw_mode && t < r.arm_delay + 2.0 { Limits { kill_tilt: 4.0, ..Limits::default() } } else { Limits::default() };
