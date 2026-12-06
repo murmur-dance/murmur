@@ -836,3 +836,15 @@ Newest at the bottom. Failures stay in.
   - the first mutant pass reused stale builds (a restored file kept an older mtime), so I re-ran it;
   - M1 as written was not the mutant I described.
 - Nothing adopted. #58 stays open for Scott's decision on the value.
+
+## 2026-12-06 (session 23, after #64): bias mode's q_a adoption held (#58, #65)
+
+- Scott asked to adopt my recommendation: bias mode at 3e-3, tilt mode at 1e-4. The forecast was committed first, at b34cd08.
+- Probe at b34cd08, in a scratch worktree with one untracked probe file (estimated-state sim, unregistered, one seed).
+  - Moving `BiasPosParams::default()` to 3e-3 fails two inherited `bias_out.rs` tests. One holds bias mode and tilt
+    mode to one q_a (forecast). The other is the still-drone tilt line, at 2.043 mrad against 2e-3 (not forecast, 70% miss).
+  - Same still drone, q_a passed in: tilt error 2.043 / 2.184 mrad at 3e-3, against 0.488 / 0.598 at 1e-4. Bias error
+    0.263 / 0.238 mrad/s, against 0.035 / 0.017. E2-sim-qa's lines did not measure this cost.
+- **Scott: hold at 1e-4.** No code changed, and no inherited test was edited. Filed as #65. The hold is recorded on #58
+  (comment 7465471579).
+- Wart: I recommended 3e-3 without checking the filter at rest, and the inherited tests found it, not me.
