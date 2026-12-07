@@ -4245,6 +4245,8 @@ MISMATCH, VOID or FAILED line. Every parameter is PLACEHOLDER.
 - Reasoned from the code, not run: the flight up to the first such step is unchanged. Inside the window the old loop
   could not Kill (kill_tilt 4.0 > pi) and ignored Land.
 - Not examined: why 146 Land throws keep their count, and why the Kills follow.
+- The per-throw record leaves the registered output alone: the full `throw_sens` at e9ace03, clean, equals 8440ab9's,
+  masked as above.
 
 **Not covered.**
 - The hover-only pos_lh (E2-sim) and pos_bias_lo (E2-sim-bias-lo): not throw binaries and not in the "yes", so not
