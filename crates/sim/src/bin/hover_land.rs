@@ -84,7 +84,48 @@ fn opt(x: Option<f32>) -> String {
     x.map_or("-".into(), |v| format!("{v:.3}"))
 }
 
+
+/// `--diag`: NOT registered, attribution only (forecast 49dd171, written after the recorded result d7ffda1). L3's
+/// position-estimate trace (each 10 ms sample, after that step's prediction) from the first contact to the end.
+fn diag() {
+    println!("DIAGNOSTIC (not registered; attribution of E1-sim-land's L3 miss, no pass line) | {}", provenance::line());
+    println!("{:<9} | {:>7} | {:>9} {:>9} | {:>10} | {:>10} {:>10} | {:>12}", "case", "samples", "z_hat p50", "z_hat max", "vz_hat p50", "vz<=-0.05", "z>0.05", "longest run");
+    let qp = QuadParams::micro45();
+    for c in [Case::Knock, Case::Stale, Case::Battery, Case::Geofence] {
+        let (mut sc, imu, start, lh) = e2_case(e2_hover, E2_INDEX);
+        sc.duration = DURATION;
+        let run = OutRun::scenario(&lh, OutState::tilt(TiltPosParams::default(), e2_start().p + E2_P0_ERR), true, None);
+        let (_, st, pt, _) = simulate_out_faults(&qp, &sc, e2_start(), imu, ThrowAccelPolicy::default(), start, lh, &run, None, None, faults(c));
+        let Some(tc) = st.land.contact_at else {
+            println!("{:<9} | no contact", format!("{c:?}"));
+            continue;
+        };
+        let after: Vec<&PosSample> = pt.samples.iter().filter(|x| x.t >= tc).collect();
+        let med = |mut v: Vec<f32>| {
+            v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            v[v.len() / 2]
+        };
+        let z: Vec<f32> = after.iter().map(|x| x.p_hat.z).collect();
+        let vz: Vec<f32> = after.iter().map(|x| x.v_hat.z).collect();
+        let n = after.len() as f32;
+        let (mut run_n, mut best) = (0usize, 0usize);
+        for x in &after {
+            run_n = if x.p_hat.z <= 0.05 && x.v_hat.z > -0.05 { run_n + 1 } else { 0 };
+            best = best.max(run_n);
+        }
+        println!(
+            "{:<9} | {:>7} | {:>9.4} {:>9.4} | {:>10.4} | {:>10.3} {:>10.3} | {:>10.2} s",
+            format!("{c:?}"), after.len(), med(z.clone()), z.iter().cloned().fold(f32::MIN, f32::max), med(vz.clone()),
+            vz.iter().filter(|v| **v <= -0.05).count() as f32 / n, z.iter().filter(|v| **v > 0.05).count() as f32 / n, best as f32 * 0.01
+        );
+    }
+}
+
 fn main() {
+    if std::env::args().any(|a| a == "--diag") {
+        diag();
+        return;
+    }
     let t_start = std::time::Instant::now();
     println!(
         "E1-sim-land | domain: L1 ideal-state sim; L2 estimated-attitude, ideal-position sim; L3 estimated-state sim (closed \
