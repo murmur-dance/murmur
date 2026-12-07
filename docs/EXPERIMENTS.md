@@ -12,6 +12,7 @@ controller and mixer, not the estimator or the hardware.
 | E2-sim | Lighthouse stack only: IMU + sweep-angle Kalman position estimator, two PLACEHOLDER stations, E1's hover and a 1 m/s circle, controller on the truth (open loop) and on the estimate (closed loop); estimated-state sim | RMS \|p_hat - p\| over [10, 20) s, every one of 20 seeds | E2's: < 3 cm hover, < 5 cm circle; closed-loop hover also E1-sim's < 10 cm | PASS in sim: worst RMS_e 0.95 mm hover, 2.15 mm circle (about 1.4 m/s) open loop; 0.95 / 2.21 mm closed loop, hover track RMS 4.37 mm (`bin/pos_lh`, f09c8b8). One station off fails (42.00 mm hover, #47); a 1 s outage in the circle reaches 1180 mm (#46) |
 | E2-sim-out | Position through a Lighthouse outage (#46): an 8-state filter that also estimates tilt from the sweeps, both stations off for L s in E2-sim's hover and circle, and a throw whose hand covers the receiver for the last L s before release; controller on the estimate; estimated-state sim | max \|p_hat - p\| through the outage and 1 s after; throw success | L <= 1 s: max \|e\| and the truth's departure < 10 cm, E2's line back within 1 s, every seed; throws >= 95% at 50 / 100 / 150 ms; E2-sim's L1-L4 kept | PASS in sim: worst max \|e\| at L = 1 s 19.31 mm hover, 31.39 mm circle, closed loop (E2 mode: 65.49 mm and 2.90 m); throws 299 / 298 / 293 at every L <= 2 s, the same as E2 mode and E9-sim, so the throw line does not separate the estimators; E2-sim's rows 0.61 mm (`bin/pos_out`, 7f7012b) |
 | E2-sim-bias | Gyro bias in flight (#53): E2-sim-out's filter plus three gyro-bias states fed by the tilt correction, gyro bias 0.005-0.02 rad/s, both stations off for up to 1 s in hover and circle; controller on the estimate; estimated-state sim | max \|p_hat - p\| through the outage and 1 s after, every seed | E2-sim-out's lines at every bias; at 0.01 rad/s and 1 s, under 5 cm (session 19's filter: 52.70 / 62.66 mm); E2-sim and E2-sim-out kept | PASS in sim: worst max \|e\| at L = 1 s and b = 0.01 rad/s 20.79 mm hover, 38.13 mm circle (tilt mode 52.70 / 62.66); 20.75-20.95 / 37.72-39.78 mm for b = 0-0.05, but zero bias costs 1.44 / 6.33 mm against tilt mode; x-y bias estimate off by about 1.2 mrad/s at every b; E2-sim's rows 0.61 mm, throws 299 / 298 / 293 (`bin/pos_bias`, 50db652) |
+| E2-sim-bias-lo | Bias mode at small gyro bias (#55): why its x-y bias estimate sits near 1.2 mrad/s at zero bias (IMU noise switched off one source at a time; q_b and start sd as diagnostics), and the gyro bias, 0-0.01 rad/s, above which bias mode beats tilt mode in a 1 s and 2 s outage, hover and circle; estimated-state sim | worst max \|e\| over the outage and 1 s after, per filter and bias; the x-y bias error at 6 / 12 / 20 s | S1: still drone, bias error < 1e-3 rad/s and tilt error < 2e-3 rad after 20 s, every bias-mode parameter set; the two questions by registered reading rules | registered, not run |
 | E2-sim-qa | The q_a setting (#58): tilt and bias mode at one q_a (3e-4 to 1e-2) or a q_a that is raised from release until the throw is recovered, against E2 mode's throw departure, with E2-sim's, E2-sim-out's, E2-sim-bias's and E9-sim-pos's lines as regressions; estimated-state sim | per candidate and filter: D p95 over ok throws against E2 mode's; the regression lines | D p95 <= 1.10 x E2 mode's at L = 0 and 1 s and each delay, and every regression line | by the registered reading, one q_a serves both in sim: tilt mode at 1e-2 (D p95 27.34-29.17 mm, E2 mode 25.97-28.06; the 1 s hover outage 45.76 mm against 19.31 at 1e-4), bias mode at 3e-3 (26.03-28.16 mm; 37.77 mm); the q_a that changes after release (S) fails, D p95 31.32-73.28 mm; nothing adopted (`bin/pos_qa`, 63788ed). Bias mode's 3e-3 is held after a still-drone probe: tilt error 2.04-2.18 mrad against 0.49-0.60 at 1e-4 (#65) |
 | REF-bench | Reference platform (Crazyflie 2.1 Brushless, Lighthouse V2) proxy measurements: REF-imu, REF-lh, REF-place, REF-start, REF-throw (#42); bench, the reference platform's parts, not murmur's | per measurement, in the registration | comparisons with the sim's PLACEHOLDERs and breaks; predictions registered | registered (session 17); reader and REF-imu analysis written (`bin/cflog`); no hardware yet |
 | E3 | UWB drone-to-drone range error | error vs reference, 0.5-5 m | < 10 cm | not started |
@@ -3667,3 +3668,144 @@ q_a passed in, at b34cd08 with one untracked probe file. It found a cost these l
   one q_a.
 
 Scott chose to hold. Both filters stay at 1e-4, and no code changed.
+
+## E2-sim-bias-lo registration (session 24, #55; committed before any E2-sim-bias-lo code or run)
+
+**Question (#55).** Two open questions from E2-sim-bias, and nothing is adopted either way.
+1. **The floor.** Bias mode's x-y bias-estimate error at 12 s is 1.175-1.31 mrad/s in every row, zero bias included
+   (1.244 mrad/s in H and 1.194 in C at b = 0). Why?
+2. **The crossover.** At zero bias, bias mode's 1 s outage costs more than tilt mode's: 20.75 / 37.72 mm against
+   19.31 / 31.39 mm (H / C). At 2 s it is 82.08 / 121.76 against 65.92 / 86.73 mm. From b = 0.005 rad/s up, bias mode
+   is better. Where between 0 and 0.005, or above it at L = 2, does bias mode start to beat tilt mode, in H and C?
+
+Whether bias mode replaces tilt mode is Scott's decision. This experiment informs it.
+
+**Domain.** As in E2-sim-bias:
+- closed loop estimated-state sim;
+- IMU-, Lighthouse- and hand-model sim;
+- every number PLACEHOLDER.
+
+The still-drone line S1 is a hand-made unit case: no gyro or accelerometer noise, sweep noise only.
+
+**What the physics suggests (before any run).**
+- At 12 s the error is the same at b = 0 and at b = 0.05 rad/s. So it is not what is left of the start error: a
+  50 mrad/s start error would still show.
+- The sim's gyro noise is white, sd 0.05 rad/s per 1 ms step. Its PSD is 0.05^2 x 0.001 = 2.5e-6 rad^2/s, PLACEHOLDER.
+  - To the filter, gyro noise and a bias look alike: both turn the attitude estimate.
+  - A filter that starts with a wide bias prior (0.02 rad/s) and sees the tilt well would put the mean tilt rate since
+    the start into its bias estimate.
+  - That mean of white noise over t seconds has sd sqrt(2.5e-6 / t) per axis: 0.46 mrad/s at 12 s.
+  - The worst of 20 seeds of a two-axis norm is about 2.6 sd, so about 1.2 mrad/s. That is the size seen.
+  - This model (H1) says the floor:
+    - falls as 1 / sqrt(t), and is not steady at 12 s (the filter's time constant, sqrt(q_theta / q_b) = 32 s, is
+      longer than the flight so far);
+    - hardly depends on q_b or the start sd at 12 s;
+    - goes away without gyro noise. The accelerometer's white noise, PSD 2.5e-6 (m/s^2)^2/s, confounds the bias far
+      less: it is two integrations further from it.
+- If H1 holds, bias mode at b = 0 behaves in an outage like tilt mode carrying a bias of its own estimate error, so the
+  crossover sits near that error's size.
+  - Tilt mode's L = 1.0 rows fit sqrt(e0^2 + (k b)^2) with k about 4.8 mm per mrad/s in H (4.7-4.9 from the b = 0.005,
+    0.01, 0.02 rows).
+  - That puts H's crossover near 1.6 mrad/s.
+  - In C, k is 5.0-7.0, which puts it near 3-4 mrad/s.
+
+**Rows (bias directions: the i-th draw of Rng(7) for seed i, as E2-sim-bias; 20 seeds; outage [12, 12 + L)).**
+- **G, the crossover grid.**
+  - Tilt mode and bias mode, E2-sim-bias's registered parameters, closed H and C.
+  - L = 1.0 and 2.0.
+  - b = 0, 0.0005, 0.001, 0.0015, 0.002, 0.003, 0.004, 0.005, 0.0075 and 0.01 rad/s.
+  - The metric is E2-sim-bias's: worst max |e| over [12, 13 + L) over 20 seeds. Also printed: how many of the 20 seeds
+    have bias mode's max |e| below tilt mode's.
+- **V, the floor.** b = 0, closed H and C, no outage, L = 1.0 and L = 2.0.
+  - V0: as registered.
+  - V1: gyro noise 0.
+  - V2: accelerometer noise 0.
+  - V3: both 0.
+  - V0-V3 run in both filters. The noise switches set `Scenario::gyro_noise` and `ImuParams::accel_noise`; every draw
+    is still taken, so no other stream shifts.
+  - V4: bias mode with q_b 1e-10, 1/100 of the registered 1e-8.
+  - V5: bias mode with a bias start sd of 0.006 rad/s, about E9-sim-cal's worst residual (0.0056).
+  - V4 and V5 are diagnostics, not candidates. Each also runs b = 0.01, L = 1.0, as B2's row (informational).
+  - Printed per V row, from the no-outage runs:
+    - the x-y bias-estimate error (Mahony's bias after the resets, minus the truth) at 6, 12 and 20 s, worst and RMS
+      over seeds;
+    - the filter's own x-y bias sd, sqrt(P_bx + P_by), at 12 s, as the RMS over seeds;
+    - the zero-bias outage cost at L = 1.0 and 2.0 (bias mode's worst max |e| minus tilt mode's in the same noise
+      variant). For V4 and V5 it is against V0's tilt mode.
+- **S1 rows.** `bias_out.rs`'s still drone, at headings 2.5 and 1.6 rad and 20 s, in bias mode with V0's, V4's and V5's
+  parameters. It is copied into the binary with the parameters passed in. Gyro bias (0.015, -0.01, 0) rad/s, Lighthouse
+  seed 2000.
+
+**Pass line (one).**
+- **S1**: at both headings, the x-y bias-estimate error is under 1e-3 rad/s and the tilt error under 2e-3 rad after 20 s.
+  - These are the inherited test's thresholds (`the_bias_states_find_a_body_frame_gyro_bias_at_two_headings`).
+  - It applies to every bias-mode parameter set run here: V0, V4 and V5.
+  - Why: #65. An at-rest cost that the registered lines did not measure caught a q_a recommendation, so it is a line
+    here.
+
+The two questions are answered by the reading rules below, not by a pass line.
+
+**Reading rules (registered now).**
+- **Crossover**, per scenario and L:
+  - b* is the smallest grid b at which bias mode's worst max |e| is at or below tilt mode's, and stays so at every
+    larger grid b. It is reported as the bracket (previous grid b, b*].
+  - If bias mode wins at no grid b, the answer is "above 0.01".
+  - If the order flips back after a win, the answer is "not single", with every flip printed.
+- **Floor:**
+  - "Gyro noise averaged since the start" (H1) if all three hold:
+    - V1's worst x-y error at 12 s is at most 1/3 of V0's in H and in C;
+    - V2's is within +/-25% of V0's;
+    - V0's worst at 20 s is below its worst at 12 s, in H and C.
+  - "Accelerometer noise" if V2's is at most 1/3 of V0's in H and in C.
+  - "Both combined" if neither alone reaches 1/3 and V3 does.
+  - "Not the IMU's white noise" if V3 is above 1/3.
+- **The zero-bias cost follows the floor** if, with the floor's source switched off, H's cost at L = 2.0 is at most 1/3
+  of V0's.
+- **Recommendation to Scott** (decided unless he objects), on L = 1.0 and 2.0, H and C. The comparison is E9-sim-cal
+  A's residual after calibration: p50 0.0023, p95 0.0044, max 0.0056 rad/s.
+  - If every crossover bracket's top is at or below the p50 (0.0023), I'll recommend bias mode for a calibrated drone.
+  - If any bracket's bottom is at or above the p95 (0.0044), I'll recommend tilt mode.
+  - Otherwise I'll recommend neither and say what would decide it.
+  - That residual is a three-axis norm and only x-y matters here, so the comparison leans towards tilt mode.
+
+**Controls.** If any fails, the run exits 2 and prints no reading.
+- **K0**: G's and V0's rows reproduce E2-sim-bias's printed numbers to the printed digits:
+  - bias / tilt mode at L = 1.0, b = 0: 20.75 / 19.31 mm (H) and 37.72 / 31.39 (C);
+  - b = 0.005: 20.77 / 30.99 and 37.93 / 47.02;
+  - b = 0.01: 20.79 / 52.70 and 38.13 / 62.66;
+  - L = 2.0, b = 0: 82.08 / 65.92 and 121.76 / 86.73;
+  - bias mode's x-y error at 12 s, b = 0: 1.244 (H) and 1.194 mrad/s (C).
+
+  S1 at V0 reproduces #65's printed probe: 0.000035 rad/s / 0.000488 rad at 2.5, and 0.000017 / 0.000598 at 1.6.
+- **K1**: V1, V2 and V3 each differ from V0 in every seed's trace, in H and C, in both filters. V0 run through the
+  variant code path is bit-equal to the unmodified E2 case.
+- **K2**: the printed filter bias sd at the first trace sample is within 1% of sqrt(2) x the start sd: 0.028284 rad/s in
+  V0, 0.008485 in V5. Tilt mode prints none.
+
+**Predictions (scored in the result).**
+- K0-K2 hold. S1 passes for V0 (a control in effect), V4 (85%) and V5 (85%).
+- Floor:
+  - V1 at most 1/3 of V0 in H and C (75%). V2 within +/-25% (70%). So the reading is H1 (65%).
+  - V0's worst at 20 s over 12 s is 0.65-0.90, and at 6 s over 12 s 1.15-1.7, in H and C (55%).
+  - The filter's sd over the actual RMS at 12 s is 1.5-3.0 (55%). The filter's q_theta, 1e-5, is 4x the sim's gyro PSD.
+  - V4 within +/-20% of V0 at 12 s (60%). V5 within +/-10% (60%).
+  - B2's row for V4 and V5: under 50 mm in H and C (80%).
+  - The zero-bias cost follows the floor (60%).
+- Crossover:
+  - H, L = 1.0: (0.001, 0.002] (60%). C, L = 1.0: (0.002, 0.004] (55%).
+  - H, L = 2.0: (0.001, 0.003] (50%). C, L = 2.0: (0.002, 0.005] (45%).
+  - Single in every case (80%).
+  - Bias mode's worst stays within 1 mm of its b = 0 value up to b = 0.01 at L = 1.0 (85%), and within 5 mm at
+    L = 2.0 (60%).
+- Recommendation: "neither" (50%), "bias mode" (35%), "tilt mode" (15%).
+- Runtime under 2 min (70%).
+
+**What this will not show.**
+- Hardware, or a real IMU's noise. The gyro's 0.05 rad/s per step is PLACEHOLDER, and under H1 the floor scales with it.
+- A bias that drifts (temperature, time): every bias here is constant, so q_b's random walk is never exercised.
+- Outages at other times than 12 s. Under H1 the floor falls with flight time, and only 6, 12 and 20 s are printed.
+- Sweep noise as a source (not switched off), accelerometer bias, heading as a state.
+- Throws. No parameter changes, so E9-sim-pos's and E2-sim-qa's rows stand as recorded.
+- The 11-state filter's MCU cost.
+
+**Amendments.** Dated and reasoned, with the old and new text and whether any data was seen. A line is never loosened.
