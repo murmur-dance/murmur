@@ -891,3 +891,48 @@ Newest at the bottom. Failures stay in.
 - Suite, clippy, bare-metal build and guard green at 37bfdd9. The local identity check passes. With the sha masked,
   the .wasm is byte-equal to main's.
 - Miss: I forecast (60%) that the .wasm bytes would change because comment lines move panic locations. They did not.
+
+## 2026-12-07 (session 26): #71, the failsafe's Land and latching (E1-sim-land)
+
+- Scott decided #71 ("I agree with those three", comment 7491030754):
+  - no tilt Land or Kill in the throw window;
+  - Land holds x-y, descends slowly, and cuts the motors at touchdown;
+  - Land and Kill latch.
+  murmur-dance-be relayed the plan: (a) a diagnostic, (b) the core change, (c) a registered hover experiment and a
+  throw check.
+- (a) `bin/failsafe_diag` (forecast a1464b5, run at 388e406): in `refrows`' four throw experiments (255 conditions x
+  300 throws), no Land or Kill step after the window. So the decision cannot move those results.
+- (b) The core change:
+  - `failsafe::evaluate_in` (an explicit window, no reliance on 4.0 > pi), `Latch` and `land::Lander`;
+  - `sim::guard::Guard` in all four flight loops, `Live` included;
+  - fault injection through new `_faults` entry points.
+  E1-sim-land was registered at cfacffe, before any of this code.
+- (c) **E1-sim-land FAIL** (`bin/hover_land`, c72250b, clean):
+  - L1 (truth) and L2 (estimated attitude) pass every line;
+  - L3 (estimated state, closed loop) reaches the floor softly but never declares touchdown, so the motors stay on;
+  - the diagnostic (f2f1dd1): the vertical-speed estimate sits near -0.2 m/s on the floor. The cause I assign is
+    reasoning, not a run: the sim's specific force has no floor reaction. Filed as #74, with options for Scott.
+- Throw check:
+  - C1: the fingerprint of all 76,500 refrows throws is equal before and after (01953e41c338093c);
+  - C2: the inherited suite passes;
+  - C3: `Live` equals `simulate_split_faults` bit for bit, and the identity check passes;
+  - the other throw experiments wait for Scott's answer on re-running registered binaries.
+- Mutants as forecast. M4 needed a new test assertion.
+- Decided unless Scott objects: the name E1-sim-land, the code shape, and Land's PLACEHOLDERs.
+- Warts:
+  - My session 25 scratch worktree left a build script in the shared wasm target dir with its deleted path baked in,
+    so the local .wasm said sha=UNKNOWN. The identity check failed closed on it; build.rs was fixed at fa92a7c.
+  - My own counter test encoded the pre-decision counting and failed by design. It changed in its own commit, f4cab3f.
+  - I stopped the throw re-run's runner instead of its watcher (TaskStop on the wrong task). That killed throw_sens
+    mid-run on both sides, and the last seven binaries were run again from the start.
+  - My diff mask removed "elapsed" lines, but throw_sens and throw_izone print "wall N s". Those two lines showed in
+    the diff, and I classified them by reading.
+- After #73 merged (34e1a11), main was merged into this branch (6e29e47), and the BUILDLOG conflict was resolved by
+  date. Scott's answers, relayed: #74 option 1 then option 2; re-runs yes.
+- Throw re-runs (a labelled regression check; forecast 8440ab9). 19 throw binaries at 62acb49 and at 8440ab9, both
+  clean:
+  - before reproduces the record;
+  - after, 18 are byte-identical. One field moves: E9-sim-sens #11 at 0.08 s, fixes per throw 418 -> 417, where every
+    throw crashes either way.
+  - `throw_sens --diag` (e9ace03; forecast 438cd65): 5,783 throws moved, each with an after-window Land that the old
+    loop ignored. No verdict moves.
