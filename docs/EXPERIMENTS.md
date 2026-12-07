@@ -64,6 +64,10 @@ placeholders").
 2.5:1 thrust-to-weight, 20 ms motor lag, yaw torque coefficient 0.01 m. None measured: all PLACEHOLDER. Replace with
 the weighed airframe, bifilar-pendulum inertia and thrust-stand data before trusting any gain.
 
+The floor (session 27, #74): a rigid point contact at z = 0 that holds z >= 0 and v_z >= 0 in the plant, and from the
+floor commit on also holds the accelerometer's vertical specific force at g when the drone rests on it. There is no
+impact, friction or torque. PLACEHOLDER.
+
 ## E9-sim-est registration (session 01, committed before any E9-sim-est run)
 
 **Question.** E9-sim fed the controller true attitude. In free fall the accelerometer reads about 0, so attitude

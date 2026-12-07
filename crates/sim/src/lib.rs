@@ -200,11 +200,23 @@ pub struct ImuParams {
 
 /// Specific force, what an ideal accelerometer reads, in the body frame: R^T (a_world + g z).
 /// About 0 in free fall; thrust/mass along body z under thrust, whatever the tilt. Uses the motor
-/// thrust at the start of the step. Ground contact force is not modeled (contact is a crash here).
+/// thrust at the start of the step.
+///
+/// The floor (#74 option 1, session 27; registered in docs/EXPERIMENTS.md, "Floor reaction registration", before this
+/// code). On the floor (`s.p.z == 0.0`, `plant_step`'s clamp), when thrust, disturbance and drag give a world vertical
+/// specific force below g, the floor makes up the difference, as the clamp does for the motion. PLACEHOLDER: a rigid
+/// point contact, vertical only. Not modelled: the impulse on the step that reaches the floor, friction, torque.
 pub fn specific_force(qp: &QuadParams, s: &State, dist: V3) -> V3 {
     let f: f32 = s.thrust.iter().sum();
     let ext = dist * (1.0 / qp.af.mass) - s.v * qp.drag;
-    V3::new(0.0, 0.0, f / qp.af.mass) + s.q.rotate_inv(ext)
+    let free = V3::new(0.0, 0.0, f / qp.af.mass) + s.q.rotate_inv(ext);
+    if s.p.z == 0.0 {
+        let up = s.q.rotate(free).z;
+        if up < GRAVITY {
+            return free + s.q.rotate_inv(V3::new(0.0, 0.0, GRAVITY - up));
+        }
+    }
+    free
 }
 
 /// Rotation angle between two attitudes, rad.
