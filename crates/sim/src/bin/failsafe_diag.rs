@@ -82,6 +82,12 @@ struct Row {
     /// Steps, summed over the throws.
     land_after_steps: u64,
     kill_after_steps: u64,
+    /// FNV-1a over every trace sample's bits and the killed flag, throw by throw (E1-sim-land's C1, session 26).
+    fp: u64,
+}
+
+fn fnv(h: u64, x: u32) -> u64 {
+    (h ^ x as u64).wrapping_mul(0x100_0000_01b3)
 }
 
 /// One condition, in `refrows`' draw order: the throw's state, then (estimated rows) the bias direction, then (E9-sim-est3)
@@ -90,7 +96,7 @@ fn run(qp: &QuadParams, g: MahonyGains, pol: ThrowAccelPolicy, e: Exp, d: f32) -
     let mut rng = Rng::new(42);
     let mut brng = Rng::new(BIAS_DIR_SEED);
     let mut arng = Rng::new(AXIS_SEED);
-    let mut row = Row::default();
+    let mut row = Row { fp: 0xcbf2_9ce4_8422_2325, ..Row::default() };
     for _ in 0..N {
         let s0 = throw_state(&mut rng);
         let att = match e {
@@ -110,6 +116,13 @@ fn run(qp: &QuadParams, g: MahonyGains, pol: ThrowAccelPolicy, e: Exp, d: f32) -
             }
         };
         let (r, st) = simulate(qp, &scenario(), s0, d, true, att);
+        for x in &r.trace {
+            for v in [x.t, x.p.x, x.p.y, x.p.z, x.p_des.x, x.p_des.y, x.p_des.z, x.tilt] {
+                row.fp = fnv(row.fp, v.to_bits());
+            }
+            row.fp = fnv(row.fp, x.sat as u32);
+        }
+        row.fp = fnv(row.fp, r.killed as u32);
         let crashed = r.min_z() < 0.05;
         let ok = !crashed && r.rms(6.0, 8.0) < 0.10;
         row.crash += crashed as usize;
@@ -227,7 +240,7 @@ fn main() {
 
     println!("Per condition: throws (of {N}) with a Land / Kill step before arming and armed in the window; throws with a Land or Kill step after the window, by class (ok / unsettled / crash); Land and Kill steps after the window, summed");
     println!("{:<34} {:>5} {:>4} {:>5} | {:>8} {:>8} {:>8} {:>8} | {:>14} | {:>10} {:>10}", "condition", "delay", "ok", "crash", "Land pre", "Land win", "Kill pre", "Kill win", "after o/u/c", "Land steps", "Kill steps");
-    let mut tot = Row::default();
+    let mut tot = Row { fp: 0xcbf2_9ce4_8422_2325, ..Row::default() };
     let mut moved: Vec<String> = Vec::new();
     for (r, &(e, i)) in rows.iter().zip(&jobs) {
         println!(
@@ -246,6 +259,7 @@ fn main() {
             tot.after[c] += r.after[c];
         }
         tot.land_after_steps += r.land_after_steps;
+        tot.fp = fnv(fnv(tot.fp, r.fp as u32), (r.fp >> 32) as u32);
         tot.kill_after_steps += r.kill_after_steps;
     }
     println!(
@@ -253,5 +267,6 @@ fn main() {
         jobs.len(), tot.land_pre, tot.land_win, tot.kill_pre, tot.kill_win, tot.after[0], tot.after[1], tot.after[2], tot.land_after_steps, tot.kill_after_steps
     );
     println!("ok throws with a Land or Kill step after the window (their ok count is what the decision could move): {}", if moved.is_empty() { "none".to_string() } else { moved.join("; ") });
+    println!("fingerprint of every trace, all {} conditions in order: {:016x}", jobs.len(), tot.fp);
     println!("elapsed {:.1} s", t0.elapsed().as_secs_f32());
 }
