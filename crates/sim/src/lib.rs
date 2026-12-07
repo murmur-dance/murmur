@@ -292,6 +292,40 @@ pub struct EstStats {
     pub heading_err_end: f32,
     /// Lighthouse fixes accepted in flight (`Attitude::EstimatedFromStateLh`).
     pub lh_fixes: u32,
+    /// What the failsafe returned, counted (#71's diagnostic, session 26). Counting changes nothing that flies.
+    pub failsafe: FailsafeCount,
+}
+
+/// The steps on which `failsafe::evaluate` returned Land or Kill (#71's diagnostic, session 26), by phase. The throw
+/// window is throw mode and t < arming + 2 s. The loops count; they do not act on the count.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FailsafeCount {
+    /// Before arming (motors off).
+    pub land_pre: u32,
+    pub kill_pre: u32,
+    /// Armed, inside the throw window.
+    pub land_win: u32,
+    pub kill_win: u32,
+    /// Armed, after the throw window, or any armed step outside throw mode.
+    pub land_after: u32,
+    pub kill_after: u32,
+}
+
+impl FailsafeCount {
+    pub fn add(&mut self, action: Action, t: f32, arm_delay: f32, throw_mode: bool) {
+        let (land, kill) = if t < arm_delay {
+            (&mut self.land_pre, &mut self.kill_pre)
+        } else if throw_mode && t < arm_delay + 2.0 {
+            (&mut self.land_win, &mut self.kill_win)
+        } else {
+            (&mut self.land_after, &mut self.kill_after)
+        };
+        match action {
+            Action::Land => *land += 1,
+            Action::Kill => *kill += 1,
+            Action::Continue => {}
+        }
+    }
 }
 
 /// The simulation loop shared by every scenario. With `Attitude::Truth` it is the E9-sim loop: the
@@ -434,6 +468,7 @@ pub fn simulate_split(
             &limits,
             &Inputs { tilt: q_fb.tilt(), setpoint_age: 0.0, kill_switch: false, battery_low: false, outside_geofence: false },
         );
+        stats.failsafe.add(action, t, arm_delay, throw_mode);
         let cmd = if t < arm_delay {
             [0.0; 4]
         } else if action == Action::Kill {
@@ -1605,6 +1640,7 @@ pub fn simulate_pos(
             &Limits::default(),
             &Inputs { tilt: q_fb.tilt(), setpoint_age: 0.0, kill_switch: false, battery_low: false, outside_geofence: false },
         );
+        stats.failsafe.add(action, t, 0.0, false);
         let cmd = if action == Action::Kill {
             killed = true;
             [0.0; 4]
@@ -1947,6 +1983,7 @@ pub fn simulate_out_qa(
             &limits,
             &Inputs { tilt: q_fb.tilt(), setpoint_age: 0.0, kill_switch: false, battery_low: false, outside_geofence: false },
         );
+        stats.failsafe.add(action, t, r.arm_delay, r.throw_mode);
         let cmd = if t < r.arm_delay {
             [0.0; 4]
         } else if action == Action::Kill {

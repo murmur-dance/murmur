@@ -6,7 +6,7 @@
 //! Lighthouse, with the attitude from the truth (E1-sim, E9-sim) or from the onboard estimator with the throw policy
 //! (E9-sim-est2, b = 0). `sim/tests/live.rs` holds it to `simulate` bit for bit, and to E9-sim's and E9-sim-est2's
 //! printed counts. Gains and the setpoint can change between steps; nothing else can.
-use crate::{plant_step, specific_force, ImuParams, QuadParams, Rng, Sample, State};
+use crate::{plant_step, specific_force, FailsafeCount, ImuParams, QuadParams, Rng, Sample, State};
 use murmur_core::control::{AttitudeController, AttitudeTarget, PositionController, PositionGains, RateController, GRAVITY};
 use murmur_core::estimator::{Mahony, MahonyGains, ThrowAccelPolicy};
 use murmur_core::failsafe::{evaluate, Action, Inputs, Limits};
@@ -106,6 +106,7 @@ pub struct Live {
     arm_delay: f32,
     last_sat: bool,
     killed: bool,
+    fs: FailsafeCount,
     q_fb: Quat,
     k: u64,
 }
@@ -150,6 +151,7 @@ impl Live {
             arm_delay,
             last_sat: false,
             killed: false,
+            fs: FailsafeCount::default(),
             k: 0,
         }
     }
@@ -191,6 +193,10 @@ impl Live {
     pub fn killed(&self) -> bool {
         self.killed
     }
+    /// What the failsafe returned so far, counted as `simulate_split` counts it (#71's diagnostic, session 26).
+    pub fn failsafe(&self) -> FailsafeCount {
+        self.fs
+    }
 
     /// One 1 ms step, as one pass of `simulate_split`'s loop. Returns `simulate`'s trace sample on every 10th step.
     pub fn step(&mut self) -> Option<Sample> {
@@ -218,6 +224,7 @@ impl Live {
             &limits,
             &Inputs { tilt: q_fb.tilt(), setpoint_age: 0.0, kill_switch: false, battery_low: false, outside_geofence: false },
         );
+        self.fs.add(action, t, self.arm_delay, self.throw_mode);
         let cmd = if t < self.arm_delay {
             [0.0; 4]
         } else if action == Action::Kill {
