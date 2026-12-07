@@ -923,3 +923,16 @@ Newest at the bottom. Failures stay in.
   - My session 25 scratch worktree left a build script in the shared wasm target dir with its deleted path baked in,
     so the local .wasm said sha=UNKNOWN. The identity check failed closed on it; build.rs was fixed at fa92a7c.
   - My own counter test encoded the pre-decision counting and failed by design. It changed in its own commit, f4cab3f.
+  - I stopped the throw re-run's runner instead of its watcher (TaskStop on the wrong task). That killed throw_sens
+    mid-run on both sides, and the last seven binaries were run again from the start.
+  - My diff mask removed "elapsed" lines, but throw_sens and throw_izone print "wall N s". Those two lines showed in
+    the diff, and I classified them by reading.
+- After #73 merged (34e1a11), main was merged into this branch (6e29e47), and the BUILDLOG conflict was resolved by
+  date. Scott's answers, relayed: #74 option 1 then option 2; re-runs yes.
+- Throw re-runs (a labelled regression check; forecast 8440ab9). 19 throw binaries at 62acb49 and at 8440ab9, both
+  clean:
+  - before reproduces the record;
+  - after, 18 are byte-identical. One field moves: E9-sim-sens #11 at 0.08 s, fixes per throw 418 -> 417, where every
+    throw crashes either way.
+  - `throw_sens --diag` (e9ace03; forecast 438cd65): 5,783 throws moved, each with an after-window Land that the old
+    loop ignored. No verdict moves.

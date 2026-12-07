@@ -16,7 +16,7 @@ placeholders").
 | # | Question | Metric | Pass line | Status |
 |---|---|---|---|---|
 | E1-sim | Controller + mixer hover in sim | hover RMS, last 10 s, gyro noise 0.05 rad/s | < 10 cm | PASS: 0.2 mm (ideal state, `tests/acceptance.rs`) |
-| E1-sim-land | The failsafe's Land (#71): with Scott's decision in murmur-core (no tilt Land or Kill in the throw window; Land holds x-y and descends; Land and Kill latch), does each Land trigger in a hover (a knock, a stale setpoint, a low battery, the geofence) end in a soft touchdown in each flight loop, and does any registered throw result move? Ideal-state, estimated-attitude and estimated-state sim | per row: Land latched, touchdown, speed, tilt and x-y offset at first contact, motors off after; the throw fingerprint | P1-P6 in all 12 trigger rows, P7 in the 3 controls; C1-C3 | FAIL in sim: L1 and L2 PASS (8 trigger rows, contact at 0.297-0.310 m/s); L3 (estimated-state, closed loop) reaches the floor softly but never declares touchdown (P2, P6 FAIL in all 4); P7 PASS; C1-C3 held (`bin/hover_land`, c72250b) |
+| E1-sim-land | The failsafe's Land (#71): with Scott's decision in murmur-core (no tilt Land or Kill in the throw window; Land holds x-y and descends; Land and Kill latch), does each Land trigger in a hover (a knock, a stale setpoint, a low battery, the geofence) end in a soft touchdown in each flight loop, and does any registered throw result move? Ideal-state, estimated-attitude and estimated-state sim | per row: Land latched, touchdown, speed, tilt and x-y offset at first contact, motors off after; the throw fingerprint | P1-P6 in all 12 trigger rows, P7 in the 3 controls; C1-C3 | FAIL in sim: L1 and L2 PASS (8 trigger rows, contact at 0.297-0.310 m/s); L3 (estimated-state, closed loop) reaches the floor softly but never declares touchdown (P2, P6 FAIL in all 4); P7 PASS; C1-C3 held (`bin/hover_land`, c72250b); throw re-runs: 18 of 19 binaries unchanged, one non-line field moves (E9-sim-sens #11 at 0.08 s, fixes per throw 418 -> 417; see "Throw re-runs") |
 | E1 | Clean-room FC hovers under optical flow + ToF | hover RMS over 60 s | < 10 cm | not started |
 | E2 | Localization accuracy per stack | RMS vs ground truth | fused < 3 cm static, < 5 cm moving | not started |
 | E2-sim | Lighthouse stack only: IMU + sweep-angle Kalman position estimator, two PLACEHOLDER stations, E1's hover and a 1 m/s circle, controller on the truth (open loop) and on the estimate (closed loop); estimated-state sim | RMS \|p_hat - p\| over [10, 20) s, every one of 20 seeds | E2's: < 3 cm hover, < 5 cm circle; closed-loop hover also E1-sim's < 10 cm | PASS in sim: worst RMS_e 0.95 mm hover, 2.15 mm circle (about 1.4 m/s) open loop; 0.95 / 2.21 mm closed loop, hover track RMS 4.37 mm (`bin/pos_lh`, f09c8b8). One station off fails (42.00 mm hover, #47); a 1 s outage in the circle reaches 1180 mm (#46) |
@@ -4133,6 +4133,7 @@ estimated-state sim (closed loop). Every parameter is PLACEHOLDER.
     changed with the decision (f4cab3f).
   - C3 held. `tests/land.rs`; identity check PASS at 13cc110.
   - The other registered throw experiments are not checked yet (the question is with Scott).
+    Later in session 26, after his "yes": see "Throw re-runs" below.
 
 ## E1-sim-land diagnostic forecast (session 26; unregistered, written after the recorded result, d7ffda1)
 
@@ -4186,3 +4187,68 @@ What is shown and what is not:
 - M4, no motor cut at touchdown: killed by P6 (10,989-11,489 non-zero commands after touchdown in L1 and L2). No test
   killed it, so `sim/tests/land.rs` gained the assertion (2152c39), and that kills it.
 - M5, Kill lets go: survives the rows, which never Kill. `core/tests/failsafe_land.rs` kills it.
+
+## Throw re-runs (session 26, #71; a labelled regression check: no new result, no pass line chosen)
+
+**Why.** Scott's "yes" on #71 (relayed by murmur-dance-be): the registered throw binaries may be re-run as a regression
+check of the #71 change (E1-sim-land's throw check). The rules are: before the change, at the counter commit, the
+output must reproduce the record. After it, every row that moves is reported with its throws and the reason. The rows
+recorded above keep their values.
+
+**Run.** 19 binaries, `--release`, rustc 1.99.1, each side in its own scratch worktree and target dir:
+- before: 62acb49 (the counter, counts only), clean;
+- after: 8440ab9, clean, the same code as #75's head after the merge of main (6e29e47).
+
+The binaries are throw, throw_est, throw_est2, throw_est3, throw_heading, hand_throw, held_trigger, throw_detect,
+throw_detect2, throw_detect3, throw_lh, throw_lh2, throw_sens, throw_izone, gyro_cal, throw_pos, pos_out, pos_bias
+and pos_qa, with the seeds, parameters and domains in their own records. All 38 runs exit 0, and no output has a
+MISMATCH, VOID or FAILED line. Every parameter is PLACEHOLDER.
+
+**Before against the record.**
+- Every decimal in each experiment's table status appears in its output, checked by script. The misses are format
+  only:
+  - 0.5 printed for 0.50;
+  - counts of 300 for percentages, e.g. 299 / 298 / 293 = 99.7 / 99.3 / 97.7%;
+  - E9-sim-trigger's 32 main conditions give 36-72 of 300 at 150 ms = 12.0-24.0%;
+  - 2901.96 mm for 2.90 m;
+  - differences of printed numbers (E2-sim-bias's 1.44 / 6.33 mm);
+  - E2-sim-qa's 0.49-0.60, which come from a separate probe (#65).
+- The registered verdict lines match the record where the status has no decimal (detect 2-3, lh 1-2, izone L1 FAIL
+  at B 279, L2 PASS).
+- All 131 of E9-sim-sens's recorded rows are in the output exactly, except that the record rounds two x values
+  (1/6 and 1/3).
+
+**After against before.**
+- A byte diff of the whole output, with only these masked: the provenance fields (sha, tree, binary path) and the
+  wall-clock lines. A planted one-digit change registers.
+- 18 binaries are identical.
+- One field of one row moves.
+
+**The moved row.** E9-sim-sens, #11 plant motor time constant at 0.08 s, outside the plausible range 0.01-0.05.
+- Every throw there crashes, before and after (0 / 14,400).
+- The mean in-flight Lighthouse fixes per throw goes from 418 to 417.
+- H, T, B, ok / crash, refused / early / missed, M and "(a) = nominal" do not move, and neither does any verdict.
+
+**Diagnostic** (unregistered; `bin/throw_sens --diag`, e9ace03; forecast 438cd65): the row, throw by throw.
+- Runs:
+  - 62acb49 with e9ace03's throw_sens.rs, which is otherwise the same file (tree dirty);
+  - e9ace03, clean.
+- Controls held: each side's sums reproduce its printed row (6,023,517 and 6,011,369 fixes; 418.2998 and 417.4562 per
+  throw; 0 / 14,400).
+- 5,783 of the 14,400 throws moved (115-127 per condition). No throw's crash flag moved.
+- Each moved throw had a Land step after the window at 62acb49, which that loop ignored. 146 others had one and did
+  not move. No throw at 62acb49 has a Kill step after the window.
+- At e9ace03 the same 5,929 throws have a Land step after the window. 5,873 of them also have a Kill step after it,
+  and no other throw has one.
+- The reason: Land is now acted on and latched, so the Lander replaces the setpoint after the window. The flight after
+  that point differs, and so does the count of Lighthouse fixes.
+- Reasoned from the code, not run: the flight up to the first such step is unchanged. Inside the window the old loop
+  could not Kill (kill_tilt 4.0 > pi) and ignored Land.
+- Not examined: why 146 Land throws keep their count, and why the Kills follow.
+
+**Not covered.**
+- The hover-only pos_lh (E2-sim) and pos_bias_lo (E2-sim-bias-lo): not throw binaries and not in the "yes", so not
+  re-run.
+- The before check compares the headline numbers and verdicts, plus E9-sim-sens's full table, not every number in
+  every section.
+- `Live` and the wasm are covered by C3 and the identity check, not here.
