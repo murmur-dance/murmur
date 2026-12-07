@@ -59,6 +59,9 @@ fn live_lands_as_simulate_lands() {
             let (log, killed) = both(a, f);
             // The probe can fail: the path was taken.
             assert!(log.land_at.is_some() && log.touchdown_at.is_some() && !killed, "{a:?} {f:?}: {log:?}");
+            // Added after mutant M4 (no motor cut at touchdown) survived this file (session 26): it was killed only by
+            // the registered rows' P6, which CI does not run.
+            assert_eq!(log.cmd_after_touchdown, 0, "{a:?} {f:?}: motor commands after touchdown");
         }
     }
 }
