@@ -4124,3 +4124,23 @@ estimated-state sim (closed loop). Every parameter is PLACEHOLDER.
     changed with the decision (f4cab3f).
   - C3 held. `tests/land.rs`; identity check PASS at 13cc110.
   - The other registered throw experiments are not checked yet (the question is with Scott).
+
+## E1-sim-land diagnostic forecast (session 26; unregistered, written after the recorded result, d7ffda1)
+
+Why L3 never declares touchdown. `bin/hover_land --diag` will read L3's position-estimate trace (every 10 ms) from the
+first contact to the end. For each trigger row it prints:
+- the median and largest fed-back z (the estimate);
+- the median fed-back vertical speed;
+- the share of samples with vertical speed at most -0.05 m/s, and with z above 0.05 m;
+- the longest run that meets the touchdown rule's two conditions.
+
+Hypotheses:
+- H1: the sim models no ground reaction in the specific force (`specific_force`, "Ground contact force is not
+  modeled"). After contact the accelerometer reads only the thrust, below 1 g while the Lander presses down. The
+  filter then predicts a fall that the sweeps keep undoing, so the fed-back vertical speed sits below -0.05 m/s. If
+  so, the median vertical speed is below -0.05 m/s and z stays at most 0.05 m in most samples: 60%.
+- H2: the estimate's z sits above 0.05 m in most samples: 15%.
+- H3: the median vertical speed is within +/-0.05 m/s, but noise keeps the longest run under 0.2 s: 25%.
+
+What this cannot show: what a real accelerometer on the floor reads. It does see the floor's push, and the sim does
+not model that.
