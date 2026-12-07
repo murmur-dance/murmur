@@ -135,6 +135,15 @@ struct Hc {
     b: f32,
     /// K1: the unmodified E2 case (no noise switch applied).
     plain: bool,
+    /// The diagnostic (unregistered, after the result, b8f9959): no sweep noise (`LhSim::sigma` 0).
+    sweep_off: bool,
+    /// The diagnostic: the position estimate starts at the truth, not `E2_P0_ERR` off.
+    p0_truth: bool,
+}
+
+/// A registered row (the diagnostic's switches off).
+fn hc(s: Scen, mode: Mode, v: Var, l: Option<f32>, b: f32, plain: bool) -> Hc {
+    Hc { s, mode, v, l, b, plain, sweep_off: false, p0_truth: false }
 }
 
 struct One {
@@ -155,7 +164,10 @@ fn idx_at(pt: &PosTrace, t: f32) -> usize {
 
 fn run_hc(c: Hc, i: u64, dir: V3) -> One {
     let qp = QuadParams::micro45();
-    let (mut sc, mut imu, start, lh) = e2_case(setpoint(c.s), i);
+    let (mut sc, mut imu, start, mut lh) = e2_case(setpoint(c.s), i);
+    if c.sweep_off {
+        lh.sigma = 0.0;
+    }
     if !c.plain {
         sc.gyro_noise = if matches!(c.v, Var::V1 | Var::V3) { 0.0 } else { NOISE };
         imu.accel_noise = if matches!(c.v, Var::V2 | Var::V3) { 0.0 } else { NOISE };
@@ -163,7 +175,8 @@ fn run_hc(c: Hc, i: u64, dir: V3) -> One {
     if c.b != 0.0 {
         imu.gyro_bias = dir * c.b;
     }
-    let est = est_for(c.mode, c.v, lh.fix.sigma, e2_start().p + E2_P0_ERR);
+    let p0 = if c.p0_truth { e2_start().p } else { e2_start().p + E2_P0_ERR };
+    let est = est_for(c.mode, c.v, lh.fix.sigma, p0);
     let outage = c.l.map(|l| (T_OUT, T_OUT + l));
     let run = OutRun::scenario(&lh, est, true, outage);
     let (r, _, pt, ot) = simulate_out(&qp, &sc, e2_start(), imu, ThrowAccelPolicy::default(), start, lh, &run);
@@ -333,6 +346,11 @@ fn main() {
         SEEDS - 1
     );
 
+    if std::env::args().any(|a| a == "--diag") {
+        diag();
+        return;
+    }
+
     // Jobs.
     let mut jobs: Vec<Hc> = Vec::new();
     let mut add = |c: Hc| {
@@ -344,29 +362,29 @@ fn main() {
         for mode in [Mode::Tilt, Mode::Bias] {
             for l in LS {
                 for b in BS {
-                    add(Hc { s, mode, v: Var::V0, l: Some(l), b, plain: false });
+                    add(hc(s, mode, Var::V0, Some(l), b, false));
                 }
             }
             for v in NOISE_VARS {
-                add(Hc { s, mode, v, l: None, b: 0.0, plain: false });
+                add(hc(s, mode, v, None, 0.0, false));
                 for l in LS {
-                    add(Hc { s, mode, v, l: Some(l), b: 0.0, plain: false });
+                    add(hc(s, mode, v, Some(l), 0.0, false));
                 }
             }
-            add(Hc { s, mode, v: Var::V0, l: None, b: 0.0, plain: true });
+            add(hc(s, mode, Var::V0, None, 0.0, true));
         }
         for v in FILTER_VARS {
-            add(Hc { s, mode: Mode::Bias, v, l: None, b: 0.0, plain: false });
+            add(hc(s, Mode::Bias, v, None, 0.0, false));
             for l in LS {
-                add(Hc { s, mode: Mode::Bias, v, l: Some(l), b: 0.0, plain: false });
+                add(hc(s, Mode::Bias, v, Some(l), 0.0, false));
             }
-            add(Hc { s, mode: Mode::Bias, v, l: Some(1.0), b: B2_B, plain: false });
+            add(hc(s, Mode::Bias, v, Some(1.0), B2_B, false));
         }
     }
     let res = par_run(&jobs);
     let table: HashMap<String, &Vec<One>> = jobs.iter().zip(&res).map(|(c, r)| (format!("{c:?}"), r)).collect();
     let row = |s: Scen, mode: Mode, v: Var, l: Option<f32>, b: f32, plain: bool| -> &Vec<One> {
-        table[&format!("{:?}", Hc { s, mode, v, l, b, plain })]
+        table[&format!("{:?}", hc(s, mode, v, l, b, plain))]
     };
     let w_out = |r: &Vec<One>| worst(r.iter().map(|o| o.max_out));
     let kills: usize = res.iter().flatten().filter(|o| o.killed).count();
@@ -571,4 +589,30 @@ fn main() {
         CAL.0, CAL.1, CAL.2
     );
     println!("\nelapsed {:.1} s", t_start.elapsed().as_secs_f32());
+}
+
+/// DIAGNOSTIC (session 24, not registered; forecast b8f9959, written after the recorded result 786ba61). No line. The
+/// floor's remainder with no IMU noise (V3): sweep noise off (D1), the position estimate starting at the truth (D2), both
+/// (D3). b = 0, no outage, bias mode, H and C.
+fn diag() {
+    println!("E2-sim-bias-lo DIAGNOSTIC (not registered; no line) | x-y bias error worst / RMS over {SEEDS} seeds at {TS:?} s (mrad/s), b = 0, no outage, bias mode, V3 (no gyro or accel noise)");
+    let rows: Vec<(&str, bool, bool)> = vec![("D0 V3", false, false), ("D1 V3, no sweep noise", true, false), ("D2 V3, p_hat starts at the truth", false, true), ("D3 V3, both", true, true)];
+    let mut jobs = Vec::new();
+    for s in SCENS {
+        for &(_, sw, p0) in &rows {
+            jobs.push(Hc { sweep_off: sw, p0_truth: p0, ..hc(s, Mode::Bias, Var::V3, None, 0.0, false) });
+        }
+    }
+    let res = par_run(&jobs);
+    let mut w12: HashMap<(Scen, usize), f32> = HashMap::new();
+    for (k, (c, r)) in jobs.iter().zip(&res).enumerate() {
+        let name = rows[k % rows.len()].0;
+        let cells: Vec<String> = (0..3).map(|j| format!("{:.3} / {:.3}", mm(worst(r.iter().map(|o| o.bxy[j]))), mm(rms(r.iter().map(|o| o.bxy[j]))))).collect();
+        w12.insert((c.s, k % rows.len()), worst(r.iter().map(|o| o.bxy[1])));
+        println!("{:?} {name} | 6 s {} | 12 s {} | 20 s {} | kills {}", c.s, cells[0], cells[1], cells[2], r.iter().filter(|o| o.killed).count());
+    }
+    for s in SCENS {
+        let d0 = w12[&(s, 0)];
+        println!("{s:?} at 12 s over D0: D1 {:.3}, D2 {:.3}, D3 {:.3}", w12[&(s, 1)] / d0, w12[&(s, 2)] / d0, w12[&(s, 3)] / d0);
+    }
 }
