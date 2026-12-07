@@ -4147,8 +4147,8 @@ not model that.
 
 ## E1-sim-land diagnostic (session 26; unregistered, forecast 49dd171)
 
-`bin/hover_land --diag` at f2f1dd1, clean, rustc 1.99.1. L3's estimate, from the first contact to the end, about
-1,120-1,170 samples per row:
+`bin/hover_land --diag` at f2f1dd1, clean, rustc 1.99.1. L3's estimate, from the first contact to the end, 1,119-1,169
+samples per row:
 
 | row | z_hat p50 (m) | z_hat max (m) | vz_hat p50 (m/s) | share vz_hat <= -0.05 | share z_hat > 0.05 | longest run meeting the rule |
 |---|---|---|---|---|---|---|
