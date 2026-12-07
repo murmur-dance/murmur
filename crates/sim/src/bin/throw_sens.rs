@@ -246,12 +246,14 @@ struct CondOut {
     fixes_table: u64,
     fixes_held: u64,
     fixes_flight: u64,
+    /// Per flown throw (draw index, in-flight fixes, crashed, failsafe count): read only by `--diag` (session 26).
+    throws: Vec<(usize, u32, bool, FailsafeCount)>,
 }
 fn run_cond(k: &Knobs, c: Cond) -> CondOut {
     let model = QuadParams::micro45();
     let (g, pol) = (MahonyGains::default(), ThrowAccelPolicy::default());
     let mut o = CondOut::default();
-    for d in draws(c, k) {
+    for (di, d) in draws(c, k).into_iter().enumerate() {
         let path = level_table_path(&d.pp, &d.wind, c.t_r, T_TURN, d.s0.q, d.s0.w, d.s0.v);
         let (mut b1, mut b3) = ([DetectTrace::new(d1())], [d3()]);
         let ab = d.adir * k.accel_bias;
@@ -285,8 +287,24 @@ fn run_cond(k: &Knobs, c: Cond) -> CondOut {
         o.ok += (!crashed && r.rms(6.0, 8.0) < 0.10) as usize;
         o.crash += crashed as usize;
         o.fixes_flight += es.lh_fixes as u64;
+        o.throws.push((di, es.lh_fixes, crashed, es.failsafe));
     }
     o
+}
+
+/// `--diag`: NOT registered (session 26; forecast 438cd65, written after the labelled re-run found this row moved). Row
+/// #11 at 0.08 s, throw by throw, so that the run at the counter commit and at the #71 change can be joined.
+fn diag() {
+    println!("DIAGNOSTIC (not registered; attribution of the re-run's one moved row, no pass line) | {}", provenance::line());
+    let k = params().into_iter().find(|p| p.id == 11).unwrap().rows.into_iter().find(|r| r.0 == 0.08).unwrap().1;
+    let r = run_row(&k);
+    println!("row #11 at 0.08: sum ok / crash {} / {} | fixes flight per throw {:.0} ({:.4}) | sum {}", r.sum_ok, r.sum_crash, r.fixes.2, r.fixes.2, r.per.iter().map(|o| o.fixes_flight).sum::<u64>());
+    println!("cond draw fixes crashed land_pre kill_pre land_win kill_win land_after kill_after");
+    for (ci, o) in r.per.iter().enumerate() {
+        for (di, f, cr, fs) in &o.throws {
+            println!("{ci} {di} {f} {} {} {} {} {} {} {}", *cr as u8, fs.land_pre, fs.kill_pre, fs.land_win, fs.kill_win, fs.land_after, fs.kill_after);
+        }
+    }
 }
 
 /// One row over the 48 conditions.
@@ -430,6 +448,10 @@ fn rank_stats(pts: &mut [(f64, f64)], lo: f64, hi: f64) -> (f64, f64, f64, Vec<f
 }
 
 fn main() {
+    if std::env::args().any(|a| a == "--diag") {
+        diag();
+        return;
+    }
     let t_start = std::time::Instant::now();
     let n = nominal();
     println!(
