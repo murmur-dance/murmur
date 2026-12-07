@@ -3935,3 +3935,47 @@ falls with time?
   mrad/s at 20 s.
 - If D3 still leaves more than 1/3 in C, the next candidate is the circle's motion with heading not a state. A heading
   error turns the 2.8 m/s^2 centripetal acceleration, and the filter can read that as tilt. It is not tested here.
+
+## E2-sim-bias-lo diagnostic (session 24; unregistered, forecast b8f9959)
+
+**Run.** `pos_bias_lo --diag`.
+- sha bf2ed72, clean tree, rustc 1.99.1, run at 2026-12-07T05:34:41Z. No line.
+- At bf2ed72 the registered output (no flag) is identical to 10c98a8's apart from the sha and the elapsed time.
+- Domain as the result.
+
+**Rows.** b = 0, no outage, bias mode, V3 (no gyro or accelerometer noise). x-y bias error worst / RMS over 20
+seeds, mrad/s.
+
+| row | 6 s | 12 s | 20 s | 12 s over D0 |
+|---|---|---|---|---|
+| H D0, V3 | 0.600 / 0.310 | 0.358 / 0.148 | 0.132 / 0.082 | - |
+| H D1, no sweep noise | 0.178 / 0.178 | 0.081 / 0.081 | 0.046 / 0.046 | 0.227 |
+| H D2, p_hat starts at the truth | 0.523 / 0.245 | 0.256 / 0.113 | 0.145 / 0.074 | 0.715 |
+| H D3, both | 0.010 / 0.010 | 0.004 / 0.004 | 0.003 / 0.003 | 0.013 |
+| C D0, V3 | 0.777 / 0.399 | 0.461 / 0.203 | 0.274 / 0.128 | - |
+| C D1, no sweep noise | 0.227 / 0.227 | 0.098 / 0.098 | 0.038 / 0.038 | 0.213 |
+| C D2, p_hat starts at the truth | 0.707 / 0.405 | 0.441 / 0.202 | 0.303 / 0.144 | 0.956 |
+| C D3, both | 0.110 / 0.110 | 0.083 / 0.083 | 0.073 / 0.073 | 0.180 |
+
+With no noise of any kind, the 20 seeds fly the same flight, so worst equals RMS.
+
+**What it says.**
+- Without IMU noise, the remainder is mostly sweep noise: 0.227 (H) and 0.213 (C) of it is left with the sweep noise
+  off.
+- The start error is a small part alone (0.715, 0.956). In H, removing both leaves almost nothing (0.004 mrad/s at
+  12 s).
+- In C a deterministic 0.083 mrad/s stays at 12 s with no noise and no start error, and falls only slowly (0.110 ->
+  0.083 -> 0.073). It comes from the circle itself. Not separated: the heading error, the linearization, or the
+  controller's motion.
+- So the floor at 12 s, read with the result's V rows:
+  - the gyro's white noise is most of it (switching it off leaves 0.269 / 0.378);
+  - most of the rest is sweep noise;
+  - in C, a small deterministic part from the circle.
+  - All of it falls with time except the circle's part.
+
+**Forecast scored.**
+- H2, the start transient as most of the remainder: **miss** (D2 0.715 / 0.956, said at most 1/3).
+- Sweep noise not most of it, D1 within +/-25%: **miss** (0.227 / 0.213). The still drone's 0.035 mrad/s at 20 s
+  misled me: a hovering drone that took off from the ground is not still.
+- C beyond 1/3 with D3: not triggered (0.180). A deterministic part remains, as the heading candidate would leave
+  one. Not tested.
