@@ -7,6 +7,7 @@ controller and mixer, not the estimator or the hardware.
 | # | Question | Metric | Pass line | Status |
 |---|---|---|---|---|
 | E1-sim | Controller + mixer hover in sim | hover RMS, last 10 s, gyro noise 0.05 rad/s | < 10 cm | PASS: 0.2 mm (ideal state, `tests/acceptance.rs`) |
+| E1-sim-land | The failsafe's Land (#71): with Scott's decision in murmur-core (no tilt Land or Kill in the throw window; Land holds x-y and descends; Land and Kill latch), does each Land trigger in a hover (a knock, a stale setpoint, a low battery, the geofence) end in a soft touchdown in each flight loop, and does any registered throw result move? Ideal-state, estimated-attitude and estimated-state sim | per row: Land latched, touchdown, speed, tilt and x-y offset at first contact, motors off after; the throw fingerprint | P1-P6 in all 12 trigger rows, P7 in the 3 controls; C1-C3 | registered (session 26) |
 | E1 | Clean-room FC hovers under optical flow + ToF | hover RMS over 60 s | < 10 cm | not started |
 | E2 | Localization accuracy per stack | RMS vs ground truth | fused < 3 cm static, < 5 cm moving | not started |
 | E2-sim | Lighthouse stack only: IMU + sweep-angle Kalman position estimator, two PLACEHOLDER stations, E1's hover and a 1 m/s circle, controller on the truth (open loop) and on the estimate (closed loop); estimated-state sim | RMS \|p_hat - p\| over [10, 20) s, every one of 20 seeds | E2's: < 3 cm hover, < 5 cm circle; closed-loop hover also E1-sim's < 10 cm | PASS in sim: worst RMS_e 0.95 mm hover, 2.15 mm circle (about 1.4 m/s) open loop; 0.95 / 2.21 mm closed loop, hover track RMS 4.37 mm (`bin/pos_lh`, f09c8b8). One station off fails (42.00 mm hover, #47); a 1 s outage in the circle reaches 1180 mm (#46) |
@@ -4013,3 +4014,87 @@ PLACEHOLDER.
 - The other recorded throw experiments, which have their own harnesses: hand, detect 1-3, lh 1-2, sens, izone,
   held_trigger, pos, qa and out. Whether they may be re-run as a regression check is with Scott (via murmur-dance-be).
 - Runs outside throw mode (the hovers, E2), where every armed step counts as "after".
+
+## E1-sim-land registration (session 26, #71; committed before any Land code or run)
+
+**Question.** Scott's #71 decision ("I agree with those three", comment 7491030754) goes into murmur-core:
+- no tilt-triggered Land or Kill in the throw window;
+- Land holds x-y and descends slowly, with the motors off at touchdown;
+- Land and Kill latch until disarm.
+
+Does each Land trigger in a hover then end in a soft touchdown, in each flight loop? And does the change move a
+registered throw result?
+
+**The decision in code (decided unless Scott objects).**
+- `failsafe::evaluate` stays as it is. A new `failsafe::evaluate_in(limits, inputs, throw_window)`:
+  - makes no tilt test inside the throw window: no tilt Land and no tilt Kill, whatever `kill_tilt` is;
+  - still tests the kill switch, the setpoint timeout, the battery and the geofence there.
+  The loops use `Limits::default()` throughout. The 4.0 rad throw limit goes.
+- `failsafe::Latch` holds the worst action so far (Continue < Land < Kill) until `disarm`. No sim run disarms.
+- `land::Lander`, a new murmur-core module. Every parameter is PLACEHOLDER.
+  - Entry: at the first position-loop update in Land, hold the x-y fed back, and start the height setpoint at the z fed
+    back.
+  - Each position update (100 Hz): the height setpoint falls at 0.3 m/s (v_des z = -0.3 m/s) to -0.1 m, then stays.
+  - Touchdown: the fed-back z is at most 0.05 m and the fed-back vertical speed above -0.05 m/s, for 0.2 s. After
+    that the motors are off for the rest of the run (latched).
+  - The attitude and rate loops are unchanged.
+- Kill: motors off, latched.
+- All four flight loops use these: `simulate_split`, `simulate_pos`, `simulate_out` and `Live` (wasm). The throw window
+  is "throw mode and t < arming + 2 s".
+- Fault injection, sim only, through new loop entry points. The existing signatures keep their behaviour as "no
+  faults". From time t0, one of:
+  - a stale setpoint: the setpoint's age is t - t0;
+  - battery low;
+  - outside the geofence;
+  - a knock: at t0 the true attitude turns by 1.4 rad about the world x axis. In the estimated loops the attitude
+    estimate turns by the same rotation. The failsafe sees the tilt; how an estimator would see a real knock is not
+    tested.
+
+**Domain.** L1 ideal-state sim; L2 estimated-attitude, ideal-position sim; L3 estimated-state sim (closed loop). Every
+parameter is PLACEHOLDER, Land's included.
+
+**Rows.** Three loops x five cases: the four triggers, at t0 = 10 s, and no trigger.
+- L1: `simulate_split` with `Attitude::Truth`. E1-sim's hover: from rest on the ground at the origin, setpoint (0, 0,
+  1) m, not throw mode, gyro noise 0.05 rad/s, seed 2630, 25 s.
+- L2: as L1, with E9-sim-est2's estimator (`EstimatedThrowPolicy`, b = 0, accelerometer noise 0.05 m/s^2, seed 2631).
+- L3: `simulate_out` closed loop, tilt mode with the default filter. E2's hover case `e2_case(e2_hover, 1030)` (seeds
+  2630 / 2730 / 2830), start error `E2_P0_ERR`, 25 s.
+- Ground contact is the plant's floor clamp (true z = 0).
+
+**Pass lines, on every trigger row (12).**
+- P1: Land latched within 0.6 s after t0, and never Kill.
+- P2: touchdown declared before 25 s.
+- P3: the true vertical speed on the last step before the first ground contact after t0 is at most 0.5 m/s downward.
+- P4: the true tilt at first contact is at most 0.2 rad.
+- P5: the true x-y at first contact is within 0.15 m of the hold point.
+- P6: every motor command is 0 from touchdown to the end, and the true z stays at most 0.05 m from first contact to
+  the end.
+- P7, on the three no-trigger rows: the latch stays Continue, and the true |p - p_des| at 25 s is under 0.10 m.
+
+**Throw check.**
+- C1: `bin/failsafe_diag` gains a fingerprint of every trace sample of its 76,500 throws, recorded at a commit before
+  the change. At the change's commit the fingerprint is equal, and K1 and K2 hold.
+- C2: the inherited suite passes, with no inherited test edited. A test that fails is reported, not changed.
+- C3: the wasm identity check passes, and a new test holds `Live`'s Land and Kill paths to `simulate_split`'s.
+- The other registered throw experiments: as Scott decides, either re-run as a regression check or reported as not
+  checked.
+
+**Forecast.**
+- P1-P7 pass in every row: 60%.
+- The likeliest misses:
+  - P5 on the knock rows, if the knock's sideways push is not taken back by contact: 15%;
+  - P2 or P6 on L3, if estimate noise defeats the stall rule: 10%;
+  - P6, a drone that lifts off again between contact and touchdown: 5%.
+- C1 holds (by the diagnostic, nothing fires after the window): 90%.
+- An inherited test depends on a Kill that does not latch or a Land that is ignored, and fails: 20%.
+- Me: I change a Land PLACEHOLDER after seeing a row. The guard: the values above, checked in code against this
+  section.
+- Me: `Live` falls out of step with `simulate_split`. The guards: C3 and the identity check.
+- Me, rule 3: the same script check as sessions 19-25.
+
+**Mutants (after the registered run, in a scratch worktree, against its rows and the tests).**
+- M1, the latch does not latch Land: killed by the knock rows (P2), because the tilt clears and the drone climbs back.
+- M2, `evaluate` in place of `evaluate_in` (window suspension lost): killed by C1.
+- M3, the Lander holds the setpoint's x-y instead of the fed-back x-y: **survives**. In a hover at x-y 0 the two agree.
+- M4, no motor cut at touchdown: killed by P6.
+- M5, Kill does not latch: **survives** the rows, which never Kill. A core unit test is added for it.
