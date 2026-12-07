@@ -1726,6 +1726,17 @@ impl OutState {
             OutState::Bias(e) => e.g.accel_psd = q,
         }
     }
+    /// E2-sim-bias-lo (session 24, #55): bias mode's own x-y gyro-bias sd, sqrt(P_bx + P_by), rad/s (the db block of
+    /// the covariance, body frame, indices 8 and 9). NaN in the other modes, which have no bias states.
+    pub fn bias_sd_xy(&self) -> f32 {
+        match self {
+            OutState::Bias(e) => {
+                let p = e.cov();
+                (p[8][8] + p[9][9]).sqrt()
+            }
+            _ => f32::NAN,
+        }
+    }
     /// Mahony's accelerometer is off outside the throw window (tilt mode, bias mode and the diagnostic).
     pub fn accel_off(&self) -> bool {
         matches!(self, OutState::Tilt(_) | OutState::E2AccelOff(_) | OutState::Bias(_))
@@ -1792,6 +1803,8 @@ pub struct OutTrace {
     pub tilt_err: Vec<f32>,
     pub head_err: Vec<f32>,
     pub bias: Vec<V3>,
+    /// E2-sim-bias-lo (session 24, #55): `OutState::bias_sd_xy` at each trace instant, rad/s (NaN outside bias mode).
+    pub bias_sd: Vec<f32>,
     /// E2-sim-qa (session 23): with a q_a schedule in a throw, the time after arming at which q_a went back to low, s;
     /// `None` if it did not, or with no schedule.
     pub qa_switch: Option<f32>,
@@ -1955,6 +1968,7 @@ pub fn simulate_out_qa(
             ot.tilt_err.push(vec_angle(m.q().rotate_inv(up), s.q.rotate_inv(up)));
             ot.head_err.push(heading_turn(m.q(), s.q).abs());
             ot.bias.push(m.bias());
+            ot.bias_sd.push(pe.bias_sd_xy());
         }
     }
     stats.err_end = quat_angle(m.q(), s.q);
