@@ -3809,3 +3809,105 @@ The two questions are answered by the reading rules below, not by a pass line.
 - The 11-state filter's MCU cost.
 
 **Amendments.** Dated and reasoned, with the old and new text and whether any data was seen. A line is never loosened.
+
+## E2-sim-bias-lo result (session 24; registration above unchanged)
+
+**Run.** `bin/pos_bias_lo`, one run.
+- sha 10c98a8, clean tree, rustc 1.99.1, release build.
+- 2026-12-07T05:31:57Z to 05:32:02Z, 5.2 s, exit 0.
+- Order: registration 6d5230c; code 927da8c and 59b8c6c; mutant predictions 08d7b52; a test added at 10c98a8 after M2
+  survived; then this run.
+- Domain as registered: closed loop estimated-state sim; IMU-, Lighthouse- and hand-model sim, every number
+  PLACEHOLDER. S1 is a hand-made still drone.
+- 140 rows x 20 seeds, no kills.
+
+**Controls.** All held.
+- K0: E2-sim-bias's 16 printed outage numbers reproduced, and its bias errors at 12 s (1.244 / 1.194 mrad/s, from its
+  L = 1.0 rows). #65's still-drone probe reproduced: 0.000035 / 0.000488 at 2.5 rad, 0.000017 / 0.000598 at 1.6.
+- K1: V0 through the variant path is bit-equal to the plain E2 case, 20 of 20, in H and C and both filters. V1, V2 and
+  V3 each differ from V0 in 20 of 20.
+- K2: the filter's bias sd at the first sample is sqrt(2) x the start sd to 1e-5 (0.028284 in V0, 0.008485 in V5).
+  Tilt mode prints none.
+
+**G, the crossover.** Worst max |e| over [12, 13 + L) over 20 seeds, mm, bias mode / tilt mode. The last column
+counts the seeds with bias mode below tilt mode.
+
+| b (rad/s) | H, L = 1.0 | C, L = 1.0 | H, L = 2.0 | C, L = 2.0 |
+|---|---|---|---|---|
+| 0 | 20.75 / 19.31 (12) | 37.72 / 31.39 (14) | 82.08 / 65.92 (10) | 121.76 / 86.73 (11) |
+| 0.0005 | 20.75 / 18.43 (10) | 37.74 / 32.95 (12) | 82.09 / 61.98 (11) | 121.89 / 97.07 (12) |
+| 0.001 | 20.75 / 18.31 (12) | 37.76 / 34.52 (12) | 82.10 / 69.09 (11) | 122.01 / 107.66 (14) |
+| 0.0015 | 20.76 / 19.65 (12) | 37.78 / 36.07 (12) | 82.13 / 79.95 (14) | 122.13 / 118.34 (15) |
+| 0.002 | 20.76 / 21.00 (13) | 37.80 / 37.64 (13) | 82.13 / 91.02 (17) | 122.26 / 129.14 (15) |
+| 0.003 | 20.76 / 23.71 (13) | 37.84 / 40.77 (14) | 82.16 / 113.37 (17) | 122.52 / 150.95 (18) |
+| 0.004 | 20.77 / 26.67 (16) | 37.89 / 43.89 (16) | 82.19 / 135.88 (17) | 122.79 / 172.96 (19) |
+| 0.005 | 20.77 / 30.99 (17) | 37.93 / 47.02 (18) | 82.22 / 158.47 (17) | 123.05 / 195.08 (19) |
+| 0.0075 | 20.78 / 41.83 (17) | 38.03 / 54.84 (20) | 82.28 / 215.14 (19) | 123.68 / 250.74 (20) |
+| 0.01 | 20.79 / 52.70 (18) | 38.13 / 62.66 (20) | 82.36 / 271.96 (19) | 124.33 / 306.63 (20) |
+
+**V, the floor.** b = 0, closed loop. The x-y bias error comes from the no-outage runs, worst / RMS over seeds,
+mrad/s. "20 s" is the last sample, 19.99 s. The sd is the filter's own sqrt(P_bx + P_by) at 12 s, RMS over seeds,
+then its ratio to the actual RMS. The cost is the zero-bias outage cost, mm: bias mode's worst minus tilt mode's in the
+same noise variant (V0's tilt mode for V4 and V5).
+
+| row | 6 s | 12 s | 20 s | filter sd at 12 s (ratio) | cost L = 1.0 / 2.0 |
+|---|---|---|---|---|---|
+| H V0 | 1.651 / 0.879 | 1.234 / 0.626 | 0.849 / 0.543 | 1.367 (2.18) | +1.44 / +16.16 |
+| H V1, no gyro noise | 0.573 / 0.320 | 0.332 / 0.152 | 0.146 / 0.087 | 1.367 (9.00) | +0.33 / +1.78 |
+| H V2, no accel noise | 1.633 / 0.881 | 1.203 / 0.624 | 0.855 / 0.541 | 1.367 (2.19) | -0.42 / +17.47 |
+| H V3, neither | 0.600 / 0.310 | 0.358 / 0.148 | 0.132 / 0.082 | 1.367 (9.22) | +1.12 / +6.16 |
+| H V4, q_b 1e-10 | 1.653 / 0.879 | 1.234 / 0.627 | 0.833 / 0.537 | 1.337 (2.13) | +1.42 / +16.08 |
+| H V5, start sd 0.006 | 1.571 / 0.838 | 1.207 / 0.613 | 0.839 / 0.536 | 1.353 (2.21) | +1.34 / +15.59 |
+| C V0 | 1.480 / 0.855 | 1.175 / 0.621 | 0.935 / 0.593 | 1.380 (2.22) | +6.33 / +35.03 |
+| C V1, no gyro noise | 0.737 / 0.402 | 0.444 / 0.208 | 0.266 / 0.128 | 1.380 (6.63) | +2.08 / +12.36 |
+| C V2, no accel noise | 1.537 / 0.859 | 1.138 / 0.616 | 0.936 / 0.592 | 1.380 (2.24) | +5.86 / +23.67 |
+| C V3, neither | 0.777 / 0.399 | 0.461 / 0.203 | 0.274 / 0.128 | 1.380 (6.80) | +1.76 / +4.87 |
+| C V4, q_b 1e-10 | 1.489 / 0.856 | 1.170 / 0.623 | 0.906 / 0.585 | 1.350 (2.17) | +6.28 / +34.82 |
+| C V5, start sd 0.006 | 1.425 / 0.813 | 1.137 / 0.605 | 0.924 / 0.586 | 1.365 (2.26) | +5.61 / +30.39 |
+
+- The worst at 12 s, as a ratio to V0's:
+  - H: V1 0.269, V2 0.975, V3 0.290, V4 1.000, V5 0.978.
+  - C: V1 0.378, V2 0.968, V3 0.392, V4 0.995, V5 0.967.
+- V0's worst at 20 s over 12 s: 0.688 (H), 0.795 (C).
+- B2's row (b = 0.01, L = 1.0, informational): V4 20.77 / 38.08 mm, V5 21.26 / 39.94 mm (H / C).
+
+**S1.** x-y bias error (rad/s) / tilt error (rad) after 20 s, at headings 2.5 / 1.6 rad.
+- V0: 0.000035 / 0.000488 and 0.000017 / 0.000598.
+- V4: 0.000039 / 0.000488 and 0.000023 / 0.000598.
+- V5: 0.000231 / 0.000345 and 0.000219 / 0.000598.
+
+**E2-sim-bias-lo S1: PASS** (V0, V4, V5).
+
+**By the registered readings:**
+- **Crossover**, every one single:
+  - H, L = 1.0: (0.0015, 0.002].
+  - H, L = 2.0: (0.0015, 0.002].
+  - C, L = 1.0: (0.002, 0.003].
+  - C, L = 2.0: (0.0015, 0.002].
+- **Floor: "not the IMU's white noise."** The rule needs both scenarios.
+  - H meets every H1 term: V1 0.269, V2 0.975, and 20 s below 12 s.
+  - C does not: V1 is 0.378, and with both noise sources off V3 is 0.392, above 1/3.
+- **The zero-bias cost follows the floor:** not tested by the rule, which has no registered source to switch off.
+- **Recommendation: neither.**
+  - Every crossover's top (0.002-0.003 rad/s) is above E9-sim-cal's p50 residual (0.0023) except H's.
+  - No bracket's bottom reaches the p95 (0.0044).
+
+**What it says.**
+- The gyro's white noise is the largest part of the floor, but not all of it.
+  - Switching it off leaves 0.269 of the worst at 12 s in H and 0.378 in C.
+  - The accelerometer's noise is not a part: V2 is within 3.2% of V0.
+  - The remainder is 0.358 / 0.461 mrad/s worst at 12 s with neither noise source (H / C). It falls with time
+    (0.600 -> 0.358 -> 0.132 in H, 0.777 -> 0.461 -> 0.274 in C). The run does not say what it is.
+- The floor falls with time with the noise on too: 1.651 -> 1.234 -> 0.849 mrad/s worst in H. So at 12 s it is not
+  steady.
+- q_b and the start sd hardly move it at 12 s (V4 1.000 and 0.995; V5 0.978 and 0.967). The filter's own sd is
+  2.13-2.26x the actual RMS with the noise on.
+- With the gyro noise off, H's zero-bias cost at L = 2.0 is +1.78 mm instead of +16.16 (informational; the rule did not
+  apply).
+- Bias mode starts to beat tilt mode at 0.0015-0.003 rad/s. That is inside E9-sim-cal's residual range (p50 0.0023,
+  three-axis), so a calibrated drone in this sim may be on either side.
+- The two sides are not the same size. Below the crossover, bias mode costs at most +2.44 / +6.33 mm (H / C) at
+  L = 1.0, and +20.11 / +35.03 at L = 2.0. Above it, tilt mode's cost grows with b: at 0.005 it is 30.99 against
+  20.77 mm (H, L = 1.0), and 158.47 against 82.22 (H, L = 2.0).
+- V5's smaller start sd leaves the still drone's bias error 6-13x V0's (0.231 / 0.219 against 0.035 / 0.017 mrad/s),
+  inside S1's line. Its prior (0.006 rad/s) is a third of that drone's 0.018 rad/s bias.
