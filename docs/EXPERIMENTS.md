@@ -3889,7 +3889,8 @@ same noise variant (V0's tilt mode for V4 and V5).
   - C does not: V1 is 0.378, and with both noise sources off V3 is 0.392, above 1/3.
 - **The zero-bias cost follows the floor:** not tested by the rule, which has no registered source to switch off.
 - **Recommendation: neither.**
-  - Every crossover's top (0.002-0.003 rad/s) is above E9-sim-cal's p50 residual (0.0023) except H's.
+  - Only C at L = 1.0 has its top (0.003 rad/s) above E9-sim-cal's p50 residual (0.0023). The other three tops are
+    0.002.
   - No bracket's bottom reaches the p95 (0.0044).
 
 **What it says.**
@@ -3911,3 +3912,26 @@ same noise variant (V0's tilt mode for V4 and V5).
   20.77 mm (H, L = 1.0), and 158.47 against 82.22 (H, L = 2.0).
 - V5's smaller start sd leaves the still drone's bias error 6-13x V0's (0.231 / 0.219 against 0.035 / 0.017 mrad/s),
   inside S1's line. Its prior (0.006 rad/s) is a third of that drone's 0.018 rad/s bias.
+
+## E2-sim-bias-lo diagnostic forecast (session 24; unregistered, written after the recorded result, 786ba61)
+`pos_bias_lo --diag`, with no line.
+
+**Question.** What is the floor's remainder with no IMU noise (V3: 0.358 / 0.461 mrad/s worst at 12 s, H / C), which
+falls with time?
+
+**Rows.** b = 0, no outage, bias mode, V3 (no gyro or accelerometer noise), H and C, 20 seeds.
+- D0: V3 as in the run. It must reproduce 0.358 / 0.461.
+- D1: also no sweep noise (`LhSim::sigma` 0; the filter's sigma unchanged).
+- D2: the position estimate starts at the truth instead of 0.37 m off (`E2_P0_ERR`).
+- D3: both.
+
+**Printed.** The x-y bias error at 6, 12 and 20 s, worst / RMS.
+
+**Forecast.**
+- H2, the start transient (a 0.37 m position start error, a 1 m start sd, the takeoff), is most of the remainder.
+  - D2 at 12 s is at most 1/3 of D0's in H (55%) and in C (40%).
+  - It is the leading candidate because the remainder falls with time.
+- Sweep noise is not most of it. D1 is within +/-25% of D0 (60%). The still drone, with sweep noise only, has 0.035
+  mrad/s at 20 s.
+- If D3 still leaves more than 1/3 in C, the next candidate is the circle's motion with heading not a state. A heading
+  error turns the 2.8 m/s^2 centripetal acceleration, and the filter can read that as tilt. It is not tested here.
