@@ -848,3 +848,31 @@ Newest at the bottom. Failures stay in.
 - **Scott: hold at 1e-4.** No code changed, and no inherited test was edited. Filed as #65. The hold is recorded on #58
   (comment 7465471579).
 - Wart: I recommended 3e-3 without checking the filter at rest, and the inherited tests found it, not me.
+
+## 2026-12-07 (session 24): bias mode at small gyro bias (#55), E2-sim-bias-lo
+
+- Scott: "proceed as recommended", meaning murmur-dance-be's recommendation of #55 (recorded on #55, comment
+  7472685557). Registered at 6d5230c, before any code:
+  - the crossover grid, b = 0-0.01 rad/s, both filters, L = 1 and 2 s, H and C;
+  - the floor rows: IMU noise switched off one source at a time, with q_b and the start sd as diagnostics;
+  - the still-drone line S1 (after #65);
+  - reading rules, including the recommendation rule.
+- Decided unless Scott objects: the name E2-sim-bias-lo, S1 as the one line, V4 and V5 as diagnostics only, and the
+  recommendation rule.
+- **Result** (`bin/pos_bias_lo`, 10c98a8, clean; estimated-state sim, PLACEHOLDER), with K0-K2 held and **S1 PASS**:
+  - Bias mode starts to beat tilt mode at 0.0015-0.003 rad/s:
+    - H (0.0015, 0.002] at both L;
+    - C (0.002, 0.003] at L = 1 and (0.0015, 0.002] at L = 2.
+  - Floor, by the registered reading: "not the IMU's white noise".
+    - Without gyro noise, 0.269 (H) / 0.378 (C) of the 12 s worst remains. C misses the 1/3 line.
+    - The accelerometer's noise is no part (0.975 / 0.968). The floor falls with time (0.688 / 0.795 of it by 20 s).
+  - Recommendation, by the rule: **neither**. The crossover sits inside E9-sim-cal's residual range (p50 0.0023 rad/s).
+- Diagnostic (unregistered, forecast b8f9959, run at bf2ed72): with no IMU noise, the remainder is mostly sweep noise
+  (0.227 / 0.213 left without it). C keeps a deterministic 0.083 mrad/s (#67).
+- Misses:
+  - the H1 reading (C at 0.378);
+  - C's crossover at L = 2 (said (0.002, 0.005]);
+  - both diagnostic predictions: I expected the start transient and got sweep noise.
+- Mutants all as forecast. M2 survived the first test, and a second test kills it. M3-M5 ran after the registered
+  run, against its output.
+- No defaults changed. #55 stays open for Scott.
