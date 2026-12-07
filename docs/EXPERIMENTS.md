@@ -7,7 +7,7 @@ controller and mixer, not the estimator or the hardware.
 | # | Question | Metric | Pass line | Status |
 |---|---|---|---|---|
 | E1-sim | Controller + mixer hover in sim | hover RMS, last 10 s, gyro noise 0.05 rad/s | < 10 cm | PASS: 0.2 mm (ideal state, `tests/acceptance.rs`) |
-| E1-sim-land | The failsafe's Land (#71): with Scott's decision in murmur-core (no tilt Land or Kill in the throw window; Land holds x-y and descends; Land and Kill latch), does each Land trigger in a hover (a knock, a stale setpoint, a low battery, the geofence) end in a soft touchdown in each flight loop, and does any registered throw result move? Ideal-state, estimated-attitude and estimated-state sim | per row: Land latched, touchdown, speed, tilt and x-y offset at first contact, motors off after; the throw fingerprint | P1-P6 in all 12 trigger rows, P7 in the 3 controls; C1-C3 | registered (session 26) |
+| E1-sim-land | The failsafe's Land (#71): with Scott's decision in murmur-core (no tilt Land or Kill in the throw window; Land holds x-y and descends; Land and Kill latch), does each Land trigger in a hover (a knock, a stale setpoint, a low battery, the geofence) end in a soft touchdown in each flight loop, and does any registered throw result move? Ideal-state, estimated-attitude and estimated-state sim | per row: Land latched, touchdown, speed, tilt and x-y offset at first contact, motors off after; the throw fingerprint | P1-P6 in all 12 trigger rows, P7 in the 3 controls; C1-C3 | FAIL in sim: L1 and L2 PASS (8 trigger rows, contact at 0.297-0.310 m/s); L3 (estimated-state, closed loop) reaches the floor softly but never declares touchdown (P2, P6 FAIL in all 4); P7 PASS; C1-C3 held (`bin/hover_land`, c72250b) |
 | E1 | Clean-room FC hovers under optical flow + ToF | hover RMS over 60 s | < 10 cm | not started |
 | E2 | Localization accuracy per stack | RMS vs ground truth | fused < 3 cm static, < 5 cm moving | not started |
 | E2-sim | Lighthouse stack only: IMU + sweep-angle Kalman position estimator, two PLACEHOLDER stations, E1's hover and a 1 m/s circle, controller on the truth (open loop) and on the estimate (closed loop); estimated-state sim | RMS \|p_hat - p\| over [10, 20) s, every one of 20 seeds | E2's: < 3 cm hover, < 5 cm circle; closed-loop hover also E1-sim's < 10 cm | PASS in sim: worst RMS_e 0.95 mm hover, 2.15 mm circle (about 1.4 m/s) open loop; 0.95 / 2.21 mm closed loop, hover track RMS 4.37 mm (`bin/pos_lh`, f09c8b8). One station off fails (42.00 mm hover, #47); a 1 s outage in the circle reaches 1180 mm (#46) |
@@ -4098,3 +4098,29 @@ parameter is PLACEHOLDER, Land's included.
 - M3, the Lander holds the setpoint's x-y instead of the fed-back x-y: **survives**. In a hover at x-y 0 the two agree.
 - M4, no motor cut at touchdown: killed by P6.
 - M5, Kill does not latch: **survives** the rows, which never Kill. A core unit test is added for it.
+
+## E1-sim-land result (session 26; registration above unchanged)
+
+Run once: `bin/hover_land` at c72250b, clean tree, rustc 1.99.1, 2026-12-07T18:29:25Z, 0.1 s. K0 held: the Land and
+failsafe parameters are the registered ones. Domain: L1 ideal-state sim; L2 estimated-attitude, ideal-position sim; L3
+estimated-state sim (closed loop). Every parameter is PLACEHOLDER.
+
+**Result: FAIL.** L1 and L2 pass everything. L3 fails P2 and P6 in all four trigger rows.
+
+| row | Land at (s) | touchdown (s) | first contact (s) | vz at contact (m/s) | tilt (rad) | x-y off hold (m) | P1-P6 |
+|---|---|---|---|---|---|---|---|
+| L1 knock / stale / battery / geofence | 10.000 / 10.500 / 10.000 / 10.000 | 13.600 / 14.010 / 13.510 / 13.510 | 13.402 / 13.810 / 13.311 / 13.311 | -0.310 / -0.297 / -0.297 / -0.297 | 0.002 / 0.001 / 0.001 / 0.001 | 0.034 / 0.000 / 0.000 / 0.000 | all PASS |
+| L2 knock / stale / battery / geofence | 10.000 / 10.500 / 10.000 / 10.000 | 13.600 / 14.010 / 13.510 / 13.510 | 13.400 / 13.810 / 13.311 / 13.311 | -0.310 / -0.297 / -0.297 / -0.297 | 0.006 / 0.001 / 0.002 / 0.002 | 0.005 / 0.001 / 0.002 / 0.002 | all PASS |
+| L3 knock / stale / battery / geofence | 10.000 / 10.500 / 10.000 / 10.000 | none | 13.400 / 13.810 / 13.310 / 13.310 | -0.311 / -0.298 / -0.297 / -0.297 | 0.003 / 0.003 / 0.001 / 0.001 | 0.036 / 0.001 / 0.001 / 0.001 | P2, P6 FAIL; the rest PASS |
+
+- No row killed. Every true z after contact is at most 0.0001 m, so the drone stays on the floor.
+- P7 holds on all three controls. The end |p - p_des| is 0.0001 m (L1), 0.0008 m (L2) and 0.0011 m (L3).
+- L3: the drone reaches the floor softly, level and on its hold point. The Lander never declares touchdown, so the
+  motors stay on, pressing down, to the end.
+- Throw check:
+  - C1 held. `bin/failsafe_diag` at 13cc110 (clean, 38.8 s) gives fingerprint 01953e41c338093c, equal to the baseline
+    at 57fd60c. K1 and K2 hold.
+  - C2 held. The inherited suite passes, with no inherited test edited. My own session-26 file `failsafe_count.rs`
+    changed with the decision (f4cab3f).
+  - C3 held. `tests/land.rs`; identity check PASS at 13cc110.
+  - The other registered throw experiments are not checked yet (the question is with Scott).
