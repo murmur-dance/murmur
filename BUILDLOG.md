@@ -877,6 +877,21 @@ Newest at the bottom. Failures stay in.
   run, against its output.
 - No defaults changed. #55 stays open for Scott.
 
+## 2026-12-07 (session 25): docs and comments, #69, #70, #72
+
+- Scott: "proceed as recommended", meaning murmur-dance-be's cleanup scope: #69, #72 and #70 in one PR, with no change
+  to any result of record. #71 is not touched.
+- Forecast 0ed7ba7, before any edit. Edits at 37bfdd9, comments and docs only (checked by script, both directions):
+  - #69: `docs/EXPERIMENTS.md`'s opening and `crates/sim/src/lib.rs`'s module doc name the three flying domains, what
+    feeds the controller in each, and which loops run a position estimator, closed and open loop.
+  - #72: `micro45` is marked PLACEHOLDER, and so is the parameters section's body.
+  - #70: `Rng::new` and `crates/wasm/README.md` (`sim_new`, key 2) say that seeds 0 and 1 give the same stream.
+- Decided unless Scott objects: the heading "Sim parameters are placeholders" and the name `LhSim::placeholder()` stay.
+  The inherited test `lighthouse2.rs` and the dated `KICKOFF-01.md` are not edited.
+- Suite, clippy, bare-metal build and guard green at 37bfdd9. The local identity check passes. With the sha masked,
+  the .wasm is byte-equal to main's.
+- Miss: I forecast (60%) that the .wasm bytes would change because comment lines move panic locations. They did not.
+
 ## 2026-12-07 (session 26): #71, the failsafe's Land and latching (E1-sim-land)
 
 - Scott decided #71 ("I agree with those three", comment 7491030754):

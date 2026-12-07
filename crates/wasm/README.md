@@ -29,7 +29,7 @@ and exports `memory`.
 |---|---|
 | `sim_abi_version() -> u32` | 1 |
 | `sim_info_ptr() -> *const u8`, `sim_info_len() -> u32` | The provenance string (ASCII, not NUL-terminated): commit, tree clean or dirty, rustc, ABI version and the label. Embedded at build time. |
-| `sim_new(scenario: u32, seed: u32) -> u32` | A handle, >= 1. 0 for an unknown scenario. The run has the defaults below. |
+| `sim_new(scenario: u32, seed: u32) -> u32` | A handle, >= 1. 0 for an unknown scenario. The run has the defaults below. Seeds 0 and 1 give the same run: the generator's state cannot be 0, so `Rng::new` stores `seed.max(1)`. |
 | `sim_set(h: u32, key: u32, value: f64) -> i32` | 0 ok; -1 bad handle; -2 unknown key; -3 key fixed after the first step; -4 bad value. |
 | `sim_get(h: u32, key: u32) -> f64` | The key's value. NaN for a bad handle or key. |
 | `sim_step(h: u32, n: u32) -> i32` | Takes n steps of 1 ms. Returns n, or -1 for a bad handle. |
@@ -47,7 +47,7 @@ start, and keeps any gains and setpoint already set.
 | key | name | default | accepted |
 |---|---|---|---|
 | 1 | throw index: which draw of the initial-condition stream (E9-sim's throws are draws 0-299) | 0 | integer 0-100,000 |
-| 2 | noise seed, scenario 2's gyro noise (scenario 1 uses `seed`) | 11 | integer 0-4,294,967,295 |
+| 2 | noise seed, scenario 2's gyro noise (scenario 1 uses `seed`) | 11 | integer 0-4,294,967,295 (0 and 1 give the same noise, as `seed` above) |
 | 3 | arm delay, s (scenario 2; scenario 1 arms at 0 and ignores this key) | 0.15 | 0-10 |
 | 4 | attitude: 0 the truth (ideal state); 1 murmur-core's Mahony estimator with the throw policy, IMU noise as E9-sim-est2 at b = 0 (estimated-attitude, ideal-position sim) | 0 | 0 or 1 |
 | 5 | gyro noise sd, rad/s per sample (PLACEHOLDER) | 0.05 | 0-10 |

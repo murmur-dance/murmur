@@ -1,8 +1,17 @@
 # Experiments
 
 Each experiment produces a number. Pass lines are initial guesses and get revised after first data.
-"Sim" results are ideal-state (true position and velocity fed to the controller); they test the
-controller and mixer, not the estimator or the hardware.
+A sim result that flies names one of three domains, by what the controllers are fed. Registrations also name the models
+used (IMU-, Lighthouse-, hand-model sim); alone, such a label means estimators on prescribed motion, with no flight.
+- ideal-state sim: the controller flies on the true position, velocity and attitude, and the true rate plus gyro noise
+  (`Attitude::Truth`). It tests the controller and the mixer, not the estimators.
+- estimated-attitude, ideal-position sim: the attitude and rate come from the `murmur-core` attitude estimator fed by
+  the IMU model (the `Attitude::Estimated*` variants); position and velocity are true.
+- estimated-state sim: `simulate_pos` and `simulate_out` also run a `murmur-core` position estimator on the IMU and
+  Lighthouse models. Closed loop (`feedback`), the position controller flies on the estimate. Open loop, the estimate
+  is measured while the controller flies on the true position and the estimated attitude.
+None of them tests the hardware: every airframe and sensor parameter is PLACEHOLDER (see "Sim parameters are
+placeholders").
 
 | # | Question | Metric | Pass line | Status |
 |---|---|---|---|---|
@@ -52,7 +61,7 @@ controller and mixer, not the estimator or the hardware.
 ## Sim parameters are placeholders
 
 `QuadParams::micro45()`: 45 g, inertia 2.4e-5 / 2.4e-5 / 4.0e-5 kg m^2, motor offset 32 mm,
-2.5:1 thrust-to-weight, 20 ms motor lag, yaw torque coefficient 0.01 m. None measured. Replace with
+2.5:1 thrust-to-weight, 20 ms motor lag, yaw torque coefficient 0.01 m. None measured: all PLACEHOLDER. Replace with
 the weighed airframe, bifilar-pendulum inertia and thrust-stand data before trusting any gain.
 
 ## E9-sim-est registration (session 01, committed before any E9-sim-est run)
