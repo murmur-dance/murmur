@@ -4167,3 +4167,13 @@ What is shown and what is not:
   50 Hz sweeps within about a second. A bias that persists needs a persistent push, and the one the sim leaves out is
   the floor's reaction in the specific force.
 - What a real accelerometer on the floor reads, and whether this rule would work on hardware, are not shown.
+
+**Mutants** (after the registered run, in a scratch worktree at f2f1dd1; all as registered):
+- M1, the latch lets Land go: killed. The knock rows lose touchdown in L1-L3, and `core/tests/failsafe_land.rs` and
+  `sim/tests/land.rs` fail.
+- M2, `evaluate` in place of `evaluate_in`: killed. `bin/failsafe_diag`'s K2 fails, because the record's throw counts
+  move once the window's tilt Land is acted on. `failsafe_count.rs` fails too. The hover rows do not change.
+- M3, holding the setpoint's x-y: survives, as registered.
+- M4, no motor cut at touchdown: killed by P6 (10,989-11,489 non-zero commands after touchdown in L1 and L2). No test
+  killed it, so `sim/tests/land.rs` gained the assertion (2152c39), and that kills it.
+- M5, Kill lets go: survives the rows, which never Kill. `core/tests/failsafe_land.rs` kills it.
