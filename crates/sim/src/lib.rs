@@ -1,8 +1,10 @@
 //! Rigid-body quadrotor simulation that runs the exact `murmur-core` controllers used on hardware.
-//! Position and velocity feedback are always true state. Attitude feedback is either true state
-//! (`Attitude::Truth`, ideal-state sim) or the `murmur-core` estimator fed by the IMU model below
-//! (`Attitude::Estimated`, estimated-attitude ideal-position sim). See docs/EXPERIMENTS.md for what
-//! each result does and does not show.
+//! Attitude feedback is either true state (`Attitude::Truth`, ideal-state sim) or the `murmur-core` estimator fed by
+//! the IMU model below (`Attitude::Estimated*`, estimated-attitude, ideal-position sim). Position and velocity feedback
+//! are true state in `simulate` and its variants. `simulate_pos` and `simulate_out` also run a `murmur-core` position
+//! estimator on the IMU and Lighthouse models: with `feedback` the position controller flies on the estimate
+//! (estimated-state sim); without it, it flies on the truth and only the estimate is estimated-state sim. See
+//! docs/EXPERIMENTS.md for what each result does and does not show.
 
 use murmur_core::control::*;
 use murmur_core::detect::{torque_free_step, DetectParams, ReleaseDetector, TorqueBandDetector, TorqueFreeDetector, TorqueParams};
@@ -32,7 +34,7 @@ pub struct QuadParams {
 }
 
 impl QuadParams {
-    /// 45 g class airframe, ~2.5:1 thrust-to-weight. Placeholder numbers until the first
+    /// 45 g class airframe, ~2.5:1 thrust-to-weight. PLACEHOLDER numbers until the first
     /// printed airframe is weighed and the motors are on a thrust stand.
     pub fn micro45() -> Self {
         let mass = 0.045;
@@ -56,6 +58,7 @@ pub struct State {
 
 pub struct Rng(u64);
 impl Rng {
+    /// xorshift64, whose state cannot be 0, so `new` stores `seed.max(1)`: seeds 0 and 1 give the same stream (#70).
     pub fn new(seed: u64) -> Self {
         Rng(seed.max(1))
     }
