@@ -3,7 +3,10 @@
 use std::process::Command;
 
 fn out(cmd: &str, args: &[&str]) -> Option<String> {
-    let o = Command::new(cmd).args(args).current_dir(env!("CARGO_MANIFEST_DIR")).output().ok()?;
+    // The manifest dir at run time, not `env!` at compile time: with remapped paths and a shared target dir, cargo can
+    // reuse a build script compiled in another checkout. One from a deleted worktree gave sha=UNKNOWN (session 26).
+    let dir = std::env::var_os("CARGO_MANIFEST_DIR")?;
+    let o = Command::new(cmd).args(args).current_dir(dir).output().ok()?;
     if !o.status.success() {
         return None;
     }
