@@ -6,10 +6,10 @@
 //! Lighthouse, with the attitude from the truth (E1-sim, E9-sim) or from the onboard estimator with the throw policy
 //! (E9-sim-est2, b = 0). `sim/tests/live.rs` holds it to `simulate` bit for bit, and to E9-sim's and E9-sim-est2's
 //! printed counts. Gains and the setpoint can change between steps; nothing else can.
-use crate::{plant_step, specific_force, FailsafeCount, ImuParams, QuadParams, Rng, Sample, State};
+use crate::{plant_step, specific_force, FailsafeCount, Faults, Guard, ImuParams, LandLog, QuadParams, Rng, Sample, State};
 use murmur_core::control::{AttitudeController, AttitudeTarget, PositionController, PositionGains, RateController, GRAVITY};
 use murmur_core::estimator::{Mahony, MahonyGains, ThrowAccelPolicy};
-use murmur_core::failsafe::{evaluate, Action, Inputs, Limits};
+use murmur_core::failsafe::Action;
 use murmur_core::math::{Quat, V3};
 use murmur_core::mixer::mix;
 
@@ -107,6 +107,7 @@ pub struct Live {
     last_sat: bool,
     killed: bool,
     fs: FailsafeCount,
+    guard: Guard,
     q_fb: Quat,
     k: u64,
 }
@@ -152,6 +153,7 @@ impl Live {
             last_sat: false,
             killed: false,
             fs: FailsafeCount::default(),
+            guard: Guard::new(Faults::default()),
             k: 0,
         }
     }
@@ -197,11 +199,23 @@ impl Live {
     pub fn failsafe(&self) -> FailsafeCount {
         self.fs
     }
+    /// A run with the sim-only fault injection (E1-sim-land, #71, session 26). Not reachable from the wasm ABI.
+    pub fn with_faults(cfg: LiveConfig, faults: Faults) -> Self {
+        let mut l = Live::new(cfg);
+        l.guard = Guard::new(faults);
+        l
+    }
+    /// What the failsafe did and what the drone did after it, as `simulate_split` records it.
+    pub fn land_log(&self) -> LandLog {
+        self.guard.log
+    }
 
     /// One 1 ms step, as one pass of `simulate_split`'s loop. Returns `simulate`'s trace sample on every 10th step.
     pub fn step(&mut self) -> Option<Sample> {
         let k = self.k;
         let t = k as f32 * DT;
+        let f = self.guard.faults();
+        f.apply_knock(t, DT, &mut self.s, self.est.as_mut().map(|e| &mut e.0));
         let p_des = self.p_des;
         let gyro_noise = V3::new(self.rng.gauss(), self.rng.gauss(), self.rng.gauss()) * self.cfg.gyro_noise;
         let (q_fb, rate_fb) = match self.est.as_mut() {
@@ -216,19 +230,14 @@ impl Live {
             }
         };
         if k.is_multiple_of(10) {
-            self.target = self.pos.update(&self.qp.af, self.s.p, self.s.v, q_fb, p_des, V3::ZERO, 0.0, 0.01);
+            let (sp, vsp) = self.guard.setpoint(t, self.s.p, self.s.v, p_des, 0.01);
+            self.target = self.pos.update(&self.qp.af, self.s.p, self.s.v, q_fb, sp, vsp, 0.0, 0.01);
         }
-        let limits =
-            if self.throw_mode && t < self.arm_delay + 2.0 { Limits { kill_tilt: 4.0, ..Limits::default() } } else { Limits::default() };
-        let action = evaluate(
-            &limits,
-            &Inputs { tilt: q_fb.tilt(), setpoint_age: 0.0, kill_switch: false, battery_low: false, outside_geofence: false },
-        );
-        self.fs.add(action, t, self.arm_delay, self.throw_mode);
+        let action = self.guard.step(t, q_fb.tilt(), self.arm_delay, self.throw_mode, &mut self.fs);
         let cmd = if t < self.arm_delay {
             [0.0; 4]
-        } else if action == Action::Kill {
-            self.killed = true;
+        } else if self.guard.motors_off() {
+            self.killed |= action == Action::Kill;
             [0.0; 4]
         } else {
             let wc = self.att.update(q_fb, self.target.q_des);
@@ -239,6 +248,7 @@ impl Live {
         };
         let cmd = cmd.map(|c| c.min(self.qp.geom.max_thrust));
         plant_step(&self.qp, &mut self.s, &cmd, V3::ZERO, DT);
+        self.guard.observe(t, &self.s, &cmd);
         self.q_fb = q_fb;
         self.k += 1;
         if k.is_multiple_of(10) {

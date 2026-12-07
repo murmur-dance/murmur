@@ -7,7 +7,7 @@
 use murmur_core::control::*;
 use murmur_core::detect::{torque_free_step, DetectParams, ReleaseDetector, TorqueBandDetector, TorqueFreeDetector, TorqueParams};
 use murmur_core::estimator::{HeldTrigger, Mahony, MahonyGains, PreRelease, ThrowAccelPolicy};
-use murmur_core::failsafe::{evaluate, Action, Inputs, Limits};
+use murmur_core::failsafe::Action;
 use murmur_core::lighthouse::{fuse, wrap, yaw_fix, yaw_fix_gated, FixParams, Receiver, Station, Sweep, YawFix, MAX_SENSORS};
 use murmur_core::math::{Quat, V3};
 use murmur_core::mixer::*;
@@ -22,6 +22,8 @@ pub mod live;
 pub mod refbench;
 pub mod refrows;
 pub mod provenance;
+pub mod guard;
+pub use guard::{Faults, Guard, LandLog};
 
 #[derive(Clone, Copy)]
 pub struct QuadParams {
@@ -294,9 +296,11 @@ pub struct EstStats {
     pub lh_fixes: u32,
     /// What the failsafe returned, counted (#71's diagnostic, session 26). Counting changes nothing that flies.
     pub failsafe: FailsafeCount,
+    /// What the failsafe did and what the drone did after it (E1-sim-land, #71, session 26).
+    pub land: LandLog,
 }
 
-/// The steps on which `failsafe::evaluate` returned Land or Kill (#71's diagnostic, session 26), by phase. The throw
+/// The steps on which the failsafe (`evaluate_in`, before the latch) returned Land or Kill (#71's diagnostic, session 26), by phase. The throw
 /// window is throw mode and t < arming + 2 s. The loops count; they do not act on the count.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FailsafeCount {
@@ -376,6 +380,24 @@ pub fn simulate_split(
     attitude: Attitude,
     pos_gains: PositionGains,
 ) -> (Report, EstStats) {
+    simulate_split_faults(plant, model, accel_bias, sc, s0, arm_delay, throw_mode, attitude, pos_gains, Faults::default())
+}
+
+/// `simulate_split` with the sim-only fault injection (E1-sim-land, #71, session 26; registered in docs/EXPERIMENTS.md
+/// before this code). `Faults::default()` is `simulate_split`.
+#[allow(clippy::too_many_arguments)]
+pub fn simulate_split_faults(
+    plant: &QuadParams,
+    model: &QuadParams,
+    accel_bias: V3,
+    sc: &Scenario,
+    s0: State,
+    arm_delay: f32,
+    throw_mode: bool,
+    attitude: Attitude,
+    pos_gains: PositionGains,
+    faults: Faults,
+) -> (Report, EstStats) {
     const DT: f32 = 0.001;
     let mut s = s0;
     let mut pos = PositionController::new(pos_gains);
@@ -411,10 +433,12 @@ pub fn simulate_split(
     let mut trace = Vec::new();
     let steps = (sc.duration / DT) as usize;
     let mut killed = false;
+    let mut guard = Guard::new(faults);
     let mut stats = EstStats::default();
     let (mut win_n, mut bad_n) = (0u32, 0u32);
     for k in 0..steps {
         let t = k as f32 * DT;
+        faults.apply_knock(t, DT, &mut s, est.as_mut().map(|e| &mut e.0));
         let p_des = (sc.setpoint)(t);
         let gyro_noise = V3::new(rng.gauss(), rng.gauss(), rng.gauss()) * sc.gyro_noise;
         let (q_fb, rate_fb) = match est.as_mut() {
@@ -461,18 +485,14 @@ pub fn simulate_split(
             }
         };
         if k % 10 == 0 {
-            target = pos.update(&model.af, s.p, s.v, q_fb, p_des, V3::ZERO, sc.yaw, 0.01);
+            let (sp, vsp) = guard.setpoint(t, s.p, s.v, p_des, 0.01);
+            target = pos.update(&model.af, s.p, s.v, q_fb, sp, vsp, sc.yaw, 0.01);
         }
-        let limits = if throw_mode && t < arm_delay + 2.0 { Limits { kill_tilt: 4.0, ..Limits::default() } } else { Limits::default() };
-        let action = evaluate(
-            &limits,
-            &Inputs { tilt: q_fb.tilt(), setpoint_age: 0.0, kill_switch: false, battery_low: false, outside_geofence: false },
-        );
-        stats.failsafe.add(action, t, arm_delay, throw_mode);
+        let action = guard.step(t, q_fb.tilt(), arm_delay, throw_mode, &mut stats.failsafe);
         let cmd = if t < arm_delay {
             [0.0; 4]
-        } else if action == Action::Kill {
-            killed = true;
+        } else if guard.motors_off() {
+            killed |= action == Action::Kill;
             [0.0; 4]
         } else {
             let wc = att.update(q_fb, target.q_des);
@@ -485,6 +505,7 @@ pub fn simulate_split(
         // plant = model every command is already at most this, and `min` returns it unchanged.
         let cmd = cmd.map(|c| c.min(plant.geom.max_thrust));
         plant_step(plant, &mut s, &cmd, (sc.disturbance)(t), DT);
+        guard.observe(t, &s, &cmd);
         if k % 10 == 0 {
             trace.push(Sample { t, p: s.p, p_des, tilt: s.q.tilt(), sat: last_sat });
         }
@@ -495,6 +516,7 @@ pub fn simulate_split(
         stats.bad_admit_frac = if win_n > 0 { bad_n as f32 / win_n as f32 } else { 0.0 };
         stats.heading_err_end = heading_aligned(&s, m.q()).1;
     }
+    stats.land = guard.log;
     (Report { trace, killed }, stats)
 }
 
@@ -1590,6 +1612,7 @@ pub fn simulate_pos(
     let mut pt = PosTrace::default();
     let steps = (sc.duration / DT) as usize;
     let mut killed = false;
+    let mut guard = Guard::new(Faults::default());
     let mut stats = EstStats::default();
     let (mut win_n, mut bad_n) = (0u32, 0u32);
     for k in 0..steps {
@@ -1634,15 +1657,12 @@ pub fn simulate_pos(
         let (q_fb, rate_fb) = (m.q(), m.rate(gyro));
         if k % 10 == 0 {
             let (p_fb, v_fb) = if pr.feedback { (pe.p(), pe.v()) } else { (s.p, s.v) };
-            target = pos.update(&qp.af, p_fb, v_fb, q_fb, p_des, V3::ZERO, sc.yaw, 0.01);
+            let (sp, vsp) = guard.setpoint(t, p_fb, v_fb, p_des, 0.01);
+            target = pos.update(&qp.af, p_fb, v_fb, q_fb, sp, vsp, sc.yaw, 0.01);
         }
-        let action = evaluate(
-            &Limits::default(),
-            &Inputs { tilt: q_fb.tilt(), setpoint_age: 0.0, kill_switch: false, battery_low: false, outside_geofence: false },
-        );
-        stats.failsafe.add(action, t, 0.0, false);
-        let cmd = if action == Action::Kill {
-            killed = true;
+        let action = guard.step(t, q_fb.tilt(), 0.0, false, &mut stats.failsafe);
+        let cmd = if guard.motors_off() {
+            killed |= action == Action::Kill;
             [0.0; 4]
         } else {
             let wc = att.update(q_fb, target.q_des);
@@ -1653,6 +1673,7 @@ pub fn simulate_pos(
         };
         let cmd = cmd.map(|c| c.min(qp.geom.max_thrust));
         plant_step(qp, &mut s, &cmd, (sc.disturbance)(t), DT);
+        guard.observe(t, &s, &cmd);
         pe.predict(accel, q_k, DT);
         if k % 10 == 0 {
             trace.push(Sample { t, p: s.p, p_des, tilt: s.q.tilt(), sat: last_sat });
@@ -1663,6 +1684,7 @@ pub fn simulate_pos(
     stats.tilt_err_end = vec_angle(m.q().rotate_inv(V3::new(0.0, 0.0, 1.0)), s.q.rotate_inv(V3::new(0.0, 0.0, 1.0)));
     stats.bad_admit_frac = if win_n > 0 { bad_n as f32 / win_n as f32 } else { 0.0 };
     stats.heading_err_end = heading_aligned(&s, m.q()).1;
+    stats.land = guard.log;
     (Report { trace, killed }, stats, pt)
 }
 
@@ -1898,6 +1920,25 @@ pub fn simulate_out_qa(
     fb_offset: Option<V3>,
     sched: Option<QaSchedule>,
 ) -> (Report, EstStats, PosTrace, OutTrace) {
+    simulate_out_faults(qp, sc, s0, imu, policy, start, lh, r, fb_offset, sched, Faults::default())
+}
+
+/// `simulate_out_qa` with the sim-only fault injection (E1-sim-land, #71, session 26; registered in docs/EXPERIMENTS.md
+/// before this code). `Faults::default()` is `simulate_out_qa`.
+#[allow(clippy::too_many_arguments)]
+pub fn simulate_out_faults(
+    qp: &QuadParams,
+    sc: &Scenario,
+    s0: State,
+    imu: ImuParams,
+    policy: ThrowAccelPolicy,
+    start: Mahony,
+    lh: LhSim,
+    r: &OutRun,
+    fb_offset: Option<V3>,
+    sched: Option<QaSchedule>,
+    faults: Faults,
+) -> (Report, EstStats, PosTrace, OutTrace) {
     const DT: f32 = 0.001;
     let mut phase = sched.filter(|_| r.throw_mode).map(QaPhase::new);
     let mut s = s0;
@@ -1917,11 +1958,13 @@ pub fn simulate_out_qa(
     let mut ot = OutTrace::default();
     let steps = (sc.duration / DT) as usize;
     let mut killed = false;
+    let mut guard = Guard::new(faults);
     let mut stats = EstStats::default();
     let (mut win_n, mut bad_n) = (0u32, 0u32);
     let up = V3::new(0.0, 0.0, 1.0);
     for k in 0..steps {
         let t = k as f32 * DT;
+        faults.apply_knock(t, DT, &mut s, Some(&mut m));
         let p_des = (sc.setpoint)(t);
         let gyro_noise = V3::new(rng.gauss(), rng.gauss(), rng.gauss()) * sc.gyro_noise;
         let out = r.outage.is_some_and(|(a, b)| t >= a && t < b);
@@ -1976,18 +2019,14 @@ pub fn simulate_out_qa(
                 Some(d) => p_fb + d,
                 None => p_fb,
             };
-            target = pos.update(&qp.af, p_fb, v_fb, q_fb, p_des, V3::ZERO, sc.yaw, 0.01);
+            let (sp, vsp) = guard.setpoint(t, p_fb, v_fb, p_des, 0.01);
+            target = pos.update(&qp.af, p_fb, v_fb, q_fb, sp, vsp, sc.yaw, 0.01);
         }
-        let limits = if r.throw_mode && t < r.arm_delay + 2.0 { Limits { kill_tilt: 4.0, ..Limits::default() } } else { Limits::default() };
-        let action = evaluate(
-            &limits,
-            &Inputs { tilt: q_fb.tilt(), setpoint_age: 0.0, kill_switch: false, battery_low: false, outside_geofence: false },
-        );
-        stats.failsafe.add(action, t, r.arm_delay, r.throw_mode);
+        let action = guard.step(t, q_fb.tilt(), r.arm_delay, r.throw_mode, &mut stats.failsafe);
         let cmd = if t < r.arm_delay {
             [0.0; 4]
-        } else if action == Action::Kill {
-            killed = true;
+        } else if guard.motors_off() {
+            killed |= action == Action::Kill;
             [0.0; 4]
         } else {
             let wc = att.update(q_fb, target.q_des);
@@ -1998,6 +2037,7 @@ pub fn simulate_out_qa(
         };
         let cmd = cmd.map(|c| c.min(qp.geom.max_thrust));
         plant_step(qp, &mut s, &cmd, (sc.disturbance)(t), DT);
+        guard.observe(t, &s, &cmd);
         pe.predict(accel, q_k, DT);
         if k % 10 == 0 {
             trace.push(Sample { t, p: s.p, p_des, tilt: s.q.tilt(), sat: last_sat });
@@ -2013,6 +2053,7 @@ pub fn simulate_out_qa(
     stats.bad_admit_frac = if win_n > 0 { bad_n as f32 / win_n as f32 } else { 0.0 };
     stats.heading_err_end = heading_aligned(&s, m.q()).1;
     ot.qa_switch = phase.and_then(|ph| ph.recovered_at());
+    stats.land = guard.log;
     (Report { trace, killed }, stats, pt, ot)
 }
 
