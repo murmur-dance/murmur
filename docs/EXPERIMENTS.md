@@ -4254,3 +4254,91 @@ MISMATCH, VOID or FAILED line. Every parameter is PLACEHOLDER.
 - The before check compares the headline numbers and verdicts, plus E9-sim-sens's full table, not every number in
   every section.
 - `Live` and the wasm are covered by C3 and the identity check, not here.
+
+## Floor reaction registration (session 27, #74 option 1; committed before any floor code or run)
+
+**Decision.** Scott on #74 ("opt 1 then opt 2 later as described"):
+- The sim's specific force includes the floor pushing back, as a registered change.
+- Results of registered experiments that start on the floor are re-registered and rerun as new rows, and no old
+  result is relabelled.
+- Then E1-sim-land's L3 is rerun under its own registration.
+
+**The model (PLACEHOLDER: a rigid point contact, vertical only).** `plant_step` already holds z >= 0 and v_z >= 0, so a
+drone resting on the floor has no vertical acceleration and feels the floor. `specific_force` will read that.
+- Let f_w be the world-frame specific force the function returns today (thrust, disturbance, drag), and s the state at
+  the start of the step.
+- If s.p.z == 0.0 (the plant's clamp) and f_w.z < g, the floor adds (0, 0, g - f_w.z) in the world frame, rotated into
+  the body frame. Otherwise the result is bit-equal to today's.
+- Not modelled:
+  - the impulse on the step that reaches the floor (the clamp's one-step velocity change);
+  - friction, and any torque from the floor;
+  - a tilted drone resting on an edge. The contact is vertical at the centre of mass.
+- `plant_step` does not change, so the truth moves exactly as before; only the accelerometer reading changes.
+- Every caller gets the change: `simulate_split_faults`, `detect_after_release`, `free_flight_imu_biased`,
+  `simulate_pos`, `simulate_out_faults` and `Live`.
+
+**Checks of the model.** A new file, `sim/tests/floor.rs`, written after this registration and before any run:
+- F1: at rest on the floor with the motors off, the reading is R^T (0, 0, g) within 1e-5 m/s^2: level, and tilted
+  by 0.5 and 2.5 rad.
+- F2: on the floor with thrust below weight, the world-frame vertical reading is g. With thrust above weight, the
+  reading equals today's formula bit for bit.
+- F3: off the floor (z > 0), over the states in `imu_estimator.rs` and 1,000 seeded random states, the reading equals
+  today's formula bit for bit. The test keeps today's formula as a private reference.
+- F4: the plant's finite-difference acceleration plus g, rotated into the body frame, equals the reading at rest on
+  the floor within 1e-2. The same check against today's formula must fail, so the probe can fail.
+
+**What can move, by construction.**
+- Nothing changes until the accelerometer is fed a state at z = 0.
+- Truth-attitude loops never read the accelerometer, so E1-sim, E9-sim and E1-sim-land's L1 cannot move.
+- A throw that does not crash never reaches z = 0, because a crash is min z < 0.05 m. So no ok or crash count in any
+  throw experiment can move. What can move:
+  - quantities read after first contact in crashed throws;
+  - a release detector that would have fired only on the floor;
+  - every run that starts on the floor with an accelerometer-fed estimator: the hovers and circles of the E2 family
+    (E2-sim, -out, -bias, -bias-lo, -qa). Their throws, and E9-sim-pos's, start in the air.
+
+**The regression run.**
+- Every sim binary in its default mode, at this registration's commit (before) and at the floor commit (after), each
+  side in its own scratch worktree. That is the 27 files in `crates/sim/src/bin` minus cflog (a bench log reader), fig
+  (figures of recorded rows) and hover_land (below): 24 binaries, three of them diagnostics, reported as such.
+- hover_land is not run here. E1-sim-land is rerun only under its own registration, written after the floor code and
+  before that run.
+- The comparison is a byte diff of the whole output, with provenance and wall-clock lines masked. Before is the code
+  session 26 re-ran. It must exit 0 with every control holding, and the throw binaries are checked against the record
+  as in session 26's re-runs.
+
+**Re-registered now, before the run.** Every experiment whose after output differs from its before output in any
+line:
+- It gets new rows named "<name> (floor)": its question, metric, pass lines, seeds, parameters and binary, unchanged,
+  plus the floor model. Its after output is that result, recorded as new rows. The old rows stay as they are, with a
+  pointer to the new ones.
+- An experiment whose output does not move gets one line: unchanged under the floor model.
+- A control that pins a recorded constant from a run the floor model moves would void its binary. Examples:
+  pos_bias's C2 pins E2-sim-out's printed rows, and pos_bias_lo's K0 pins E2-sim-bias's.
+  - Such a control is repointed in its own commit before that binary's after run, to the same quantity in the
+    upstream experiment's "(floor)" rows. The upstream experiments run first.
+  - The commit prints the old and new constants. The control's job, that the binary rebuilds the upstream rows, is
+    kept.
+  - Any other control failure is reported as VOID. It is not edited.
+- An inherited test that fails after the change is reported and not edited. The change does not merge until Scott
+  decides.
+
+**Not covered.**
+- What a real accelerometer reads on a real floor, and impacts.
+- Hardware. Nothing armed.
+- E1-sim-land's rows (its own registration).
+- The published figures of old rows. bin/fig is not re-run.
+
+**Forecast.**
+- F1-F4 pass at the first run: 85%. The likeliest miss is F4's tolerance, if the clamp's step is not what I think:
+  10%.
+- No ok or crash count moves in any throw experiment: 97%.
+- An after-contact field moves somewhere in the throw experiments (fix counts in crashed rows, like E9-sim-sens #11 at
+  0.08 s): 70%.
+- The detect experiments' latency and missed counts do not move: 85%.
+- Every E2-family experiment moves (E2-sim, -out, -bias, -bias-lo, -qa): 90%. E9-sim-pos moves only after contact. E2-sim's main rows
+  stay within +-10% of the old: 70%.
+- At least one control needs repointing (pos_bias C2, pos_bias_lo K0): 85%.
+- An inherited test fails: 20%. The likeliest are `position.rs`' settled offsets or `tilt_out.rs`' 5 s errors.
+- Me: I miss a caller or a binary. Checked by grepping `specific_force(` and listing `bin/`, in the same output as the
+  run: 20%.
