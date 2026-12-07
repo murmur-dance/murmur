@@ -3979,3 +3979,37 @@ With no noise of any kind, the 20 seeds fly the same flight, so worst equals RMS
   misled me: a hovering drone that took off from the ground is not still.
 - C beyond 1/3 with D3: not triggered (0.180). A deterministic part remains, as the heading candidate would leave
   one. Not tested.
+
+## #71 failsafe diagnostic (session 26; unregistered, forecast a1464b5, before the counter or the binary)
+
+**Question (#71 (a)).** The sim loops act only on Kill. How often does the failsafe return Land or Kill in the recorded
+throw runs, before arming, armed inside the throw window (t < arming + 2 s) and after it? Only a step after the window
+can be changed by Scott's #71 decision (no tilt Land or Kill in the window; Land acted on; Land and Kill latching).
+
+**Run.** `bin/failsafe_diag` at 388e406, clean, rustc 1.99.1, 44.4 s. It counts with `FailsafeCount` (62acb49), which
+changes no run. Domain: ideal-state sim (E9-sim); estimated-attitude, ideal-position sim (the rest). Every parameter is
+PLACEHOLDER.
+- Coverage: the four throw experiments `refrows` rebuilds, on their full grids, 255 conditions x 300 throws:
+  - E9-sim, 5 delays;
+  - E9-sim-est's gate rows and E9-sim-est2's policy rows, b = 0, 0.01, 0.05, 0.2;
+  - E9-sim-est3, b = 0-0.05, e0 = 0-0.5, policy and gate.
+- Controls, all held:
+  - K1: ok and crash equal `refrows`' in all 255 conditions;
+  - K2: they equal the record's constants in the 40 conditions that have one;
+  - K3: the counter sees a Kill after the window when upside down, and nothing in a level hover.
+
+**Result.**
+- After the window: no Land step and no Kill step in any throw of any condition.
+- Kill: none before arming and none in the window (kill_tilt 4.0 > pi).
+- Land, which the loops ignore today, by throws per condition:
+  - before arming, 195-251 of 300 (55,881 throws over all conditions);
+  - armed inside the window, 183-197 of 300 (48,469).
+
+**Reading.** In these four experiments the decision cannot move a result.
+- Inside the window, Land is ignored today and will be suspended, and Kill cannot fire there now or after the change.
+- After the window, nothing fires, so neither the new Land nor the latching changes a step.
+
+**Not covered.**
+- The other recorded throw experiments, which have their own harnesses: hand, detect 1-3, lh 1-2, sens, izone,
+  held_trigger, pos, qa and out. Whether they may be re-run as a regression check is with Scott (via murmur-dance-be).
+- Runs outside throw mode (the hovers, E2), where every armed step counts as "after".
