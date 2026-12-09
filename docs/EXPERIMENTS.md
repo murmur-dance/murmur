@@ -4346,3 +4346,34 @@ line:
 - An inherited test fails: 20%. The likeliest are `position.rs`' settled offsets or `tilt_out.rs`' 5 s errors.
 - Me: I miss a caller or a binary. Checked by grepping `specific_force(` and listing `bin/`, in the same output as the
   run: 20%.
+
+## E1-sim-land (floor) registration (session 27, #74; after the floor code d6b782d, before any hover_land run with it)
+
+**Question.** Scott on #74: after the floor change, "E1-sim-land's L3 is rerun under its own registration". With the
+floor's reaction in the specific force, do L3 (`simulate_out` closed loop, tilt mode) and the rest of E1-sim-land pass
+the lines registered at cfacffe?
+
+**Run.** `bin/hover_land`, unchanged, once, at this registration's commit, which includes the floor model.
+- Everything else is E1-sim-land's (cfacffe): the triggers, the seeds, the Land and failsafe parameters (K0), and
+  P1-P7 on the same rows.
+- Domain: L1 ideal-state sim; L2 estimated-attitude, ideal-position sim; L3 estimated-state sim (closed loop). Every
+  parameter is PLACEHOLDER, the floor included.
+- M0, a labelled regression check (Scott's "yes" on #71): hover_land at 5e41760, before the floor, must reproduce
+  every number in E1-sim-land's recorded table and its three P7 values. Otherwise this run is void.
+- M1: L1's five rows are byte-identical between M0 and the floor run, because the truth never reads the
+  accelerometer.
+
+**New rows.** "E1-sim-land (floor)", recorded as new rows; the old rows stay.
+- L3's five rows answer the question.
+- L2 also starts on the floor, so its five rows are "(floor)" rows too, by the floor registration's rule.
+- It passes if P1-P6 hold on all 12 trigger rows and P7 holds on all 3 controls.
+
+**Forecast.**
+- L3 declares touchdown (P2) and cuts the motors (P6) in all four trigger rows: 70%. The likeliest miss is that the
+  vertical-speed estimate still sits below -0.05 m/s on the floor for another reason, such as the tilt filter's own
+  accelerometer model: 20%.
+- P1 and P3-P5 still hold in L3: 90%. L2 passes every line again: 90%. P7 holds on all three: 90%.
+- E1-sim-land (floor) passes overall: 60%.
+- After the run, unregistered: `hover_land --diag`. The vertical-speed estimate's median after contact is within
+  +-0.05 m/s in all four L3 rows: 70%.
+- Me: I miscopy one of the 15 rows into the record: 20%. Checked by script against the output.
