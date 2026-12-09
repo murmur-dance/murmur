@@ -936,3 +936,24 @@ Newest at the bottom. Failures stay in.
     throw crashes either way.
   - `throw_sens --diag` (e9ace03; forecast 438cd65): 5,783 throws moved, each with an after-window Land that the old
     loop ignored. No verdict moves.
+
+## 2026-12-07 to 12-09 (session 27): #74 option 1, the floor's reaction in the specific force
+- Scott decided #74: "opt 1 then opt 2 later as described". Relayed by murmur-dance-be, and the resume by
+  murmur-dance-85.
+- Registration 5e41760, before any code. floor.rs F1-F4 at 9c1f507: they failed on the old formula, except F3.
+- The model at d6b782d (PLACEHOLDER): on the floor, the vertical specific force is held at g. F1-F4 pass, and the
+  inherited suite passes, 228 of 228.
+- Regression run, 24 binaries before and after:
+  - no verdict moves;
+  - 13 binaries are byte-identical;
+  - "(floor)" rows for E2-sim, -out, -bias, -bias-lo and -qa, E9-sim-detect2 and -detect3 (stress rows) and
+    E9-sim-sens (three rows).
+- Controls repointed by the registered rule: 5453410 (throw_detect3), 850eb46 (pos_bias_lo), f7757e6 (pos_qa).
+- E1-sim-land (floor), registered at 85e6b51 and run there: **PASS**. L3 now declares touchdown 0.49 s after contact.
+- Forecast miss: I said no throw crash count could move. E9-sim-sens #7's did. The old 0 g reading on the floor let the
+  release detector fire there, and those throws were flown from the floor and counted as crashes.
+- Warts:
+  - The session ended mid-run and resumed two days later. The detached runners had finished.
+  - A perl `|` delimiter collided with `\|` and mangled pos_bias_lo.rs before commit. It was restored from HEAD and
+    redone.
+  - I wrote "at most 0.08 mm" before measuring it. It is 0.29 mm, and was fixed before commit.
