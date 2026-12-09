@@ -36,7 +36,10 @@ const D2_LAT: (usize, usize, usize, usize) = (100, 100, 100, 14_400);
 const D2_C: (usize, usize, usize) = (14_256, 296, 144);
 const D2_LATE: usize = 7;
 const D2_IZZ: [(f32, usize, usize, usize); 2] = [(0.9, 0, 120, 194), (1.1, 0, 328, 250)]; // s, missed, over budget, max ms
-const D2_ISO_MISSED: usize = 6_736;
+/// D2 J iso missed. Session 09 printed 6,736 under the old specific force. Repointed (session 27, the floor reaction
+/// registration's rule) to E9-sim-detect2 (floor), `bin/throw_detect2` at d6b782d: 6,960.
+const D2_ISO_MISSED: usize = 6_960;
+const D2_ISO_MISSED_S09: usize = 6_736;
 const GYRO_NOISE: f32 = 0.05; // rad/s, PLACEHOLDER
 const ACCEL_NOISE: f32 = 0.05; // m/s^2, PLACEHOLDER
 const ACCEL_SEED: u64 = 13; // flight
@@ -532,7 +535,7 @@ fn main() {
         }
     }
     let iso_missed = tsum(&|o| o.d2[3].missed);
-    println!("control D2 J iso: missed {iso_missed} (session 09: {D2_ISO_MISSED})");
+    println!("control D2 J iso: missed {iso_missed} (E9-sim-detect2 (floor): {D2_ISO_MISSED}; session 09, before the floor: {D2_ISO_MISSED_S09})");
     if iso_missed != D2_ISO_MISSED {
         void.push("D2 J iso".to_string());
     }
