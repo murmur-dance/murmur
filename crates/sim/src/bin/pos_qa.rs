@@ -722,7 +722,9 @@ fn main() {
     }
     let e_arm: Vec<String> = (0..3).map(|j| p95_mm(&a.t(Filt::Tilt, BASE, 0.0).e_arm[j])).collect();
     k0.push(("base tilt T L = 0 |e| at arming p95".to_string(), e_arm.join(" / "), "13.53 / 14.79 / 16.31".to_string()));
-    for (b, want_h, want_c) in [(0.0, "20.75", "37.72"), (0.01, "20.79", "38.13")] {
+    // Repointed (session 27, the floor registration's rule) to E2-sim-bias (floor), `bin/pos_bias` at 5453410; before
+    // the floor 20.75 / 37.72 and 20.79 / 38.13.
+    for (b, want_h, want_c) in [(0.0, "20.77", "37.73"), (0.01, "20.80", "38.14")] {
         for (s, want) in [(Scen::H, want_h), (Scen::C, want_c)] {
             k0.push((format!("base bias {} b = {b} L = 1.0 worst max |e|", tag(s)), wmax(a.hc(s, Filt::Bias, BASE, true, Some(1.0), b)), want.to_string()));
         }
@@ -732,7 +734,8 @@ fn main() {
     k0.push(("base bias T L = 0 D p95".to_string(), d_p95(Filt::Bias, BASE), "34.31 / 35.52 / 33.36".to_string()));
     k0.push(("E2 mode T L = 0 D p95".to_string(), d_p95(Filt::E2, BASE), "25.97 / 28.06 / 26.61".to_string()));
     let q2 = Cand::One(1e-2);
-    for (s, want) in [(Scen::H, "45.76"), (Scen::C, "42.21")] {
+    // Repointed (session 27, as above) to E2-sim-out (floor)'s A1, `bin/pos_out` at d6b782d; before the floor 45.76 / 42.21.
+    for (s, want) in [(Scen::H, "45.77"), (Scen::C, "42.19")] {
         k0.push((format!("q_a 1e-2 tilt {} L = 1.0 worst max |e|", tag(s)), wmax(a.hc(s, Filt::Tilt, q2, true, Some(1.0), 0.0)), want.to_string()));
     }
     k0.push(("q_a 1e-2 tilt T L = 0 D p95".to_string(), d_p95(Filt::Tilt, q2), "28.30 / 28.34 / 27.69".to_string()));
