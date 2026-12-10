@@ -207,9 +207,7 @@ pub struct ImuParams {
 /// specific force below g, the floor makes up the difference, as the clamp does for the motion. PLACEHOLDER: a rigid
 /// point contact, vertical only. Not modelled: the impulse on the step that reaches the floor, friction, torque.
 pub fn specific_force(qp: &QuadParams, s: &State, dist: V3) -> V3 {
-    let f: f32 = s.thrust.iter().sum();
-    let ext = dist * (1.0 / qp.af.mass) - s.v * qp.drag;
-    let free = V3::new(0.0, 0.0, f / qp.af.mass) + s.q.rotate_inv(ext);
+    let free = specific_force_free(qp, s, dist);
     if s.p.z == 0.0 {
         let up = s.q.rotate(free).z;
         if up < GRAVITY {
@@ -217,6 +215,14 @@ pub fn specific_force(qp: &QuadParams, s: &State, dist: V3) -> V3 {
         }
     }
     free
+}
+
+/// The specific force without the floor's reaction: thrust, disturbance and drag only. This is `specific_force` before
+/// #74 (session 27), kept for the sim-only `Faults::accel_no_floor` (E1-sim-land2, #77, session 28).
+pub fn specific_force_free(qp: &QuadParams, s: &State, dist: V3) -> V3 {
+    let f: f32 = s.thrust.iter().sum();
+    let ext = dist * (1.0 / qp.af.mass) - s.v * qp.drag;
+    V3::new(0.0, 0.0, f / qp.af.mass) + s.q.rotate_inv(ext)
 }
 
 /// Rotation angle between two attitudes, rad.
@@ -474,7 +480,7 @@ pub fn simulate_split_faults(
                 }
                 let gyro = s.w + imu.gyro_bias + gyro_noise;
                 let an = V3::new(arng.gauss(), arng.gauss(), arng.gauss()) * imu.accel_noise;
-                let accel = plus_bias(specific_force(plant, &s, (sc.disturbance)(t)) + an, accel_bias);
+                let accel = plus_bias(faults.accel(plant, &s, (sc.disturbance)(t)) + an, accel_bias);
                 let up_true = s.q.rotate_inv(V3::new(0.0, 0.0, 1.0));
                 let used = match *gate {
                     Gate::Magnitude => m.update(gyro, accel, DT),
@@ -502,6 +508,7 @@ pub fn simulate_split_faults(
         if k % 10 == 0 {
             let (sp, vsp) = guard.setpoint(t, s.p, s.v, p_des, 0.01);
             target = pos.update(&model.af, s.p, s.v, q_fb, sp, vsp, sc.yaw, 0.01);
+            guard.commanded(target.thrust / (model.af.mass * GRAVITY));
         }
         let action = guard.step(t, q_fb.tilt(), arm_delay, throw_mode, &mut stats.failsafe);
         let cmd = if t < arm_delay {
@@ -1610,6 +1617,23 @@ pub fn simulate_pos(
     lh: LhSim,
     pr: &PosRun,
 ) -> (Report, EstStats, PosTrace) {
+    simulate_pos_faults(qp, sc, s0, imu, policy, start, lh, pr, Faults::default())
+}
+
+/// `simulate_pos` with the sim-only fault injection and switches (E1-sim-land2, #77, session 28; registered in
+/// docs/EXPERIMENTS.md before this code). `Faults::default()` is `simulate_pos`.
+#[allow(clippy::too_many_arguments)]
+pub fn simulate_pos_faults(
+    qp: &QuadParams,
+    sc: &Scenario,
+    s0: State,
+    imu: ImuParams,
+    policy: ThrowAccelPolicy,
+    start: Mahony,
+    lh: LhSim,
+    pr: &PosRun,
+    faults: Faults,
+) -> (Report, EstStats, PosTrace) {
     const DT: f32 = 0.001;
     let mut s = s0;
     let mut pos = PositionController::new(PositionGains::default());
@@ -1627,11 +1651,12 @@ pub fn simulate_pos(
     let mut pt = PosTrace::default();
     let steps = (sc.duration / DT) as usize;
     let mut killed = false;
-    let mut guard = Guard::new(Faults::default());
+    let mut guard = Guard::new(faults);
     let mut stats = EstStats::default();
     let (mut win_n, mut bad_n) = (0u32, 0u32);
     for k in 0..steps {
         let t = k as f32 * DT;
+        faults.apply_knock(t, DT, &mut s, Some(&mut m));
         let p_des = (sc.setpoint)(t);
         let gyro_noise = V3::new(rng.gauss(), rng.gauss(), rng.gauss()) * sc.gyro_noise;
         let out = pr.outage.is_some_and(|(a, b)| t >= a && t < b);
@@ -1657,7 +1682,7 @@ pub fn simulate_pos(
         }
         let gyro = s.w + imu.gyro_bias + gyro_noise;
         let an = V3::new(arng.gauss(), arng.gauss(), arng.gauss()) * imu.accel_noise;
-        let accel = specific_force(qp, &s, (sc.disturbance)(t)) + an;
+        let accel = faults.accel(qp, &s, (sc.disturbance)(t)) + an;
         let up_true = s.q.rotate_inv(V3::new(0.0, 0.0, 1.0));
         let q_k = m.q();
         let admit = policy.admit(&m, accel, None);
@@ -1674,6 +1699,7 @@ pub fn simulate_pos(
             let (p_fb, v_fb) = if pr.feedback { (pe.p(), pe.v()) } else { (s.p, s.v) };
             let (sp, vsp) = guard.setpoint(t, p_fb, v_fb, p_des, 0.01);
             target = pos.update(&qp.af, p_fb, v_fb, q_fb, sp, vsp, sc.yaw, 0.01);
+            guard.commanded(target.thrust / (qp.af.mass * GRAVITY));
         }
         let action = guard.step(t, q_fb.tilt(), 0.0, false, &mut stats.failsafe);
         let cmd = if guard.motors_off() {
@@ -2007,7 +2033,7 @@ pub fn simulate_out_faults(
         }
         let gyro = s.w + imu.gyro_bias + gyro_noise;
         let an = V3::new(arng.gauss(), arng.gauss(), arng.gauss()) * imu.accel_noise;
-        let accel = specific_force(qp, &s, (sc.disturbance)(t)) + an;
+        let accel = faults.accel(qp, &s, (sc.disturbance)(t)) + an;
         let up_true = s.q.rotate_inv(up);
         let q_k = m.q();
         let since_arm = if r.throw_mode { Some(t - r.arm_delay) } else { None };
@@ -2036,6 +2062,7 @@ pub fn simulate_out_faults(
             };
             let (sp, vsp) = guard.setpoint(t, p_fb, v_fb, p_des, 0.01);
             target = pos.update(&qp.af, p_fb, v_fb, q_fb, sp, vsp, sc.yaw, 0.01);
+            guard.commanded(target.thrust / (qp.af.mass * GRAVITY));
         }
         let action = guard.step(t, q_fb.tilt(), r.arm_delay, r.throw_mode, &mut stats.failsafe);
         let cmd = if t < r.arm_delay {
