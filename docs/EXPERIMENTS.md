@@ -17,13 +17,19 @@ placeholders").
 |---|---|---|---|---|
 | E1-sim | Controller + mixer hover in sim | hover RMS, last 10 s, gyro noise 0.05 rad/s | < 10 cm | PASS: 0.2 mm (ideal state, `tests/acceptance.rs`) |
 | E1-sim-land | The failsafe's Land (#71): with Scott's decision in murmur-core (no tilt Land or Kill in the throw window; Land holds x-y and descends; Land and Kill latch), does each Land trigger in a hover (a knock, a stale setpoint, a low battery, the geofence) end in a soft touchdown in each flight loop, and does any registered throw result move? Ideal-state, estimated-attitude and estimated-state sim | per row: Land latched, touchdown, speed, tilt and x-y offset at first contact, motors off after; the throw fingerprint | P1-P6 in all 12 trigger rows, P7 in the 3 controls; C1-C3 | FAIL in sim: L1 and L2 PASS (8 trigger rows, contact at 0.297-0.310 m/s); L3 (estimated-state, closed loop) reaches the floor softly but never declares touchdown (P2, P6 FAIL in all 4); P7 PASS; C1-C3 held (`bin/hover_land`, c72250b); throw re-runs: 18 of 19 binaries unchanged, one non-line field moves (E9-sim-sens #11 at 0.08 s, fixes per throw 418 -> 417; see "Throw re-runs") |
+| E1-sim-land (floor) | E1-sim-land with the floor's reaction in the specific force (#74, session 27; its own registration) | as E1-sim-land | as E1-sim-land (P1-P7 unchanged) | PASS in sim: all 15 rows. L3 (estimated-state, closed loop) now declares touchdown 0.49 s after contact (13.890 / 14.300 / 13.800 / 13.800 s), with no motor command after it; L1 byte-identical, L2 unchanged in print; P7 PASS; every parameter PLACEHOLDER, the floor included (`bin/hover_land`, 85e6b51) |
 | E1 | Clean-room FC hovers under optical flow + ToF | hover RMS over 60 s | < 10 cm | not started |
 | E2 | Localization accuracy per stack | RMS vs ground truth | fused < 3 cm static, < 5 cm moving | not started |
 | E2-sim | Lighthouse stack only: IMU + sweep-angle Kalman position estimator, two PLACEHOLDER stations, E1's hover and a 1 m/s circle, controller on the truth (open loop) and on the estimate (closed loop); estimated-state sim | RMS \|p_hat - p\| over [10, 20) s, every one of 20 seeds | E2's: < 3 cm hover, < 5 cm circle; closed-loop hover also E1-sim's < 10 cm | PASS in sim: worst RMS_e 0.95 mm hover, 2.15 mm circle (about 1.4 m/s) open loop; 0.95 / 2.21 mm closed loop, hover track RMS 4.37 mm (`bin/pos_lh`, f09c8b8). One station off fails (42.00 mm hover, #47); a 1 s outage in the circle reaches 1180 mm (#46) |
+| E2-sim (floor) | E2-sim with the floor's reaction in the specific force (#74, session 27) | as E2-sim | as E2-sim | PASS in sim, as before: main rows unchanged in print (0.95 / 2.15 mm open, 0.95 / 2.21 mm closed, hover track 4.37 mm). Moved: the IMU-only control C2 (lowest RMS_e 296.4 mm, was 1040.8; its >= 30 mm holds) and stress rows by at most 0.02 mm (`bin/pos_lh`, d6b782d) |
 | E2-sim-out | Position through a Lighthouse outage (#46): an 8-state filter that also estimates tilt from the sweeps, both stations off for L s in E2-sim's hover and circle, and a throw whose hand covers the receiver for the last L s before release; controller on the estimate; estimated-state sim | max \|p_hat - p\| through the outage and 1 s after; throw success | L <= 1 s: max \|e\| and the truth's departure < 10 cm, E2's line back within 1 s, every seed; throws >= 95% at 50 / 100 / 150 ms; E2-sim's L1-L4 kept | PASS in sim: worst max \|e\| at L = 1 s 19.31 mm hover, 31.39 mm circle, closed loop (E2 mode: 65.49 mm and 2.90 m); throws 299 / 298 / 293 at every L <= 2 s, the same as E2 mode and E9-sim, so the throw line does not separate the estimators; E2-sim's rows 0.61 mm (`bin/pos_out`, 7f7012b) |
+| E2-sim-out (floor) | E2-sim-out with the floor's reaction (#74, session 27) | as E2-sim-out | as E2-sim-out | PASS in sim, every verdict as before: at L = 1 s 19.31 mm hover, 31.39 mm circle, closed loop, unchanged (E2 mode: 65.47 mm and 2.90 m); throws 299 / 298 / 293; E2-sim's rows 0.61 mm. The attribution row A2 (no line) still runs away in the circle, 33571.00 mm against 251518.22 (`bin/pos_out`, d6b782d) |
 | E2-sim-bias | Gyro bias in flight (#53): E2-sim-out's filter plus three gyro-bias states fed by the tilt correction, gyro bias 0.005-0.02 rad/s, both stations off for up to 1 s in hover and circle; controller on the estimate; estimated-state sim | max \|p_hat - p\| through the outage and 1 s after, every seed | E2-sim-out's lines at every bias; at 0.01 rad/s and 1 s, under 5 cm (session 19's filter: 52.70 / 62.66 mm); E2-sim and E2-sim-out kept | PASS in sim: worst max \|e\| at L = 1 s and b = 0.01 rad/s 20.79 mm hover, 38.13 mm circle (tilt mode 52.70 / 62.66); 20.75-20.95 / 37.72-39.78 mm for b = 0-0.05, but zero bias costs 1.44 / 6.33 mm against tilt mode; x-y bias estimate off by about 1.2 mrad/s at every b; E2-sim's rows 0.61 mm, throws 299 / 298 / 293 (`bin/pos_bias`, 50db652) |
+| E2-sim-bias (floor) | E2-sim-bias with the floor's reaction (#74, session 27) | as E2-sim-bias | as E2-sim-bias | PASS in sim, every verdict as before: at L = 1 s and b = 0.01 rad/s 20.80 mm hover, 38.14 mm circle (tilt mode 52.70 / 62.66); 20.77-20.97 / 37.73-39.79 mm for b = 0-0.05, against tilt mode's 19.31 / 31.39 at zero bias; x-y bias estimate off by about 1.2 mrad/s; throws 299 / 298 / 293 (`bin/pos_bias`, 5453410) |
 | E2-sim-bias-lo | Bias mode at small gyro bias (#55): why its x-y bias estimate sits near 1.2 mrad/s at zero bias (IMU noise switched off one source at a time; q_b and start sd as diagnostics), and the gyro bias, 0-0.01 rad/s, above which bias mode beats tilt mode in a 1 s and 2 s outage, hover and circle; estimated-state sim | worst max \|e\| over the outage and 1 s after, per filter and bias; the x-y bias error at 6 / 12 / 20 s | S1: still drone, bias error < 1e-3 rad/s and tilt error < 2e-3 rad after 20 s, every bias-mode parameter set; the two questions by registered reading rules | S1 PASS (V0, V4, V5); bias mode starts to beat tilt mode at 0.0015-0.003 rad/s (H (0.0015, 0.002] at L = 1 and 2; C (0.002, 0.003] at L = 1, (0.0015, 0.002] at L = 2); the floor, by the reading, is "not the IMU's white noise": no gyro noise leaves 0.269 (H) / 0.378 (C) of it, and the diagnostic puts most of the rest on sweep noise; recommendation: neither (`bin/pos_bias_lo`, 10c98a8) |
+| E2-sim-bias-lo (floor) | E2-sim-bias-lo with the floor's reaction (#74, session 27) | as E2-sim-bias-lo | as E2-sim-bias-lo | as before: S1 PASS (V0, V4, V5); the crossovers unchanged (H (0.0015, 0.002] at L = 1 and 2; C (0.002, 0.003] at L = 1, (0.0015, 0.002] at L = 2); the floor reading unchanged, "not the IMU's white noise" (no gyro noise leaves 0.267 (H) / 0.377 (C) of it); recommendation: neither (`bin/pos_bias_lo`, f7757e6; K0 repointed) |
 | E2-sim-qa | The q_a setting (#58): tilt and bias mode at one q_a (3e-4 to 1e-2) or a q_a that is raised from release until the throw is recovered, against E2 mode's throw departure, with E2-sim's, E2-sim-out's, E2-sim-bias's and E9-sim-pos's lines as regressions; estimated-state sim | per candidate and filter: D p95 over ok throws against E2 mode's; the regression lines | D p95 <= 1.10 x E2 mode's at L = 0 and 1 s and each delay, and every regression line | by the registered reading, one q_a serves both in sim: tilt mode at 1e-2 (D p95 27.34-29.17 mm, E2 mode 25.97-28.06; the 1 s hover outage 45.76 mm against 19.31 at 1e-4), bias mode at 3e-3 (26.03-28.16 mm; 37.77 mm); the q_a that changes after release (S) fails, D p95 31.32-73.28 mm; nothing adopted (`bin/pos_qa`, 63788ed). Bias mode's 3e-3 is held after a still-drone probe: tilt error 2.04-2.18 mrad against 0.49-0.60 at 1e-4 (#65) |
+| E2-sim-qa (floor) | E2-sim-qa with the floor's reaction (#74, session 27) | as E2-sim-qa | as E2-sim-qa | by the registered reading, as before: tilt mode at 1e-2 (D p95 27.34-29.17 mm, E2 mode 25.97-28.06; the 1 s hover outage 45.77 mm against 19.31 at 1e-4), bias mode at 3e-3 (26.03-28.16 mm; 37.70 mm); S fails, D p95 31.32-73.28 mm; nothing adopted (`bin/pos_qa`, f7757e6; K0 repointed) |
 | REF-bench | Reference platform (Crazyflie 2.1 Brushless, Lighthouse V2) proxy measurements: REF-imu, REF-lh, REF-place, REF-start, REF-throw (#42); bench, the reference platform's parts, not murmur's | per measurement, in the registration | comparisons with the sim's PLACEHOLDERs and breaks; predictions registered | registered (session 17); reader and REF-imu analysis written (`bin/cflog`); no hardware yet |
 | E3 | UWB drone-to-drone range error | error vs reference, 0.5-5 m | < 10 cm | not started |
 | E4 | Radio scaling | latency, trajectory-update loss vs N=2,4,8,16 | loss < 1% at N=8 | not started |
@@ -48,7 +54,9 @@ placeholders").
 | E9-sim-heading | E9-sim-est3 with a release *heading*-estimate error psi0 = 0-1.5 rad instead of tilt (tilt error 0; and 0.20 rad, reported), policy and gate, paired; estimated-attitude, ideal-position sim | success rate; tolerance (largest psi0 that holds) | policy, tilt error 0: >= 95% at every arm delay <= 150 ms, every b <= 0.05, at every psi0 <= 0.20 rad | PASS in sim: tolerance 0.20 rad (lowest cell 289; 244 at 0.30); 0.10 rad with tilt error 0.20 (288; 279 at 0.20); the gate holds at no psi0. A heading error corrupts the tilt estimate; a diagnostic with exact tilt holds through 0.75 rad (`bin/throw_heading`, 4b42e57; `bin/throw_heading_diag`, 6dfc582); #20 |
 | E9-sim-detect | IMU-only release detector D1 (|a| < 0.3 g for 100 ms while held) in place of the arm-delay timer, over the session 05/06 PLACEHOLDER hand model plus a release ramp; IMU-model sim (a, b) and estimated-attitude, ideal-position sim with heading aligned (c) | (a) latency from contact end; (b) false triggers and near misses; (c) throw success | (a) every release detected, max latency <= 125 ms; (b) zero false triggers in 8,100 no-release and 14,400 throw sequences; (c) >= 95% in all 48 throw conditions | (a) PASS: max latency 100 ms (budget 125), none missed; (b) FAIL: 30 false triggers in 8,100 no-release and 44 early fires in 14,400 throws, all early fires at A 1 g, T_w 0.5 s; (c) PASS: lowest 285 of 300 (`bin/throw_detect`, a597540); #23 |
 | E9-sim-detect2 | D2: D1's magnitude run plus a gyro check that the motion is torque-free over the run (detector inertia PLACEHOLDER), same sequences as E9-sim-detect; IMU-model sim (a, b) and estimated-attitude, ideal-position sim with heading aligned (c) | as E9-sim-detect | as E9-sim-detect, with D2 | (a) PASS: D2 latency equals D1's in every throw, max 100 ms, none missed; (b) PASS: 0 false triggers in 8,100 no-release and 0 early fires in 14,400 throws (D1 control: 30 + 44); (c) PASS: lowest 296 of 300. Rests on the PLACEHOLDER hand rotating the drone during its 0 g phase; detector Izz off 10% puts up to 328 of 14,400 latencies past 125 ms (`bin/throw_detect2`, e364015); #23, #25 |
+| E9-sim-detect2 (floor) | E9-sim-detect2 with the floor's reaction (#74, session 27) | as E9-sim-detect2 | as E9-sim-detect2 | (a), (b), (c) PASS, with the same numbers. Only the J iso stress line moves: 6,960 missed (was 6,736), latency max 720 ms (was 972); detections that came after the drone reached the floor are gone (`bin/throw_detect2`, d6b782d) |
 | E9-sim-detect3 | D3: D2 with any precession rate within +-beta of the detector's accepted (an inertia-ratio band, beta PLACEHOLDER), detector Izz x0.8-x1.2, same sequences as E9-sim-detect2; IMU-model sim | (a) latency; (b) false triggers, at each detector Izz scale | (a) every release detected, max latency <= 125 ms in all 48, at each of Izz x0.8, x0.9, x1.0, x1.1, x1.2; (b) zero false triggers in 8,100 no-release and 14,400 throw sequences at each | (a) PASS at all five: latency 100 / 100 / 100 ms, equal to D2's at the true inertia in every throw, D2's 120 + 328 over-budget throws inside 100 ms; (b) PASS at all five: 0 + 0. Outside the band (Izz x0.7 / x1.3) restarts return (72 / 224 over budget). Rests on the PLACEHOLDER hand changing \|w\| (`bin/throw_detect3`, 06a57d1); #25 |
+| E9-sim-detect3 (floor) | E9-sim-detect3 with the floor's reaction (#74, session 27) | as E9-sim-detect3 | as E9-sim-detect3 | (a) and (b) PASS at all five, as before. Outside the line, the same mechanism: D3 J iso misses 936 (was 784), D2 Izz x0.8 / x1.2 1,136 / 1,232 (were 1,040 / 1,144) (`bin/throw_detect3`, 5453410; control D2 J iso repointed to 6,960) |
 | E9-sim-lh | Lighthouse yaw fix (PLACEHOLDER two-station model, 4 photodiodes on top, the hand covering some while held) fused into the Mahony estimator, over the session 08 hand range with a level table; IMU- and Lighthouse-model sim (a), estimated-attitude, ideal-position sim (b) | (a) release heading and tilt error p95; (b) throw success, D3-armed and on the timer | (a) heading p95 <= 0.1 rad and tilt p95 <= 0.2 rad in all 48; (b) >= 95% in all 48, D3-armed and at 50 / 100 / 150 ms | run (session 11): (a) PASS, (b) PASS; stress misses at sigma x 4 and rectangle / 3 (both FAIL (a)); #29 |
 | E9-sim-pos | Throw recovery that a position estimate can fail (#52): E2-sim-out's throws with the controller on the estimate, scored against the same throw flown on the true position; estimated-state sim | per throw: E9's ok, and max \|p - p_ref\| from arming to 8 s (p_ref: the same throw, controller on the true position) | >= 95% of 300 throws ok and within 5 cm of p_ref at 50 / 100 / 150 ms, tilt mode and bias mode; E9's lines unchanged | PASS in sim: ok_pos 292-298 of 300 for tilt and bias mode; fails a 6-8 cm feedback offset (0 of 300) that E9's line passes; does not separate the filters, as E2-sim's passes too with the lowest D p95 (25.97-28.06 mm against 37.49-40.31 tilt), #58 (`bin/throw_pos`, d47b49a) |
 | E9 | Hand-throw recovery on hardware | success rate, altitude lost (p50/p95), time to hover | set after sim-vs-bench check | not started |
@@ -63,6 +71,10 @@ placeholders").
 `QuadParams::micro45()`: 45 g, inertia 2.4e-5 / 2.4e-5 / 4.0e-5 kg m^2, motor offset 32 mm,
 2.5:1 thrust-to-weight, 20 ms motor lag, yaw torque coefficient 0.01 m. None measured: all PLACEHOLDER. Replace with
 the weighed airframe, bifilar-pendulum inertia and thrust-stand data before trusting any gain.
+
+The floor (session 27, #74): a rigid point contact at z = 0 that holds z >= 0 and v_z >= 0 in the plant, and from the
+floor commit on also holds the accelerometer's vertical specific force at g when the drone rests on it. There is no
+impact, friction or torque. PLACEHOLDER.
 
 ## E9-sim-est registration (session 01, committed before any E9-sim-est run)
 
@@ -2269,6 +2281,8 @@ accelerometer bias, photodiode field of view. **Then (F = 0, M_plaus < 0.3):** r
   instead.
 - Position is ideal, hands are made up, and nothing touched hardware.
 
+Under the floor model (session 27, #74): three rows move and no verdict does; see "Floor reaction result".
+
 ## E9-sim-izone registration (session 15, committed before any E9-sim-izone code or run)
 
 **Question (#37).** E9-sim-sens found the throw line failing at a plant 1.3x heavier than the firmware's mass: 0 of 300
@@ -4024,6 +4038,8 @@ PLACEHOLDER.
   held_trigger, pos, qa and out. Whether they may be re-run as a regression check is with Scott (via murmur-dance-be).
 - Runs outside throw mode (the hovers, E2), where every armed step counts as "after".
 
+Under the floor model (session 27, #74): the fingerprint is 56bd2d356639c714, and K1-K3 hold; see "Floor reaction result".
+
 ## E1-sim-land registration (session 26, #71; committed before any Land code or run)
 
 **Question.** Scott's #71 decision ("I agree with those three", comment 7491030754) goes into murmur-core:
@@ -4134,6 +4150,8 @@ estimated-state sim (closed loop). Every parameter is PLACEHOLDER.
   - C3 held. `tests/land.rs`; identity check PASS at 13cc110.
   - The other registered throw experiments are not checked yet (the question is with Scott).
     Later in session 26, after his "yes": see "Throw re-runs" below.
+
+Under the floor model (session 27, #74): E1-sim-land (floor) PASS; see "E1-sim-land (floor) result".
 
 ## E1-sim-land diagnostic forecast (session 26; unregistered, written after the recorded result, d7ffda1)
 
@@ -4254,3 +4272,231 @@ MISMATCH, VOID or FAILED line. Every parameter is PLACEHOLDER.
 - The before check compares the headline numbers and verdicts, plus E9-sim-sens's full table, not every number in
   every section.
 - `Live` and the wasm are covered by C3 and the identity check, not here.
+
+## Floor reaction registration (session 27, #74 option 1; committed before any floor code or run)
+
+**Decision.** Scott on #74 ("opt 1 then opt 2 later as described"):
+- The sim's specific force includes the floor pushing back, as a registered change.
+- Results of registered experiments that start on the floor are re-registered and rerun as new rows, and no old
+  result is relabelled.
+- Then E1-sim-land's L3 is rerun under its own registration.
+
+**The model (PLACEHOLDER: a rigid point contact, vertical only).** `plant_step` already holds z >= 0 and v_z >= 0, so a
+drone resting on the floor has no vertical acceleration and feels the floor. `specific_force` will read that.
+- Let f_w be the world-frame specific force the function returns today (thrust, disturbance, drag), and s the state at
+  the start of the step.
+- If s.p.z == 0.0 (the plant's clamp) and f_w.z < g, the floor adds (0, 0, g - f_w.z) in the world frame, rotated into
+  the body frame. Otherwise the result is bit-equal to today's.
+- Not modelled:
+  - the impulse on the step that reaches the floor (the clamp's one-step velocity change);
+  - friction, and any torque from the floor;
+  - a tilted drone resting on an edge. The contact is vertical at the centre of mass.
+- `plant_step` does not change, so the truth moves exactly as before; only the accelerometer reading changes.
+- Every caller gets the change: `simulate_split_faults`, `detect_after_release`, `free_flight_imu_biased`,
+  `simulate_pos`, `simulate_out_faults` and `Live`.
+
+**Checks of the model.** A new file, `sim/tests/floor.rs`, written after this registration and before any run:
+- F1: at rest on the floor with the motors off, the reading is R^T (0, 0, g) within 1e-5 m/s^2: level, and tilted
+  by 0.5 and 2.5 rad.
+- F2: on the floor with thrust below weight, the world-frame vertical reading is g. With thrust above weight, the
+  reading equals today's formula bit for bit.
+- F3: off the floor (z > 0), over the states in `imu_estimator.rs` and 1,000 seeded random states, the reading equals
+  today's formula bit for bit. The test keeps today's formula as a private reference.
+- F4: the plant's finite-difference acceleration plus g, rotated into the body frame, equals the reading at rest on
+  the floor within 1e-2. The same check against today's formula must fail, so the probe can fail.
+
+**What can move, by construction.**
+- Nothing changes until the accelerometer is fed a state at z = 0.
+- Truth-attitude loops never read the accelerometer, so E1-sim, E9-sim and E1-sim-land's L1 cannot move.
+- A throw that does not crash never reaches z = 0, because a crash is min z < 0.05 m. So no ok or crash count in any
+  throw experiment can move. What can move:
+  - quantities read after first contact in crashed throws;
+  - a release detector that would have fired only on the floor;
+  - every run that starts on the floor with an accelerometer-fed estimator: the hovers and circles of the E2 family
+    (E2-sim, -out, -bias, -bias-lo, -qa). Their throws, and E9-sim-pos's, start in the air.
+
+**The regression run.**
+- Every sim binary in its default mode, at this registration's commit (before) and at the floor commit (after), each
+  side in its own scratch worktree. That is the 27 files in `crates/sim/src/bin` minus cflog (a bench log reader), fig
+  (figures of recorded rows) and hover_land (below): 24 binaries, three of them diagnostics, reported as such.
+- hover_land is not run here. E1-sim-land is rerun only under its own registration, written after the floor code and
+  before that run.
+- The comparison is a byte diff of the whole output, with provenance and wall-clock lines masked. Before is the code
+  session 26 re-ran. It must exit 0 with every control holding, and the throw binaries are checked against the record
+  as in session 26's re-runs.
+
+**Re-registered now, before the run.** Every experiment whose after output differs from its before output in any
+line:
+- It gets new rows named "<name> (floor)": its question, metric, pass lines, seeds, parameters and binary, unchanged,
+  plus the floor model. Its after output is that result, recorded as new rows. The old rows stay as they are, with a
+  pointer to the new ones.
+- An experiment whose output does not move gets one line: unchanged under the floor model.
+- A control that pins a recorded constant from a run the floor model moves would void its binary. Examples:
+  pos_bias's C2 pins E2-sim-out's printed rows, and pos_bias_lo's K0 pins E2-sim-bias's.
+  - Such a control is repointed in its own commit before that binary's after run, to the same quantity in the
+    upstream experiment's "(floor)" rows. The upstream experiments run first.
+  - The commit prints the old and new constants. The control's job, that the binary rebuilds the upstream rows, is
+    kept.
+  - Any other control failure is reported as VOID. It is not edited.
+- An inherited test that fails after the change is reported and not edited. The change does not merge until Scott
+  decides.
+
+**Not covered.**
+- What a real accelerometer reads on a real floor, and impacts.
+- Hardware. Nothing armed.
+- E1-sim-land's rows (its own registration).
+- The published figures of old rows. bin/fig is not re-run.
+
+**Forecast.**
+- F1-F4 pass at the first run: 85%. The likeliest miss is F4's tolerance, if the clamp's step is not what I think:
+  10%.
+- No ok or crash count moves in any throw experiment: 97%.
+- An after-contact field moves somewhere in the throw experiments (fix counts in crashed rows, like E9-sim-sens #11 at
+  0.08 s): 70%.
+- The detect experiments' latency and missed counts do not move: 85%.
+- Every E2-family experiment moves (E2-sim, -out, -bias, -bias-lo, -qa): 90%. E9-sim-pos moves only after contact. E2-sim's main rows
+  stay within +-10% of the old: 70%.
+- At least one control needs repointing (pos_bias C2, pos_bias_lo K0): 85%.
+- An inherited test fails: 20%. The likeliest are `position.rs`' settled offsets or `tilt_out.rs`' 5 s errors.
+- Me: I miss a caller or a binary. Checked by grepping `specific_force(` and listing `bin/`, in the same output as the
+  run: 20%.
+
+## E1-sim-land (floor) registration (session 27, #74; after the floor code d6b782d, before any hover_land run with it)
+
+**Question.** Scott on #74: after the floor change, "E1-sim-land's L3 is rerun under its own registration". With the
+floor's reaction in the specific force, do L3 (`simulate_out` closed loop, tilt mode) and the rest of E1-sim-land pass
+the lines registered at cfacffe?
+
+**Run.** `bin/hover_land`, unchanged, once, at this registration's commit, which includes the floor model.
+- Everything else is E1-sim-land's (cfacffe): the triggers, the seeds, the Land and failsafe parameters (K0), and
+  P1-P7 on the same rows.
+- Domain: L1 ideal-state sim; L2 estimated-attitude, ideal-position sim; L3 estimated-state sim (closed loop). Every
+  parameter is PLACEHOLDER, the floor included.
+- M0, a labelled regression check (Scott's "yes" on #71): hover_land at 5e41760, before the floor, must reproduce
+  every number in E1-sim-land's recorded table and its three P7 values. Otherwise this run is void.
+- M1: L1's five rows are byte-identical between M0 and the floor run, because the truth never reads the
+  accelerometer.
+
+**New rows.** "E1-sim-land (floor)", recorded as new rows; the old rows stay.
+- L3's five rows answer the question.
+- L2 also starts on the floor, so its five rows are "(floor)" rows too, by the floor registration's rule.
+- It passes if P1-P6 hold on all 12 trigger rows and P7 holds on all 3 controls.
+
+**Forecast.**
+- L3 declares touchdown (P2) and cuts the motors (P6) in all four trigger rows: 70%. The likeliest miss is that the
+  vertical-speed estimate still sits below -0.05 m/s on the floor for another reason, such as the tilt filter's own
+  accelerometer model: 20%.
+- P1 and P3-P5 still hold in L3: 90%. L2 passes every line again: 90%. P7 holds on all three: 90%.
+- E1-sim-land (floor) passes overall: 60%.
+- After the run, unregistered: `hover_land --diag`. The vertical-speed estimate's median after contact is within
+  +-0.05 m/s in all four L3 rows: 70%.
+- Me: I miscopy one of the 15 rows into the record: 20%. Checked by script against the output.
+
+## Floor reaction result (session 27; registration above unchanged)
+
+**The model's checks.**
+- `sim/tests/floor.rs`, committed at 9c1f507 before the model. F1, F2 and F4 failed on the old formula and F3 passed,
+  so the checks can fail.
+- With the model (d6b782d), F1-F4 pass. The inherited suite passes, 228 of 228, with no test edited.
+
+**The regression run.** 24 sim binaries in their default mode. rustc 1.99.1, release, scratch worktrees, clean trees.
+- Before, at 5e41760: every run exits 0 and every control holds. The record is reproduced: the headline numbers and
+  verdicts, with the format-only misses of session 26's re-runs.
+- After, at d6b782d and the three repoint commits below: every run exits 0 and every control holds.
+- Callers: the six named in the registration, and no binary calls `specific_force` itself.
+- The comparison: a byte diff with provenance and wall-clock lines masked, plus a line-by-line check of every
+  PASS/FAIL token.
+  - **No verdict moves in any binary.**
+  - 13 binaries are byte-identical.
+  - 11 move.
+
+**Unchanged under the floor model:**
+- the experiments E9-sim, E9-sim-est, -est2, -est3, -cal, -hand, -trigger, -heading, -detect, -lh, -lh2, -izone and
+  -pos;
+- the diagnostics held_trigger_diag and throw_heading_diag.
+
+**Moved, and recorded as "(floor)" rows** (the table, under each old row):
+- The E2 family (E2-sim, -out, -bias, -bias-lo, -qa). Each takes off from the floor, so its estimator now reads 1 g
+  before lift-off instead of the thrust alone.
+  - In a verdict line, the largest move is 0.29 mm: E2-sim-qa's B2 at q_a 1e-2, 54.75 -> 54.46 mm.
+  - Outside the three rows below, the largest relative move is 9.1%, in E2-sim-bias-lo's diagnostic variant V1.
+  - Three rows with no line move far, each a runaway or IMU-only drift:
+    - E2-sim's control C2 (IMU only, from the floor): 1040.8 -> 296.4 mm lowest RMS_e. Its >= 30 mm still holds.
+    - E2-sim-out's attribution row A2 in the circle: 251518.22 -> 33571.00 mm.
+    - E2 mode's circle (A0): its RMS_e after the outage, 13847.34 -> 7070.66 mm. Its 2.90 m does not move.
+- E9-sim-detect2 and -detect3, stress rows only. A release detector that had not fired by the time the drone reached
+  the floor used to fire there: motors off, the old reading was 0 g. Now it reads 1 g and never fires, so those
+  throws are missed and not flown.
+- E9-sim-sens (floor), three rows (the table in "E9-sim-sens result" keeps the old ones):
+
+| row | sum ok / crash | missed | fixes in flight per throw | M |
+|---|---|---|---|---|
+| #7 plant Izz / Ixx 1 | 13108 / 308 (was 13108 / 492) | 984 (was 800) | 716 (was 725) | -0.867, unchanged |
+| #7 plant Izz / Ixx 2.5 | 10417 / 711 (was 10417 / 799) | 3272 (was 3184) | 592 (was 597) | -4.800, unchanged |
+| #11 plant motor time constant 0.08 s | 0 / 14400, unchanged | 0 | 431 (was 417 since #71) | -19.000, unchanged |
+
+  - #7's crashes fall by exactly the throws that are now missed: the detector mechanism above.
+  - #11's fix count is read after contact.
+- The diagnostic failsafe_diag: K1-K3 hold. The fingerprint is 56bd2d356639c714 (it was 01953e41c338093c), because
+  crashed throws differ after contact.
+
+**Controls repointed** (the registration's rule; one commit each, old and new values in the code):
+- 5453410, throw_detect3's D2 J iso: 6,736 -> 6,960 (E9-sim-detect2 (floor)).
+- 850eb46, pos_bias_lo's K0, from E2-sim-bias (floor) and, for L = 2's tilt cells, E2-sim-out (floor). Eleven
+  cells: 20.75 -> 20.77, 37.72 -> 37.73, 20.77 -> 20.79, 20.79 -> 20.80, 38.13 -> 38.14, 82.08 -> 82.16,
+  65.92 -> 65.91, 121.76 -> 121.79, 86.73 -> 86.72, and the bias errors 1.244 / 1.194 -> 1.246 / 1.196.
+- f7757e6, pos_qa's K0: six cells from E2-sim-bias (floor) and E2-sim-out (floor)'s A1 (45.76 / 42.21 -> 45.77 /
+  42.19).
+- pos_bias's C2 needed none, because the E2-sim-out cells it pins did not move.
+
+**Forecast scored.**
+- F1-F4 pass at the first run (85%): hit.
+- No ok or crash count moves in any throw experiment (97%): **miss.** No ok count moves, but E9-sim-sens #7's crash
+  counts do. My "by construction" argument covered the flight loop and missed the detector. A throw counted as a
+  crash could be one detected on the floor and flown from there.
+- An after-contact field moves somewhere (70%): hit (#11's fixes).
+- The detect experiments' latency and missed counts do not move (85%): **miss** in the stress rows. The registered
+  rows hold.
+- Every E2-family experiment moves (90%): hit. E2-sim's main rows within +-10% (70%): hit, unchanged in print.
+- At least one control needs repointing (85%): hit, but not the set I named. pos_bias's C2 needed nothing.
+  throw_detect3, which I did not name, needed a repoint.
+- An inherited test fails (20%): no.
+- Me, a missed caller or binary (20%): no.
+
+**Not covered.** As registered. Also: the impact on the contact step, and whether a real accelerometer on a real
+floor reads what this model gives.
+
+## E1-sim-land (floor) result (session 27; registration above unchanged)
+
+Run once: `bin/hover_land` at 85e6b51, clean tree, rustc 1.99.1. K0 held. Domain: L1 ideal-state sim; L2
+estimated-attitude, ideal-position sim; L3 estimated-state sim (closed loop). Every parameter is PLACEHOLDER, the
+floor included.
+- M0 held: hover_land at 5e41760 reproduces all 71 numbers in E1-sim-land's recorded table and its three P7 values
+  (script).
+- M1 held: L1's five rows are byte-identical. L2's are identical in print too.
+
+**Result: PASS.** P1-P6 hold on all 12 trigger rows and P7 on all 3 controls.
+
+| row | touchdown (s) | first contact (s) | vz at contact (m/s) | motor commands after touchdown |
+|---|---|---|---|---|
+| L3 knock / stale / battery / geofence | 13.890 / 14.300 / 13.800 / 13.800 | 13.400 / 13.810 / 13.310 / 13.310 | -0.311 / -0.298 / -0.297 / -0.297 | 0 |
+
+- L3 declares touchdown 0.49 s after first contact, where L1 and L2 take about 0.20 s. Its other numbers and L1-L2's are as
+  in E1-sim-land's table. P7: 0.0001 / 0.0008 / 0.0011 m.
+- Diagnostic, unregistered (`hover_land --diag`, 85e6b51). After contact, the vertical-speed estimate's median is
+  0.0002 m/s in all four rows (it was -0.1965 to -0.2081). 2.6-2.7% of samples are at or below -0.05 m/s, and the
+  rule's longest run is 10.89-11.39 s.
+
+**Forecast scored:**
+- L3's P2 and P6 (70%): hit.
+- P1 and P3-P5 (90%), L2 (90%) and P7 (90%): all hit.
+- Overall PASS (60%): hit.
+- The diagnostic's median within +-0.05 (70%): hit.
+- Me, a miscopied row: scored at the close, by script.
+
+**What this does and does not show.**
+- It shows that, in this sim, the touchdown rule works on the position estimate once the accelerometer feels the
+  floor. That supports #74's attribution, H1.
+- It does not show what a real accelerometer reads on a real floor, or whether the rule works on hardware. Nothing
+  was armed.
+- The thrust-based rule (E1-sim-land2) is still to come, as Scott decided.

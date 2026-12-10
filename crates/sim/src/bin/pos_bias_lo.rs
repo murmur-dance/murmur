@@ -34,15 +34,19 @@ const S1_BIAS: V3 = V3 { x: 0.015, y: -0.01, z: 0.0 };
 const S1_LH_SEED: u64 = 2000;
 /// E9-sim-cal A's residual |b_hat - b| after calibration, rad/s: p50, p95, max.
 const CAL: (f32, f32, f32) = (0.0023, 0.0044, 0.0056);
-/// K0: E2-sim-bias's printed worst max |e| over [12, 13 + L), mm: (L, b, bias H, tilt H, bias C, tilt C).
+/// K0: E2-sim-bias's printed worst max |e| over [12, 13 + L), mm: (L, b, bias H, tilt H, bias C, tilt C). Repointed
+/// (session 27, the floor registration's rule) to E2-sim-bias (floor), `bin/pos_bias` at 5453410, and for L = 2's tilt
+/// cells to E2-sim-out (floor), `bin/pos_out` at d6b782d. Before the floor (session 24): 20.75 / 37.72 (L 1, b 0),
+/// 20.77 (b 0.005), 20.79 / 38.13 (b 0.01), 82.08 / 65.92 / 121.76 / 86.73 (L 2); the other cells did not move.
 const K0_HC: [(f32, f32, &str, &str, &str, &str); 4] = [
-    (1.0, 0.0, "20.75", "19.31", "37.72", "31.39"),
-    (1.0, 0.005, "20.77", "30.99", "37.93", "47.02"),
-    (1.0, 0.01, "20.79", "52.70", "38.13", "62.66"),
-    (2.0, 0.0, "82.08", "65.92", "121.76", "86.73"),
+    (1.0, 0.0, "20.77", "19.31", "37.73", "31.39"),
+    (1.0, 0.005, "20.79", "30.99", "37.93", "47.02"),
+    (1.0, 0.01, "20.80", "52.70", "38.14", "62.66"),
+    (2.0, 0.0, "82.16", "65.91", "121.79", "86.72"),
 ];
-/// K0: E2-sim-bias's printed worst x-y bias error at 12 s, b = 0, its L = 1.0 rows, mrad/s: (H, C).
-const K0_BXY: (&str, &str) = ("1.244", "1.194");
+/// K0: E2-sim-bias's printed worst x-y bias error at 12 s, b = 0, its L = 1.0 rows, mrad/s: (H, C). Repointed as K0_HC
+/// (E2-sim-bias (floor)); before the floor 1.244 / 1.194.
+const K0_BXY: (&str, &str) = ("1.246", "1.196");
 /// K0: #65's printed still-drone probe at the registered parameters: (heading, bias err rad/s, tilt err rad).
 const K0_S1: [(f32, &str, &str); 2] = [(2.5, "0.000035", "0.000488"), (1.6, "0.000017", "0.000598")];
 
