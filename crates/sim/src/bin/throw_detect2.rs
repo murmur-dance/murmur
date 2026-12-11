@@ -6,7 +6,8 @@
 //! Controls (mismatch: VOID, exit code 2, before any D2 row): C1 truth reproduces E9-sim; C2 two session-06 rows; D1, on
 //! the same sequences, reproduces session 08's E9-sim-detect totals.
 //! Since session 30 (#50) C1 and C2 compute their references at the commit this runs on, with `bin/throw`'s and
-//! `bin/held_trigger`'s loops (`murmur_sim::refrows::e9`, `trigger`), not hard-coded. D1 is still hard-coded: it needs `bin/throw_detect`'s whole harness (#50, left for Scott).
+//! `bin/held_trigger`'s loops (`murmur_sim::refrows::e9`, `trigger`), not hard-coded. Since session 31 (#50) D1 is computed too, by
+//! `bin/throw_detect`'s harness (`murmur_sim::refrows::detect_d1`).
 use murmur_core::estimator::{MahonyGains, ThrowAccelPolicy};
 use murmur_sim::*;
 use murmur_sim::exp::throw_detect2::*;

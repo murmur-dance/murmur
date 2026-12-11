@@ -7,8 +7,8 @@
 //! construction on the session 08 path (D1, D3); C4 session 07 policy rows; C5 the Lighthouse paths with both stations
 //! off = C2; C6 D1 and D3 unchanged by Lighthouse in every sequence.
 //! Since session 30 (#50) C1 and C2 compute their references at the commit this runs on, with `bin/throw`'s and
-//! `bin/held_trigger`'s loops (`murmur_sim::refrows::e9`, `trigger`), not hard-coded. C3 is still hard-coded: it needs `bin/throw_detect`'s and `bin/throw_detect3`'s whole harnesses (#50,
-//! left for Scott).
+//! `bin/held_trigger`'s loops (`murmur_sim::refrows::e9`, `trigger`), not hard-coded. Since session 31 (#50) C3 is computed too, by
+//! `bin/throw_detect`'s and `bin/throw_detect3`'s harnesses (`murmur_sim::refrows::detect_d1`, `detect3_c3`).
 use murmur_core::detect::{TorqueParams, D3_K_TOL};
 use murmur_core::estimator::{MahonyGains, ThrowAccelPolicy};
 use murmur_sim::*;

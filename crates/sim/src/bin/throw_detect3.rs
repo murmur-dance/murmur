@@ -7,8 +7,8 @@
 //! Controls (mismatch: VOID, exit code 2, before any D3 row): C1, C2, D1 as E9-sim-detect2; D2 reproduces E9-sim-detect2;
 //! D3 with no band equals D2 on every sequence.
 //! Since session 30 (#50) C1 and C2 compute their references at the commit this runs on, with `bin/throw`'s and
-//! `bin/held_trigger`'s loops (`murmur_sim::refrows::e9`, `trigger`), not hard-coded. D1 and D2 are still hard-coded: they need `bin/throw_detect`'s and `bin/throw_detect2`'s whole
-//! harnesses (#50, left for Scott).
+//! `bin/held_trigger`'s loops (`murmur_sim::refrows::e9`, `trigger`), not hard-coded. Since session 31 (#50) D1 and D2 are computed too, by
+//! `bin/throw_detect`'s and `bin/throw_detect2`'s harnesses (`murmur_sim::refrows::detect_d1`, `detect2_d2`).
 use murmur_core::detect::D3_K_TOL;
 use murmur_core::estimator::{MahonyGains, ThrowAccelPolicy};
 use murmur_sim::*;
