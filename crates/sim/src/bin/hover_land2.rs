@@ -5,7 +5,7 @@
 //! P1-P6, P8, P9 on the 48 trigger rows of the thrust and both sets, P7 on their 12 controls. The existing-rule rows
 //! are controls (K2, by script against hover_land). Every parameter PLACEHOLDER, the rule's and the floor's included.
 //! K0 (exit 2, no rows): the Land, failsafe and thrust-rule parameters in the code are the registered ones.
-use murmur_core::control::PositionGains;
+use murmur_core::control::{PositionGains, GRAVITY};
 use murmur_core::estimator::{MahonyGains, ThrowAccelPolicy};
 use murmur_core::failsafe::Limits;
 use murmur_core::land::{LandParams, LandRules, ThrustTouchParams, TouchRule};
@@ -104,7 +104,72 @@ fn opt(x: Option<f32>) -> String {
 }
 
 
+/// `--diag`: NOT registered, attribution only (forecast 9837c83, written after the recorded result ec2005d). L3 with the
+/// thrust rule alone, floor off and on: the height controller's terms at every position update from first contact to
+/// touchdown. Void unless P + D + I + g, times the body z's world z, over g, is the recorded thrust ratio within 1e-3.
+fn diag() {
+    println!("DIAGNOSTIC (not registered; attribution of E1-sim-land2's P9 miss, no pass line) | {}", provenance::line());
+    let qp = QuadParams::micro45();
+    let g = PositionGains::default();
+    println!("gains kp_z {} kd_z {} ki_z {} | terms in m/s^2 | thrust/mg as commanded", g.kp_z, g.kd_z, g.ki_z);
+    let mut worst = 0.0f32;
+    for nf in [true, false] {
+        for c in [Case::Knock, Case::Stale, Case::Battery, Case::Geofence] {
+            let (mut sc, imu, start, lh) = e2_case(e2_hover, E2_INDEX);
+            sc.duration = DURATION;
+            let run = OutRun::scenario(&lh, OutState::tilt(TiltPosParams::default(), e2_start().p + E2_P0_ERR), true, None);
+            let f = faults(c, Rules::Thrust, nf);
+            let (_, st, pt, _) = simulate_out_faults(&qp, &sc, e2_start(), imu, ThrowAccelPolicy::default(), start, lh, &run, None, None, f);
+            let (Some(tc), Some(td)) = (st.land.contact_at, st.land.touchdown_at) else {
+                println!("floor {} {c:?}: no contact or no touchdown", if nf { "off" } else { "on" });
+                continue;
+            };
+            let terms = |x: &CtrlSample| {
+                let p = g.kp_z * (x.sp.z - x.p_fb.z);
+                let d = g.kd_z * (x.vsp.z - x.v_fb.z);
+                let i = g.ki_z * x.integ.z;
+                (p, d, i)
+            };
+            let win: Vec<&CtrlSample> = pt.ctrl.iter().filter(|x| x.t >= tc && x.t < td).collect();
+            for x in &win {
+                let (p, d, i) = terms(x);
+                worst = worst.max(((p + d + i + GRAVITY) * x.zb.z / GRAVITY - x.thrust_ratio).abs());
+            }
+            println!("floor {} {c:?}: contact {tc:.3} s, touchdown {td:.3} s, {} updates", if nf { "off" } else { "on" }, win.len());
+            println!("  {:>8} | {:>9} {:>8} {:>8} {:>8} | {:>8} {:>8}", "t - tc", "thrust/mg", "P", "D", "I", "z_hat", "vz_hat");
+            let mut picks: Vec<&CtrlSample> = [0.5f32, 1.0, 2.0, 3.0, 4.0]
+                .iter()
+                .filter_map(|&dt| win.iter().find(|x| x.t >= tc + dt).copied())
+                .collect();
+            picks.extend(win.last().copied());
+            for x in picks {
+                let (p, d, i) = terms(x);
+                println!("  {:>8.2} | {:>9.3} {:>8.3} {:>8.3} {:>8.3} | {:>8.4} {:>8.4}", x.t - tc, x.thrust_ratio, p, d, i, x.p_fb.z, x.v_fb.z);
+            }
+            let med = |mut v: Vec<f32>| {
+                v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                v[v.len() / 2]
+            };
+            let after: Vec<&CtrlSample> = win.iter().filter(|x| x.t >= tc + 0.5).copied().collect();
+            println!(
+                "  median from tc + 0.5 s: thrust/mg {:.3}, P {:.3}, D {:.3}, I {:.3}, z_hat {:.4}, vz_hat {:.4}",
+                med(after.iter().map(|x| x.thrust_ratio).collect()),
+                med(after.iter().map(|x| terms(x).0).collect()),
+                med(after.iter().map(|x| terms(x).1).collect()),
+                med(after.iter().map(|x| terms(x).2).collect()),
+                med(after.iter().map(|x| x.p_fb.z).collect()),
+                med(after.iter().map(|x| x.v_fb.z).collect())
+            );
+        }
+    }
+    println!("sum check: largest |(P + D + I + g) zb_z / g - thrust/mg| = {worst:.2e}: {}", if worst <= 1e-3 { "held" } else { "FAILED, VOID" });
+}
+
 fn main() {
+    if std::env::args().any(|a| a == "--diag") {
+        diag();
+        return;
+    }
     let t_start = std::time::Instant::now();
     println!(
         "E1-sim-land2 | domain: L1 ideal-state sim; L2 estimated-attitude, ideal-position sim; L3 estimated-state sim \

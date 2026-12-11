@@ -1547,6 +1547,26 @@ pub struct PosTrace {
     pub skipped: u32,
     /// Yaw-fit rejections by `Reject::index`.
     pub rejects: [u32; 6],
+    /// `simulate_out_faults` only: the height controller's inputs and output at every position update (E1-sim-land2's
+    /// diagnostic, session 29). Recording changes nothing that flies.
+    pub ctrl: Vec<CtrlSample>,
+}
+
+/// One position update, as the controller saw it (E1-sim-land2's diagnostic, session 29).
+#[derive(Clone, Copy, Debug)]
+pub struct CtrlSample {
+    pub t: f32,
+    pub p_fb: V3,
+    pub v_fb: V3,
+    /// The setpoints the controller got (the Lander's in Land).
+    pub sp: V3,
+    pub vsp: V3,
+    /// The commanded collective thrust over m g.
+    pub thrust_ratio: f32,
+    /// The integrator after this update.
+    pub integ: V3,
+    /// The body z axis in the world frame, from the attitude the controller flew on.
+    pub zb: V3,
 }
 
 impl PosTrace {
@@ -2063,6 +2083,16 @@ pub fn simulate_out_faults(
             let (sp, vsp) = guard.setpoint(t, p_fb, v_fb, p_des, 0.01);
             target = pos.update(&qp.af, p_fb, v_fb, q_fb, sp, vsp, sc.yaw, 0.01);
             guard.commanded(target.thrust / (qp.af.mass * GRAVITY));
+            pt.ctrl.push(CtrlSample {
+                t,
+                p_fb,
+                v_fb,
+                sp,
+                vsp,
+                thrust_ratio: target.thrust / (qp.af.mass * GRAVITY),
+                integ: pos.integ(),
+                zb: q_fb.rotate(V3::new(0.0, 0.0, 1.0)),
+            });
         }
         let action = guard.step(t, q_fb.tilt(), r.arm_delay, r.throw_mode, &mut stats.failsafe);
         let cmd = if t < r.arm_delay {
