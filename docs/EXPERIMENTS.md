@@ -18,7 +18,7 @@ placeholders").
 | E1-sim | Controller + mixer hover in sim | hover RMS, last 10 s, gyro noise 0.05 rad/s | < 10 cm | PASS: 0.2 mm (ideal state, `tests/acceptance.rs`) |
 | E1-sim-land | The failsafe's Land (#71): with Scott's decision in murmur-core (no tilt Land or Kill in the throw window; Land holds x-y and descends; Land and Kill latch), does each Land trigger in a hover (a knock, a stale setpoint, a low battery, the geofence) end in a soft touchdown in each flight loop, and does any registered throw result move? Ideal-state, estimated-attitude and estimated-state sim | per row: Land latched, touchdown, speed, tilt and x-y offset at first contact, motors off after; the throw fingerprint | P1-P6 in all 12 trigger rows, P7 in the 3 controls; C1-C3 | FAIL in sim: L1 and L2 PASS (8 trigger rows, contact at 0.297-0.310 m/s); L3 (estimated-state, closed loop) reaches the floor softly but never declares touchdown (P2, P6 FAIL in all 4); P7 PASS; C1-C3 held (`bin/hover_land`, c72250b); throw re-runs: 18 of 19 binaries unchanged, one non-line field moves (E9-sim-sens #11 at 0.08 s, fixes per throw 418 -> 417; see "Throw re-runs") |
 | E1-sim-land (floor) | E1-sim-land with the floor's reaction in the specific force (#74, session 27; its own registration) | as E1-sim-land | as E1-sim-land (P1-P7 unchanged) | PASS in sim: all 15 rows. L3 (estimated-state, closed loop) now declares touchdown 0.49 s after contact (13.890 / 14.300 / 13.800 / 13.800 s), with no motor command after it; L1 byte-identical, L2 unchanged in print; P7 PASS; every parameter PLACEHOLDER, the floor included (`bin/hover_land`, 85e6b51) |
-| E1-sim-land2 | A thrust-based touchdown rule for Land (#77, session 28): does Land end in a touchdown on the floor, never in the air, in L1-L3, with and without the floor's reaction in the accelerometer? Ideal-state, estimated-attitude and estimated-state sim | per row: as E1-sim-land, plus the rule that fired and the time from first contact | P1-P9 on 48 trigger rows (thrust rule alone and both rules, floor on and off), P7 on 12 controls; K0-K3 | registered, not run (session 28) |
+| E1-sim-land2 | A thrust-based touchdown rule for Land (#77, session 28): does Land end in a touchdown on the floor, never in the air, in L1-L3, with and without the floor's reaction in the accelerometer? Ideal-state, estimated-attitude and estimated-state sim | per row: as E1-sim-land, plus the rule that fired and the time from first contact | P1-P9 on 48 trigger rows (thrust rule alone and both rules, floor on and off), P7 on 12 controls; K0-K3 | FAIL in sim, on P9 alone: L3 (estimated-state, closed loop) with the floor off touches down 4.87-5.29 s after contact (line 2.0 s), by the thrust rule; P2 and P6 now PASS there; every other line holds in all 48 trigger rows, P8 (never in the air) everywhere; K1-K3 held; the regression run's 25 binaries byte-identical; every parameter PLACEHOLDER (`bin/hover_land2`, 79ac131) |
 | E1 | Clean-room FC hovers under optical flow + ToF | hover RMS over 60 s | < 10 cm | not started |
 | E2 | Localization accuracy per stack | RMS vs ground truth | fused < 3 cm static, < 5 cm moving | not started |
 | E2-sim | Lighthouse stack only: IMU + sweep-angle Kalman position estimator, two PLACEHOLDER stations, E1's hover and a 1 m/s circle, controller on the truth (open loop) and on the estimate (closed loop); estimated-state sim | RMS \|p_hat - p\| over [10, 20) s, every one of 20 seeds | E2's: < 3 cm hover, < 5 cm circle; closed-loop hover also E1-sim's < 10 cm | PASS in sim: worst RMS_e 0.95 mm hover, 2.15 mm circle (about 1.4 m/s) open loop; 0.95 / 2.21 mm closed loop, hover track RMS 4.37 mm (`bin/pos_lh`, f09c8b8). One station off fails (42.00 mm hover, #47); a 1 s outage in the circle reaches 1180 mm (#46) |
@@ -4612,3 +4612,77 @@ hover_land2, which is session 27's 24 plus hover_land (K1).
   surface.
 - An estimate that drifts while the drone hovers in the air. That is T2's case, and these rows do not contain it.
 - A motor model off by more than 10%.
+
+## E1-sim-land2 result (session 28; registration above unchanged)
+
+Run once: `bin/hover_land2` at 79ac131, clean tree, rustc 1.99.1, 2026-12-11T00:14:28Z, 0.1 s. K0 held. Domain: L1
+ideal-state sim; L2 estimated-attitude, ideal-position sim; L3 estimated-state sim (closed loop). Every parameter is
+PLACEHOLDER, the thrust rule's and the floor's included.
+
+**Result: FAIL, on P9 alone.** It fails in L3 with the floor off, in 8 rows: the thrust rule alone and both rules,
+four triggers each. There the thrust rule declares touchdown 4.87-5.29 s after first contact, against a 2.0 s line.
+Every other line holds on all 48 trigger rows, and P7 holds on all 12 controls.
+- With the floor off, L3 now touches down and cuts its motors (P2 and P6 PASS). With the existing rule alone it never
+  does: that is E1-sim-land's L3 FAIL, reproduced by the existing-rule rows.
+- No row touches down in the air: P8 holds in all 48.
+
+| rules, floor, loop | touchdown after first contact (s), knock / stale / battery / geofence | fired | thrust / m g at touchdown | P9 |
+|---|---|---|---|---|
+| thrust alone, on and off, L1 | 1.608 / 1.150 / 1.159 / 1.159 | thrust | 0.884-0.885 | PASS |
+| thrust alone, on and off, L2 | 1.590 / 1.150 / 1.159 / 1.159 | thrust | 0.884-0.885 | PASS |
+| thrust alone, on, L3 | 1.640 / 1.030 / 1.080 / 1.080 | thrust | 0.884-0.889 | PASS |
+| thrust alone, off, L3 | 5.290 / 4.870 / 4.890 / 4.890 | thrust | 0.892-0.894 | **FAIL** |
+| both, on and off, L1-L2; both, on, L3 | as E1-sim-land and E1-sim-land (floor): 0.198-0.200 (L1-L2), 0.490 (L3) | existing | 0.793-0.919 | PASS |
+| both, off, L3 | as thrust alone, off | thrust | 0.892-0.894 | **FAIL** |
+
+**Controls.**
+- K1 held: hover_land at 79ac131 is byte-identical to hover_land at b374a5b, with provenance and wall-clock masked.
+  So E1-sim-land (floor)'s rows stay as recorded under the default Lander, which now runs both rules.
+- The regression run (a labelled regression check): the 25 binaries at b374a5b and at 79ac131, clean scratch
+  worktrees, release, rustc 1.99.1.
+  - All 50 runs exit 0.
+  - All 25 outputs are byte-identical with provenance and wall-clock masked, so there are no "(land2)" rows and no
+    repoints. A planted one-digit change registers.
+  - failsafe_diag's fingerprint is 56bd2d356639c714 on both sides.
+  - The before side was not re-checked against the record in this session. It is the code session 27 recorded.
+- K2 held. The existing-rule rows equal hover_land's at b374a5b (floor on) and at 5e41760 (floor off): 15 of 15 each,
+  by script. A planted one-digit change registers. So the switch is the pre-#74 model, in these rows.
+- K3 held: L1's rows are the same with the floor on and off, in every rule set.
+- The inherited suite passes, 228 tests, with none edited. 12 tests are new (`core/tests/land2.rs`, 7, and
+  `sim/tests/land2.rs`, 5), so 240 of 240 pass. Also at 79ac131: clippy exit 0, the thumbv7em build of murmur-core,
+  the guard (12 ok), and the wasm identity check PASS.
+- One change from the registration's plan. `simulate_pos` had no faults entry, so its thrust feed could not be
+  tested. It gained `simulate_pos_faults`, which `simulate_pos` calls with `Faults::default()`.
+
+**Mutants** (in a scratch worktree from 79ac131):
+- N1, no T1: survives the rows, as forecast. All 90 rows are unchanged. Three `core/tests/land2.rs` tests kill it.
+- N2, no T2: survives, as forecast: no line catches it. But 28 rows change and the verdict turns to PASS. Without
+  T2, L3 with the floor off touches down 0.78-0.87 s after contact, at 0.945-0.954 of hover thrust.
+  - The inherited test `failsafe_land.rs`'s `the_lander_holds_x_y_descends_at_its_rate_and_stops_at_z_min` kills it
+    ("Still in the air at 1 m: no touchdown, however long"). So do `land2.rs`'s two T2 tests.
+  - That inherited test is T2's case: an estimate held still in the air, with the setpoint at `z_min`.
+- N3, no T3: survives the rows, as forecast. All 90 rows are unchanged. `land2.rs`'s T3 test kills it.
+- F, unregistered (the loop test's probe): with `simulate_pos_faults`' thrust feed removed,
+  `sim/tests/land2.rs::simulate_pos_feeds_the_thrust` fails.
+
+**What it shows.**
+- T2's 0.9 does both jobs. It delays the touchdown in L3 with the floor off, and it keeps the rule off a drone held
+  still in the air. With the floor off, L3's commanded thrust on the floor sits near 0.95 of hover (N2's rows) and
+  takes about 5 s to fall below 0.9.
+- Why it sits there is not isolated. The forecast's mechanism, the D term acting on a sinking velocity estimate, is
+  not shown: no diagnostic was run.
+- It does not show what a real floor, accelerometer or motor model does. Nothing was armed.
+
+**Forecast scored.**
+- K2 (85%): hit. K3 (95%): hit.
+- Thrust alone, L1 and L2, P1-P9 (80%): hit. My hand estimate of about 1.4 s is in the measured 1.150-1.608 s.
+- Thrust alone, L3 with the floor on, P9 (70%): hit.
+- Thrust alone, L3 with the floor off: P2 (70%) hit. P9 (40%) failed, as I thought likelier.
+- Both rules, L3 floor off, as thrust alone: hit.
+- PASS (30%): FAIL, as I thought likelier.
+- The inherited suite (90%) and the identity check (90%): hits.
+- Me, a loop missing the feed (15%): no, and probe F shows the test would see it.
+- K1 (90%) and the regression run all identical (80%): hits.
+- Mutants: N1 and N3 survive as forecast. N2 survives as forecast, but its rows show the latency tradeoff, which I
+  did not forecast.
+- Not forecast: `simulate_pos` needed a new faults entry.
