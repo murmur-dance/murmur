@@ -4,7 +4,8 @@
 //! Here the controller sees the true attitude through a fixed heading error, R_z(s psi0) * q_true: exact tilt, a heading
 //! error that neither grows nor drifts, no estimator. Same throws and signs as `bin/throw_heading`.
 //! Domain: ideal-state sim with a fixed heading error. Control (VOID, exit 2, before any psi0 > 0 row): psi0 = 0
-//! reproduces E9-sim.
+//! reproduces E9-sim. Since session 30 (#50) the E9-sim row is computed at the commit this runs on, by E9-sim's own loop
+//! (`murmur_sim::refrows::e9`), not hard-coded, so a controller change that moves it does not VOID this run.
 use murmur_core::math::{Quat, V3};
 use murmur_sim::*;
 
@@ -14,8 +15,6 @@ fn none(_t: f32) -> V3 { V3::ZERO }
 const N: usize = 300;
 const DELAYS: [f32; 5] = [0.05, 0.10, 0.15, 0.20, 0.30];
 const PSIS: [f32; 9] = [0.0, 0.10, 0.20, 0.30, 0.40, 0.50, 0.75, 1.00, 1.50];
-const E9_OK: [usize; 5] = [299, 298, 293, 283, 201];
-const E9_CRASH: [usize; 5] = [1, 2, 7, 17, 99];
 const SIGN_SEED: u64 = 61;
 
 /// The E9-sim initial-condition draw, in E9-sim's order (copied unchanged from `bin/throw_heading`).
@@ -34,7 +33,7 @@ fn main() {
     println!("throws: n={N}, IC seed 42, spin <= 8 rad/s, speed <= 3 m/s, release 2.0 m, 8 s; sign seed {SIGN_SEED}; psi0 = {PSIS:?}");
     println!("{:>12} {:>6} {:>4} {:>6} {:>6} {:>8}", "psi0", "delay", "ok", "crash", "unsetl", "rms_p50");
     for (k, &psi) in PSIS.iter().enumerate() {
-        for (i, &d) in DELAYS.iter().enumerate() {
+        for &d in DELAYS.iter() {
             let mut rng = Rng::new(42);
             let mut srng = Rng::new(SIGN_SEED);
             let (mut ok, mut crash, mut unsettled, mut rms) = (0usize, 0usize, 0usize, Vec::new());
@@ -53,7 +52,7 @@ fn main() {
                 }
                 rms.push(r.rms(6.0, 8.0));
             }
-            if k == 0 && (ok != E9_OK[i] || crash != E9_CRASH[i]) {
+            if k == 0 && refrows::e9(&qp, d) != (refrows::Counts { ok, crash }) {
                 println!("CONTROL MISMATCH (psi0 = 0, {d}s: ok {ok} crash {crash}): this run is VOID");
                 std::process::exit(2);
             }

@@ -317,3 +317,13 @@ pub fn trigger(qp: &QuadParams, spec: bool, hold: f32, sway: bool, swing: f32) -
     }
     HandRow { tilt: tilt_row(&tilt), ok, crash }
 }
+
+/// A reference row at `HAND_DELAYS` (50 / 100 / 150 ms), one thread per delay: (ok, crash).
+pub fn row3(f: impl Fn(f32) -> Counts + Sync) -> ([usize; 3], [usize; 3]) {
+    let c: Vec<Counts> = std::thread::scope(|s| {
+        let f = &f;
+        let hs: Vec<_> = HAND_DELAYS.iter().map(|&d| s.spawn(move || f(d))).collect();
+        hs.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    ([c[0].ok, c[1].ok, c[2].ok], [c[0].crash, c[1].crash, c[2].crash])
+}

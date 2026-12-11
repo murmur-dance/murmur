@@ -5,6 +5,9 @@
 //! airframe and detector number is PLACEHOLDER.
 //! Controls (mismatch: VOID, exit code 2, before any gated-fit row): C1-C6 as E9-sim-lh; C7 session 11's fit reproduces
 //! E9-sim-lh's main row and its three missed stress rows.
+//! Since session 30 (#50) C1 and C2 compute their references at the commit this runs on, with `bin/throw`'s and
+//! `bin/held_trigger`'s loops (`murmur_sim::refrows::e9`, `trigger`), not hard-coded. C3 and C7 are still hard-coded: they need `bin/throw_detect`'s, `bin/throw_detect3`'s and `bin/throw_lh`'s
+//! whole harnesses (#50, left for Scott).
 use murmur_core::detect::{DetectParams, TorqueParams, D3_K_TOL};
 use murmur_core::estimator::{HeldTrigger, MahonyGains, ThrowAccelPolicy};
 use murmur_core::lighthouse::{FixParams, Receiver, MAX_SENSORS};
@@ -16,27 +19,12 @@ fn none(_t: f32) -> V3 { V3::ZERO }
 
 const N: usize = 300;
 const DELAYS: [f32; 3] = [0.05, 0.10, 0.15];
-const E9_OK: [usize; 3] = [299, 298, 293];
-const E9_CRASH: [usize; 3] = [1, 2, 7];
-/// Session 06 `bin/held_trigger` rows "T1 cal 2 tremor A", T_w 0.5, Omega 4 (as session 08's C2).
-type Row06 = (f32, [&'static str; 3], [usize; 3], [usize; 3]);
-const C2: [Row06; 2] = [
-    (1.0, ["0.002", "0.005", "0.006"], [62, 61, 60], [4, 7, 12]),
-    (0.25, ["0.006", "0.016", "0.026"], [62, 61, 60], [7, 7, 14]),
-];
 /// C3: heading by construction, session 08 path: sum ok / lowest ok / sum crash over the 48 conditions.
 const C3_D1: (usize, usize, usize) = (14_212, 285, 144); // session 08 (a597540), rerun at e0317d4
 const C3_D3: (usize, usize, usize) = (14_256, 296, 144); // session 10 (06a57d1), rerun at e0317d4
-/// C4: session 07 `bin/throw_heading` policy rows, tilt 0, as printed at e0317d4: (psi0, b, ok at 50/100/150 ms, crash).
-type Row07 = (f32, f32, [usize; 3], [usize; 3]);
-const C4: [Row07; 6] = [
-    (0.0, 0.0, [299, 298, 293], [1, 2, 7]),
-    (0.0, 0.05, [299, 298, 293], [1, 2, 7]),
-    (0.1, 0.0, [299, 299, 293], [1, 1, 7]),
-    (0.1, 0.05, [299, 299, 293], [1, 1, 7]),
-    (0.2, 0.0, [299, 297, 293], [1, 3, 7]),
-    (0.2, 0.05, [297, 293, 289], [1, 3, 7]),
-];
+/// C4: session 07 `bin/throw_heading` policy rows, tilt 0, at (psi0, b). Since session 30 (#50) their ok and crash at
+/// 50/100/150 ms are computed at the commit this runs on, by throw_heading's loop (`murmur_sim::refrows::heading`).
+const C4: [(f32, f32); 6] = [(0.0, 0.0), (0.0, 0.05), (0.1, 0.0), (0.1, 0.05), (0.2, 0.0), (0.2, 0.05)];
 const GYRO_NOISE: f32 = 0.05; // rad/s, PLACEHOLDER
 const ACCEL_NOISE: f32 = 0.05; // m/s^2, PLACEHOLDER
 const ACCEL_SEED: u64 = 13; // flight
@@ -572,15 +560,18 @@ fn main() {
             crash[i] += crashed as usize;
         }
     }
-    println!("control C1 truth: ok {ok:?} crash {crash:?} (E9-sim {E9_OK:?} {E9_CRASH:?})");
-    if ok != E9_OK || crash != E9_CRASH {
+    let (want_ok, want_crash) = refrows::row3(|d| refrows::e9(&qp, d));
+    println!("control C1 truth: ok {ok:?} crash {crash:?} (E9-sim {want_ok:?} {want_crash:?})");
+    if ok != want_ok || crash != want_crash {
         void.push("C1 truth".to_string());
     }
     let off = LhRow { pre: LhSim { on: [false, false], ..m.pre }, flight: LhSim { on: [false, false], ..m.flight }, ..m };
-    for (swing, want_tilt, want_ok, want_crash) in C2 {
+    for swing in [1.0f32, 0.25] {
+        // Session 06's `bin/held_trigger` row "T1 cal 2 tremor A", computed by its loop at this commit.
+        let refrows::HandRow { tilt: want_tilt, ok: want_ok, crash: want_crash } = refrows::trigger(&qp, false, 2.0, false, swing);
         let (tilt, ok, crash) = c2(&qp, swing, None);
         println!("control C2 A {swing}: tilt {tilt:?} ok {ok:?} crash {crash:?} (session 06 {want_tilt:?} {want_ok:?} {want_crash:?})");
-        if tilt != want_tilt.map(String::from) || ok != want_ok || crash != want_crash {
+        if tilt != want_tilt || ok != want_ok || crash != want_crash {
             void.push(format!("C2 A {swing}"));
         }
         let (tilt5, ok5, crash5) = c2(&qp, swing, Some(off));
@@ -599,12 +590,13 @@ fn main() {
         }
     }
     let c4: Vec<_> = std::thread::scope(|sc| {
-        let hs: Vec<_> = C4.iter().map(|&(psi, b, _, _)| sc.spawn(move || c4_row(&qp, psi, b))).collect();
+        let hs: Vec<_> = C4.iter().map(|&(psi, b)| sc.spawn(move || c4_row(&qp, psi, b))).collect();
         hs.into_iter().map(|h| h.join().unwrap()).collect()
     });
-    for ((psi, b, want_ok, want_crash), (ok, crash)) in C4.iter().zip(&c4) {
+    for (&(psi, b), (ok, crash)) in C4.iter().zip(&c4) {
+        let (want_ok, want_crash) = refrows::row3(|d| refrows::heading(&qp, g, Some(pol), b, 0.0, psi, d));
         println!("control C4 session 07 policy psi0 {psi} b {b}: ok {ok:?} crash {crash:?} (want {want_ok:?} {want_crash:?})");
-        if ok != want_ok || crash != want_crash {
+        if *ok != want_ok || *crash != want_crash {
             void.push(format!("C4 psi0 {psi} b {b}"));
         }
     }

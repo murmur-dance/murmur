@@ -5,6 +5,8 @@
 //! number is PLACEHOLDER.
 //! Controls (mismatch: VOID, exit code 2, before any D2 row): C1 truth reproduces E9-sim; C2 two session-06 rows; D1, on
 //! the same sequences, reproduces session 08's E9-sim-detect totals.
+//! Since session 30 (#50) C1 and C2 compute their references at the commit this runs on, with `bin/throw`'s and
+//! `bin/held_trigger`'s loops (`murmur_sim::refrows::e9`, `trigger`), not hard-coded. D1 is still hard-coded: it needs `bin/throw_detect`'s whole harness (#50, left for Scott).
 use murmur_core::detect::{DetectParams, TorqueParams};
 use murmur_core::estimator::{HeldTrigger, MahonyGains, ThrowAccelPolicy};
 use murmur_core::math::{Quat, V3};
@@ -15,14 +17,6 @@ fn none(_t: f32) -> V3 { V3::ZERO }
 
 const N: usize = 300;
 const DELAYS: [f32; 3] = [0.05, 0.10, 0.15];
-const E9_OK: [usize; 3] = [299, 298, 293];
-const E9_CRASH: [usize; 3] = [1, 2, 7];
-/// Session 06 `bin/held_trigger` rows "T1 cal 2 tremor A", T_w 0.5, Omega 4 (as session 08's C2).
-type Row06 = (f32, [&'static str; 3], [usize; 3], [usize; 3]);
-const C2: [Row06; 2] = [
-    (1.0, ["0.002", "0.005", "0.006"], [62, 61, 60], [4, 7, 12]),
-    (0.25, ["0.006", "0.016", "0.026"], [62, 61, 60], [7, 7, 14]),
-];
 /// Session 08 E9-sim-detect, D1 (run at a597540; rerun identical at 832b6e3).
 const D1_FALSE: usize = 30;
 const D1_EARLY: usize = 44;
@@ -376,14 +370,17 @@ fn main() {
             crash[i] += crashed as usize;
         }
     }
-    println!("control C1 truth: ok {ok:?} crash {crash:?} (E9-sim {E9_OK:?} {E9_CRASH:?})");
-    if ok != E9_OK || crash != E9_CRASH {
+    let (want_ok, want_crash) = refrows::row3(|d| refrows::e9(&qp, d));
+    println!("control C1 truth: ok {ok:?} crash {crash:?} (E9-sim {want_ok:?} {want_crash:?})");
+    if ok != want_ok || crash != want_crash {
         void.push("C1 truth".to_string());
     }
-    for (swing, want_tilt, want_ok, want_crash) in C2 {
+    for swing in [1.0f32, 0.25] {
+        // Session 06's `bin/held_trigger` row "T1 cal 2 tremor A", computed by its loop at this commit.
+        let refrows::HandRow { tilt: want_tilt, ok: want_ok, crash: want_crash } = refrows::trigger(&qp, false, 2.0, false, swing);
         let (tilt, ok, crash) = c2(&qp, swing);
         println!("control C2 A {swing}: tilt {tilt:?} ok {ok:?} crash {crash:?} (session 06 {want_tilt:?} {want_ok:?} {want_crash:?})");
-        if tilt != want_tilt.map(String::from) || ok != want_ok || crash != want_crash {
+        if tilt != want_tilt || ok != want_ok || crash != want_crash {
             void.push(format!("C2 A {swing}"));
         }
     }
