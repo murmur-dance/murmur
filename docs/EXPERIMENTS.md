@@ -145,6 +145,10 @@ yaw drift with no yaw reference.
 crashes; yaw drift drives b = 0.2; the gate is the b = 0 error source. Miss: b <= 0.01 lost 1.7-5.0 points, not <= 1;
 b = 0.05 lost up to 5.4 points, not <= 2, and FAILED, not PASS; b = 0.2 lost 40-55 points, not 5-20; peak estimate error p95 was 0.16-0.23 rad, not < 0.10.
 
+**Session 30 (#50).** `bin/throw_est`'s truth control now computes E9-sim at the commit it runs on (`sim::refrows::e9`,
+`bin/throw`'s loop) instead of comparing with fixed counts. At 082ccaa (clean) it prints what it printed at 053dc51,
+every line but the provenance line. No line or threshold changed.
+
 ## E9-sim-est2 registration (session 02, committed before any E9-sim-est2 code or run)
 
 **Question.** E9-sim-est failed because the magnitude gate passes thrust as gravity while the airframe is still
@@ -219,6 +223,11 @@ the gate shuts. This adds weight to the bias spec (|b| <= 0.05 at throw time, #2
 (exact / +0.3); crashes and p50 altitude lost unchanged; peak error p95 < 0.10 rad; b = 0.2 within +-10 points of the
 E9-sim-est row (-1.0 to -7.7). Miss: bad admissions < 1% at b <= 0.05; b = 0.05 at 50 ms was 1.14% (14 of 15 cells under 1%).
 Not predicted: b = 0.2 is worse, not about the same. Failure mode (b), post-window gate admissions, cost nothing measurable.
+
+**Session 30 (#50).** `bin/throw_est2`'s controls now compute their reference rows at the commit they run on: E9-sim by
+`bin/throw`'s loop and E9-sim-est by `bin/throw_est`'s (`sim::refrows::e9`, `est`), never by `refrows::est_gate` or
+`est2_policy`, which are copies of this binary's own loop. At 082ccaa (clean) it prints what it printed at 053dc51,
+every line but the provenance line. No line or threshold changed.
 
 ## E9-sim-est3 registration (session 03, committed before any E9-sim-est3 code or run)
 
@@ -319,6 +328,11 @@ Large release errors are not just slow. Some throws settle later, and a share di
 accelerometer only says "up" once the position loop has stopped the drone accelerating. The position loop is limited
 (max_accel_xy 4 m/s^2, max_tilt 0.52 rad), and once it saturates the gate's corrections chase body z instead of up. Not
 proven: no per-throw trace was inspected.
+
+**Session 30 (#50).** `bin/throw_est3`'s controls now compute their reference rows at the commit they run on, by
+`bin/throw`'s and `bin/throw_est2`'s loops (`sim::refrows::e9`, `est_gate`, `est2_policy`), never by `refrows::est3`,
+its own loop. At 082ccaa (clean) it prints what it printed at 053dc51, every line but the provenance line. No line or
+threshold changed.
 
 ## E9-sim-cal registration (session 04, committed before any E9-sim-cal code or run)
 
@@ -573,6 +587,10 @@ of the wind-up is rejected (0.18 admitted), so less of the push is integrated.
 - The end-to-end counts cannot resolve release errors as small as (b)'s, or a seed swap (M12).
 - Position is ideal, nothing has touched hardware, and #13 option 2 (real throw logs) stays open.
 
+**Session 30 (#50).** `bin/hand_throw`'s controls now compute E9-sim and E9-sim-est2 at the commit they run on
+(`sim::refrows::e9`, `est2_policy`) instead of comparing with fixed counts. At 082ccaa (clean) it prints what it printed
+at 053dc51, every line but the provenance line. No line or threshold changed.
+
 ## E9-sim-trigger registration (session 06, committed before any E9-sim-trigger code or run)
 
 **Question (#19).** In E9-sim-hand (b), the held policy started at the start of the wind-up, by fiat. Can a trigger built only from
@@ -782,6 +800,10 @@ those on the side the estimate already leans toward are admitted more, so the es
 - The heading tolerance at release, which was never measured.
 - Position is ideal, and nothing here has touched hardware.
 
+**Session 30 (#50).** `bin/held_trigger`'s controls now compute E9-sim, E9-sim-est2 and the E9-sim-hand (b) row at the
+commit they run on (`sim::refrows::e9`, `est2_policy`, `hand`: `bin/hand_throw`'s loop). At 082ccaa (clean) it prints
+what it printed at 053dc51, every line but the provenance line. No line or threshold changed.
+
 ## E9-sim-heading registration (session 07, committed before any E9-sim-heading code or run)
 
 **Question (#20).** E9-sim-trigger (session 06, PR #21) kept the release *tilt* estimate inside the 0.2 rad spec from #13
@@ -904,6 +926,10 @@ inspected, and the policy's 2 s window, after which it is the magnitude gate, wa
 **Session 18 (#40).** The controls now compute their reference rows at the commit they run on (`sim::refrows`, the
 E9-sim, E9-sim-est, -est2 and -est3 loops) instead of comparing with fixed counts. At e3a8663 (clean)
 `bin/throw_heading` prints what it printed at aa609bb, every line but the provenance line. No line or threshold changed.
+
+**Session 30 (#50).** The diagnostic `bin/throw_heading_diag`'s psi0 = 0 control now computes E9-sim at the commit it
+runs on (`sim::refrows::e9`). At 082ccaa (clean) it prints what it printed at 053dc51, every line but the provenance
+line. No line or threshold changed.
 
 ## E9-sim-detect registration (session 08, committed before any E9-sim-detect code or run)
 
@@ -1042,6 +1068,10 @@ the 100 ms timer with true attitude. Crashes were 2-4 per condition.
 - Miss in detail: I put the T_w >= 0.3 extras on downward pushes and upward brakes. Only the brake fired; no throw's push did.
 - (c): PASS, a hit, and the lowest conditions are where I said. But I put the margin at about 10 throws, and it was 0 and 1.
   The soft call held by one throw.
+
+**Session 30 (#50).** `bin/throw_detect`'s C1 and C2 now compute their reference rows at the commit they run on
+(`sim::refrows::e9`, `trigger`: `bin/held_trigger`'s loop). At 082ccaa (clean) it prints what it printed at 053dc51,
+every line but the provenance line. No line or threshold changed.
 
 ## E9-sim-detect2 registration (session 09, committed before any E9-sim-detect2 code or run)
 
@@ -1217,6 +1247,11 @@ D1's 11 early-fire runs in the base condition cover tau 0.128-0.332 in 3 draws a
 - Rotor angular momentum after release, angular drag, gyro scale and misalignment, vibration, and the lever arm before release
   or in (b).
 - Hardware of any kind. No code here arms a motor.
+
+**Session 30 (#50).** `bin/throw_detect2`'s C1 and C2 now compute their reference rows at the commit they run on
+(`sim::refrows::e9`, `trigger`). D1 is still fixed: it needs `bin/throw_detect`'s whole harness (#50, left for Scott).
+At 082ccaa (clean) it prints what it printed at 053dc51, every line but the provenance line. No line or threshold
+changed.
 
 ## E9-sim-detect3 registration (session 10, committed before any E9-sim-detect3 code or run)
 
@@ -1422,6 +1457,11 @@ every condition.
   forgives all of the hand's missing precession, and (b) still passed on |w| alone.
 - Rotor momentum after release, gyro scale and misalignment, vibration, a lever arm, real hands, and hardware. No code here
   arms a motor.
+
+**Session 30 (#50).** `bin/throw_detect3`'s C1 and C2 now compute their reference rows at the commit they run on
+(`sim::refrows::e9`, `trigger`). D1 and D2 are still fixed: they need `bin/throw_detect`'s and `bin/throw_detect2`'s
+whole harnesses (#50, left for Scott). At 082ccaa (clean) it prints what it printed at 053dc51, every line but the
+provenance line. No line or threshold changed.
 
 ## E9-sim-lh registration (session 11, committed before any E9-sim-lh code or run)
 
@@ -1699,6 +1739,11 @@ number. The throws already succeed on the release estimate.
   delta.
 - The registered result above stands at d00a4e4.
 
+**Session 30 (#50).** `bin/throw_lh`'s C1, C2 and C4 now compute their reference rows at the commit they run on
+(`sim::refrows::e9`, `trigger`, `heading`: `bin/throw_heading`'s loop). C3 is still fixed: it needs `bin/throw_detect`'s
+and `bin/throw_detect3`'s whole harnesses (#50, left for Scott). At 082ccaa (clean) it prints what it printed at
+053dc51, every line but the provenance line. No line or threshold changed.
+
 ## E9-sim-lh2 registration (session 13, committed before any E9-sim-lh2 code or run)
 
 **Question (#30; #29).** Session 11's yaw fix passed (a) and (b), and missed three stress rows: sigma x 4 (worst heading
@@ -1894,6 +1939,11 @@ ratio of 1.007-1.025.
 and rectangle / 3 are inside the spec, and sigma x 20 is Lighthouse off. With the registered gain and gates, the fit holds
 (a) up to m = 5 and stops at m = 6. Above m = 2, the worst p95 tracks the 0.3 rad gate, not the noise (unchecked). Further
 reach would need a different fusion gain or gate, which is a new registration.
+
+**Session 30 (#50).** `bin/throw_lh2`'s C1, C2 and C4 now compute their reference rows at the commit they run on
+(`sim::refrows::e9`, `trigger`, `heading`). C3 and C7 are still fixed: they need whole harnesses (#50, left for Scott).
+At 082ccaa (clean) it prints what it printed at 053dc51, every line but the provenance line. No line or threshold
+changed.
 
 ## E9-sim-sens registration (session 14, committed before any E9-sim-sens code or run)
 
