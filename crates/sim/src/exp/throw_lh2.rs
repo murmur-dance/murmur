@@ -12,8 +12,6 @@ pub fn none(_t: f32) -> V3 { V3::ZERO }
 pub const N: usize = 300;
 pub const DELAYS: [f32; 3] = [0.05, 0.10, 0.15];
 /// C3: heading by construction, session 08 path: sum ok / lowest ok / sum crash over the 48 conditions.
-pub const C3_D1: (usize, usize, usize) = (14_212, 285, 144); // session 08 (a597540), rerun at e0317d4
-pub const C3_D3: (usize, usize, usize) = (14_256, 296, 144); // session 10 (06a57d1), rerun at e0317d4
 /// C4: session 07 `bin/throw_heading` policy rows, tilt 0, at (psi0, b). Since session 30 (#50) their ok and crash at
 /// 50/100/150 ms are computed at the commit this runs on, by throw_heading's loop (`murmur_sim::refrows::heading`).
 pub const C4: [(f32, f32); 6] = [(0.0, 0.0), (0.0, 0.05), (0.1, 0.0), (0.1, 0.05), (0.2, 0.0), (0.2, 0.05)];
@@ -175,10 +173,8 @@ pub fn main_row() -> LhRow {
 pub fn s11(r: LhRow) -> LhRow {
     LhRow { pre: LhSim { rule: FitRule::Session11, ..r.pre }, flight: LhSim { rule: FitRule::Session11, ..r.flight }, ..r }
 }
-/// C7: E9-sim-lh's result (session 11, d00a4e4) for its main row and the three stress rows that missed: label, worst
-/// heading p95 as printed, (b1) sum ok, sum crash.
-pub const C7: [(&str, &str, usize, usize); 4] =
-    [("main", "0.037", 14_304, 96), ("sigma x4", "0.282", 14_308, 92), ("sigma x20", "1.942", 3_720, 374), ("rect /3 (10 x 5 mm)", "0.210", 14_300, 100)];
+/// C7's rows: E9-sim-lh's main row and the three stress rows that missed (session 11, d00a4e4), by label.
+pub const C7_ROWS: [&str; 4] = ["main", "sigma x4", "sigma x20", "rect /3 (10 x 5 mm)"];
 pub fn with_lh(r: LhRow, label: &'static str, f: impl Fn(LhSim) -> LhSim) -> LhRow {
     LhRow { label, pre: f(r.pre), flight: f(r.flight), ..r }
 }
@@ -213,7 +209,7 @@ pub fn stress_rows() -> Vec<LhRow> {
 /// Session 11's rows for C7, by label.
 pub fn c7_rows() -> Vec<LhRow> {
     let mut v = vec![s11(main_row())];
-    v.extend(stress_rows().into_iter().filter(|r| C7[1..].iter().any(|c| c.0 == r.label)).map(s11));
+    v.extend(stress_rows().into_iter().filter(|r| C7_ROWS[1..].contains(&r.label)).map(s11));
     v
 }
 

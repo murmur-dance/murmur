@@ -85,6 +85,10 @@ fn main() {
     let tsum = |f: &dyn Fn(&ThrowOut) -> usize| main_t.iter().map(|(_, o)| f(o)).sum::<usize>();
     let tlat = |f: &dyn Fn(&ThrowOut) -> &DetOut| main_t.iter().flat_map(|(_, o)| f(o).lat_ms.iter().copied()).collect::<Vec<usize>>();
 
+    // D1 and D2 controls. Their references are E9-sim-detect's D1 and E9-sim-detect2's D2, run by `bin/throw_detect`'s and
+    // `bin/throw_detect2`'s harnesses at this commit (session 31, #50; until then pinned here, J iso repointed by hand in
+    // session 27, 5453410).
+    let (r1, r2) = (refrows::detect_d1(), refrows::detect2_d2());
     // D1 control.
     let (b1, e1) = (nfired(0), tsum(&|o| o.d1.early));
     let n1: usize = main_n.iter().map(|(_, o)| o.near[0]).sum();
@@ -93,9 +97,10 @@ fn main() {
     let c1 = (tsum(&|o| o.c1.0), main_t.iter().map(|(_, o)| o.c1.0).min().unwrap(), tsum(&|o| o.c1.1));
     println!(
         "control D1: false {b1} early {e1} near(no-release) {n1}; latency p50/p95/max/n {l1:?}; (c) sum ok / lowest / sum crash {c1:?} \
-         (session 08: {D1_FALSE} {D1_EARLY} {D1_NEAR_NOREL}; {D1_LAT:?}; {D1_C:?})"
+         (session 08: {} {} {}; {:?}; {:?})",
+        r1.false_trig, r1.early, r1.near, r1.lat, r1.c
     );
-    if b1 != D1_FALSE || e1 != D1_EARLY || n1 != D1_NEAR_NOREL || l1 != D1_LAT || c1 != D1_C {
+    if b1 != r1.false_trig || e1 != r1.early || n1 != r1.near || l1 != r1.lat || c1 != r1.c {
         void.push("D1".to_string());
     }
     // D2 controls.
@@ -104,13 +109,13 @@ fn main() {
     let b2 = (nfired(1), tsum(&|o| o.d2[0].early));
     let c2v = (tsum(&|o| o.c2.0), main_t.iter().map(|(_, o)| o.c2.0).min().unwrap(), tsum(&|o| o.c2.1));
     println!(
-        "control D2 s=1: false/early {b2:?}; latency {l2:?}; (c) {c2v:?}; late spin-up early {} (session 09: {D2_B:?}; {D2_LAT:?}; {D2_C:?}; {D2_LATE})",
-        late.d2[0].early
+        "control D2 s=1: false/early {b2:?}; latency {l2:?}; (c) {c2v:?}; late spin-up early {} (session 09: {:?}; {:?}; {:?}; {})",
+        late.d2[0].early, r2.b, r2.lat, r2.c, r2.late_early
     );
-    if b2 != D2_B || l2 != D2_LAT || c2v != D2_C || late.d2[0].early != D2_LATE {
+    if b2 != r2.b || l2 != r2.lat || c2v != r2.c || late.d2[0].early != r2.late_early {
         void.push("D2 s=1".to_string());
     }
-    for (k, &(s, want_missed, want_over, want_max)) in D2_IZZ.iter().enumerate() {
+    for (k, (s, (want_missed, want_over, want_max))) in [0.9f32, 1.1].into_iter().zip(r2.variants[..2].iter().copied()).enumerate() {
         let i = k + 1;
         let (missed, lat) = (tsum(&|o| o.d2[i].missed), tlat(&|o| &o.d2[i]));
         let (over, max) = (lat.iter().filter(|&&l| l > BUDGET_MS).count(), *lat.iter().max().unwrap());
@@ -120,8 +125,8 @@ fn main() {
         }
     }
     let iso_missed = tsum(&|o| o.d2[3].missed);
-    println!("control D2 J iso: missed {iso_missed} (E9-sim-detect2 (floor): {D2_ISO_MISSED}; session 09, before the floor: {D2_ISO_MISSED_S09})");
-    if iso_missed != D2_ISO_MISSED {
+    println!("control D2 J iso: missed {iso_missed} (E9-sim-detect2 (floor): {}; session 09, before the floor: {D2_ISO_MISSED_S09})", r2.variants[2].0);
+    if iso_missed != r2.variants[2].0 {
         void.push("D2 J iso".to_string());
     }
     let beta0 = tsum(&|o| o.beta0_mismatch) + late.beta0_mismatch + nouts.iter().map(|o| o.beta0_mismatch).sum::<usize>();

@@ -10,12 +10,6 @@ pub fn none(_t: f32) -> V3 { V3::ZERO }
 
 pub const N: usize = 300;
 pub const DELAYS: [f32; 3] = [0.05, 0.10, 0.15];
-/// Session 08 E9-sim-detect, D1 (run at a597540; rerun identical at 832b6e3).
-pub const D1_FALSE: usize = 30;
-pub const D1_EARLY: usize = 44;
-pub const D1_NEAR_NOREL: usize = 42;
-pub const D1_LAT: (usize, usize, usize, usize) = (100, 100, 100, 14_356); // p50, p95, max, n detected
-pub const D1_C: (usize, usize, usize) = (14_212, 285, 144); // sum ok, lowest ok, sum crash
 pub const GYRO_NOISE: f32 = 0.05; // rad/s, PLACEHOLDER
 pub const ACCEL_NOISE: f32 = 0.05; // m/s^2, PLACEHOLDER
 pub const ACCEL_SEED: u64 = 13; // flight

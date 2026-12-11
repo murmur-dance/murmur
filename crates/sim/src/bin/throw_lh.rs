@@ -79,7 +79,9 @@ fn main() {
     }
     let cs = conds();
     let c3 = par(&cs, |c| c3_cond(&qp, c));
-    for (k, (name, want)) in [("D1", C3_D1), ("D3 s=1", C3_D3)].into_iter().enumerate() {
+    // C3's references: E9-sim-detect's D1 and E9-sim-detect3's D3 s=1 (c) totals, run by `bin/throw_detect`'s and
+    // `bin/throw_detect3`'s harnesses at this commit (session 31, #50; until then pinned here).
+    for (k, (name, want)) in [("D1", refrows::detect_d1().c), ("D3 s=1", refrows::detect3_c3())].into_iter().enumerate() {
         let got = (c3.iter().map(|x| x[k].0).sum::<usize>(), c3.iter().map(|x| x[k].0).min().unwrap(), c3.iter().map(|x| x[k].1).sum::<usize>());
         println!("control C3 {name}, heading by construction, session 08 path: sum ok / lowest / sum crash {got:?} (want {want:?})");
         if got != want {

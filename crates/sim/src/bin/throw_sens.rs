@@ -50,9 +50,12 @@ fn main() {
     let rect3 = run_row(&Knobs { rx: Some((0.010, 0.005)), ..n });
     let f05 = run_row(&Knobs { f: 0.5, ..n });
     let mut void = Vec::new();
-    for (name, r, h) in [("C1 nominal", &base, "0.037"), ("C2 baseline / 3", &rect3, "0.077"), ("C3 cover f 0.5", &f05, "0.048")] {
-        let ok = format!("{:.3}", r.h) == h && r.b == 298 && r.sum_ok == 14_304 && r.sum_crash == 96;
-        println!("{name}: H {:.3} (want {h}), B {}, sum {} / {} (want 298, 14,304 / 96): {}", r.h, r.b, r.sum_ok, r.sum_crash, if ok { "ok" } else { "MISMATCH" });
+    // C1-C3's references: E9-sim-lh2's main, "rect /3 (10 x 5 mm)" and "cover f 0.5" rows, run by `bin/throw_lh2`'s harness
+    // at this commit (session 31, #50; until then pinned here).
+    let want = ["main", "rect /3 (10 x 5 mm)", "cover f 0.5"].map(refrows::lh2_row);
+    for ((name, r), (h, wb, wok, wcr)) in [("C1 nominal", &base), ("C2 baseline / 3", &rect3), ("C3 cover f 0.5", &f05)].into_iter().zip(want) {
+        let ok = format!("{:.3}", r.h) == h && r.b == wb && r.sum_ok == wok && r.sum_crash == wcr;
+        println!("{name}: H {:.3} (want {h}), B {}, sum {} / {} (want {wb}, {} / {}): {}", r.h, r.b, r.sum_ok, r.sum_crash, refrows::thousands(wok), refrows::thousands(wcr), if ok { "ok" } else { "MISMATCH" });
         if !ok {
             void.push(name);
         }

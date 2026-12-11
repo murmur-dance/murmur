@@ -10,21 +10,7 @@ pub fn none(_t: f32) -> V3 { V3::ZERO }
 
 pub const N: usize = 300;
 pub const DELAYS: [f32; 3] = [0.05, 0.10, 0.15];
-/// Session 08 E9-sim-detect, D1 (run at a597540; rerun identical at 832b6e3).
-pub const D1_FALSE: usize = 30;
-pub const D1_EARLY: usize = 44;
-pub const D1_NEAR_NOREL: usize = 42;
-pub const D1_LAT: (usize, usize, usize, usize) = (100, 100, 100, 14_356); // p50, p95, max, n detected
-pub const D1_C: (usize, usize, usize) = (14_212, 285, 144); // sum ok, lowest ok, sum crash
-/// Session 09 E9-sim-detect2, D2 (run at e364015).
-pub const D2_B: (usize, usize) = (0, 0); // no-release fired, early
-pub const D2_LAT: (usize, usize, usize, usize) = (100, 100, 100, 14_400);
-pub const D2_C: (usize, usize, usize) = (14_256, 296, 144);
-pub const D2_LATE: usize = 7;
-pub const D2_IZZ: [(f32, usize, usize, usize); 2] = [(0.9, 0, 120, 194), (1.1, 0, 328, 250)]; // s, missed, over budget, max ms
-/// D2 J iso missed. Session 09 printed 6,736 under the old specific force. Repointed (session 27, the floor reaction
-/// registration's rule) to E9-sim-detect2 (floor), `bin/throw_detect2` at d6b782d: 6,960.
-pub const D2_ISO_MISSED: usize = 6_960;
+/// D2 J iso missed as session 09 printed it, under the old specific force; printed for the record, not compared.
 pub const D2_ISO_MISSED_S09: usize = 6_736;
 pub const GYRO_NOISE: f32 = 0.05; // rad/s, PLACEHOLDER
 pub const ACCEL_NOISE: f32 = 0.05; // m/s^2, PLACEHOLDER

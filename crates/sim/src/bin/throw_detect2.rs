@@ -71,7 +71,9 @@ fn main() {
     let (tconds, touts, nconds, nouts) = grid(&qp);
     let main_t: Vec<_> = tconds.iter().zip(&touts).filter(|((.., late), _)| !late).collect();
 
-    // D1 control, before any D2 row.
+    // D1 control, before any D2 row. Its reference is E9-sim-detect's D1, run by `bin/throw_detect`'s harness at this commit
+    // (session 31, #50; until then pinned here).
+    let r1 = refrows::detect_d1();
     let b1: usize = nconds.iter().zip(&nouts).filter(|((_, _, m), _)| *m).map(|(_, o)| o.fired[0]).sum();
     let n1: usize = nconds.iter().zip(&nouts).filter(|((_, _, m), _)| *m).map(|(_, o)| o.near[0]).sum();
     let e1: usize = main_t.iter().map(|(_, o)| o.d1.early).sum();
@@ -80,9 +82,10 @@ fn main() {
     let c1 = (main_t.iter().map(|(_, o)| o.c1.0).sum::<usize>(), main_t.iter().map(|(_, o)| o.c1.0).min().unwrap(), main_t.iter().map(|(_, o)| o.c1.1).sum::<usize>());
     println!(
         "control D1: false {b1} early {e1} near(no-release) {n1}; latency p50/p95/max/n {l1:?}; (c) sum ok / lowest / sum crash {c1:?} \
-         (session 08: {D1_FALSE} {D1_EARLY} {D1_NEAR_NOREL}; {D1_LAT:?}; {D1_C:?})"
+         (session 08: {} {} {}; {:?}; {:?})",
+        r1.false_trig, r1.early, r1.near, r1.lat, r1.c
     );
-    if b1 != D1_FALSE || e1 != D1_EARLY || n1 != D1_NEAR_NOREL || l1 != D1_LAT || c1 != D1_C {
+    if b1 != r1.false_trig || e1 != r1.early || n1 != r1.near || l1 != r1.lat || c1 != r1.c {
         println!("CONTROL MISMATCH (D1): this run is VOID");
         std::process::exit(2);
     }

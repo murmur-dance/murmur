@@ -12,8 +12,6 @@ pub fn none(_t: f32) -> V3 { V3::ZERO }
 pub const N: usize = 300;
 pub const DELAYS: [f32; 3] = [0.05, 0.10, 0.15];
 /// C3: heading by construction, session 08 path: sum ok / lowest ok / sum crash over the 48 conditions.
-pub const C3_D1: (usize, usize, usize) = (14_212, 285, 144); // session 08 (a597540), rerun at e0317d4
-pub const C3_D3: (usize, usize, usize) = (14_256, 296, 144); // session 10 (06a57d1), rerun at e0317d4
 /// C4: session 07 `bin/throw_heading` policy rows, tilt 0, at (psi0, b). Since session 30 (#50) their ok and crash at
 /// 50/100/150 ms are computed at the commit this runs on, by throw_heading's loop (`murmur_sim::refrows::heading`).
 pub const C4: [(f32, f32); 6] = [(0.0, 0.0), (0.0, 0.05), (0.1, 0.0), (0.1, 0.05), (0.2, 0.0), (0.2, 0.05)];

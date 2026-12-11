@@ -82,7 +82,9 @@ fn main() {
     }
     let cs = conds();
     let c3 = par(&cs, |c| c3_cond(&qp, c));
-    for (k, (name, want)) in [("D1", C3_D1), ("D3 s=1", C3_D3)].into_iter().enumerate() {
+    // C3's references: E9-sim-detect's D1 and E9-sim-detect3's D3 s=1 (c) totals, run by `bin/throw_detect`'s and
+    // `bin/throw_detect3`'s harnesses at this commit (session 31, #50; until then pinned here).
+    for (k, (name, want)) in [("D1", refrows::detect_d1().c), ("D3 s=1", refrows::detect3_c3())].into_iter().enumerate() {
         let got = (c3.iter().map(|x| x[k].0).sum::<usize>(), c3.iter().map(|x| x[k].0).min().unwrap(), c3.iter().map(|x| x[k].1).sum::<usize>());
         println!("control C3 {name}, heading by construction, session 08 path: sum ok / lowest / sum crash {got:?} (want {want:?})");
         if got != want {
@@ -108,7 +110,9 @@ fn main() {
         void.push("C6".to_string());
     }
     let c7: Vec<Vec<RowOut>> = c7_rows().into_iter().map(|r| par(&cs, |c| stress_cond(&qp, c, r))).collect();
-    for ((label, want_h, want_ok, want_crash), outs) in C7.iter().zip(&c7) {
+    // C7's reference: E9-sim-lh's rows, run by `bin/throw_lh`'s harness at this commit (session 31, #50; until then pinned).
+    let c7_want: Vec<(String, usize, usize)> = C7_ROWS.iter().map(|l| refrows::lh_row(l)).collect();
+    for ((label, (want_h, want_ok, want_crash)), outs) in C7_ROWS.iter().zip(&c7_want).zip(&c7) {
         let h = format!("{:.3}", outs.iter().map(|o| pct_f(&o.heading, 95)).fold(0.0f32, f32::max));
         let (ok, crash) = (outs.iter().map(|o| o.b1_ok).sum::<usize>(), outs.iter().map(|o| o.b1_crash).sum::<usize>());
         println!("control C7 session 11's fit, {label}: worst heading p95 {h}, (b1) sum ok {ok} crash {crash} (E9-sim-lh {want_h}, {want_ok}, {want_crash})");
