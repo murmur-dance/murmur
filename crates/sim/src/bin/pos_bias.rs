@@ -46,34 +46,8 @@ fn main() {
     );
 
     // ---- Every row, in parallel; nothing is printed until the controls pass.
-    let hc_list: Vec<(String, Hc)> = {
-        let mut v = Vec::new();
-        let bm = |s, closed, l, b| Hc { s, mode: Mode::Bias, closed, l, b };
-        v.push(("R1 H open".to_string(), bm(Scen::H, false, None, 0.0)));
-        v.push(("R2 C open".to_string(), bm(Scen::C, false, None, 0.0)));
-        v.push(("R3 H closed".to_string(), bm(Scen::H, true, None, 0.0)));
-        v.push(("R4 C closed".to_string(), bm(Scen::C, true, None, 0.0)));
-        for s in [Scen::H, Scen::C] {
-            for l in LS_HC {
-                v.push((o_name(s, l), bm(s, true, Some(l), 0.0)));
-            }
-            for b in BS {
-                v.push((ref_name(s, b), bm(s, true, None, b)));
-                for l in &LS_HC[..3] {
-                    v.push((b_name(s, b, *l), bm(s, true, Some(*l), b)));
-                }
-            }
-            for b in [0.0].iter().chain(BS.iter()) {
-                v.push((tilt_name(s, *b), Hc { s, mode: Mode::Tilt, closed: true, l: Some(1.0), b: *b }));
-            }
-        }
-        v
-    };
-    let t_list: Vec<(String, Tc)> = {
-        let mut v: Vec<(String, Tc)> = LS_T.iter().map(|&l| (format!("T bias mode L={l}"), Tc { mode: Mode::Bias, l, b: 0.0 })).collect();
-        v.push((format!("T bias mode b={B2_B} L=1"), Tc { mode: Mode::Bias, l: 1.0, b: B2_B }));
-        v
-    };
+    let hc_list: Vec<(String, Hc)> = hc_list();
+    let t_list: Vec<(String, Tc)> = t_list();
     let ds = draws();
     let (hc, tr, c1, c5) = std::thread::scope(|sc| {
         let hh: Vec<_> = hc_list.iter().map(|&(_, c)| sc.spawn(move || run_hc_row(c))).collect();

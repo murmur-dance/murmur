@@ -44,34 +44,8 @@ fn main() {
     );
 
     // ---- Every row, in parallel; nothing is printed until the controls pass.
-    let hc_list: Vec<(&str, Hc)> = {
-        let mut v = Vec::new();
-        let t = |s, closed, l| Hc { s, mode: Mode::Tilt, qa: QA_TILT, closed, l, bias: false };
-        v.push(("R1 H open", t(Scen::H, false, None)));
-        v.push(("R2 C open", t(Scen::C, false, None)));
-        v.push(("R3 H closed", t(Scen::H, true, None)));
-        v.push(("R4 C closed", t(Scen::C, true, None)));
-        for (s, tag) in [(Scen::H, "H"), (Scen::C, "C")] {
-            for l in LS_HC {
-                v.push((Box::leak(format!("O {tag} closed L={l}").into_boxed_str()), t(s, true, Some(l))));
-            }
-            v.push((Box::leak(format!("open {tag} L=1").into_boxed_str()), t(s, false, Some(1.0))));
-            let e2 = |qa, closed| Hc { s, mode: Mode::E2, qa, closed, l: Some(1.0), bias: false };
-            v.push((Box::leak(format!("A0 E2 mode {tag} closed L=1").into_boxed_str()), e2(QA_E2, true)));
-            v.push((Box::leak(format!("A1 tilt q_a 0.01 {tag} closed L=1").into_boxed_str()), Hc { qa: QA_E2, ..t(s, true, Some(1.0)) }));
-            v.push((Box::leak(format!("A2 E2 q_a 1e-4 {tag} closed L=1").into_boxed_str()), e2(QA_TILT, true)));
-            v.push((Box::leak(format!("bias {BIAS} {tag} closed L=1").into_boxed_str()), Hc { bias: true, ..t(s, true, Some(1.0)) }));
-            v.push((Box::leak(format!("C2 E2 mode {tag} open L=1").into_boxed_str()), e2(QA_E2, false)));
-        }
-        v
-    };
-    let t_list: Vec<(String, Tc)> = {
-        let mut v: Vec<(String, Tc)> = LS_T.iter().map(|&l| (format!("T tilt L={l}"), Tc { mode: Mode::Tilt, l, bias: false })).collect();
-        v.push(("T E2 mode L=0".into(), Tc { mode: Mode::E2, l: 0.0, bias: false }));
-        v.push(("T E2 mode L=1".into(), Tc { mode: Mode::E2, l: 1.0, bias: false }));
-        v.push((format!("T bias {BIAS} tilt L=1"), Tc { mode: Mode::Tilt, l: 1.0, bias: true }));
-        v
-    };
+    let hc_list: Vec<(&str, Hc)> = hc_list();
+    let t_list: Vec<(String, Tc)> = t_list();
     let ds = draws();
     let (hc, tr, c1, c5) = std::thread::scope(|sc| {
         let hh: Vec<_> = hc_list.iter().map(|&(_, c)| sc.spawn(move || run_hc_row(c))).collect();

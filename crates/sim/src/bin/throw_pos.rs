@@ -37,25 +37,7 @@ fn main() {
     );
     println!("D = max |p - p_ref| from the arm delay to 8 s, p_ref = the same throw with the controller on the true position; ok_pos = E9's ok and D < {} mm", mm(L_POS));
 
-    let est = |mode, l, b| Tc { mode, l, b, on_est: true, off: 0.0 };
-    let truth_off = |off| Tc { mode: Mode::Tilt, l: 0.0, b: 0.0, on_est: false, off };
-    let list: Vec<(&str, Tc)> = vec![
-        ("tilt L=0", est(Mode::Tilt, 0.0, 0.0)),
-        ("tilt L=1", est(Mode::Tilt, 1.0, 0.0)),
-        ("bias L=0", est(Mode::Bias, 0.0, 0.0)),
-        ("bias L=1", est(Mode::Bias, 1.0, 0.0)),
-        ("E2 L=0", est(Mode::E2, 0.0, 0.0)),
-        ("E2 L=1", est(Mode::E2, 1.0, 0.0)),
-        ("tilt b=0.01 L=1", est(Mode::Tilt, 1.0, 0.01)),
-        ("bias b=0.01 L=1", est(Mode::Bias, 1.0, 0.01)),
-        ("tilt L=2", est(Mode::Tilt, 2.0, 0.0)),
-        ("bias L=2", est(Mode::Bias, 2.0, 0.0)),
-        ("K1 truth +0.02 m", truth_off(0.02)),
-        ("K2 truth +0.08 m", truth_off(0.08)),
-        ("truth +0.04 m", truth_off(0.04)),
-        ("truth +0.06 m", truth_off(0.06)),
-        ("K3 tilt +0.08 m", Tc { off: 0.08, ..est(Mode::Tilt, 0.0, 0.0) }),
-    ];
+    let list: Vec<(&str, Tc)> = list();
     let ds = draws();
     let rows: Vec<TRow> = std::thread::scope(|sc| {
         let dsr = &ds;

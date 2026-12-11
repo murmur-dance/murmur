@@ -451,3 +451,35 @@ pub fn b_name(s: Scen, b: f32, l: f32) -> String {
 pub fn tilt_name(s: Scen, b: f32) -> String {
     format!("tilt mode b={b} {} closed L=1", tag(s))
 }
+
+/// The T rows: main's list, moved here unchanged in session 31 (#50) so that `crate::refrows` runs the rows main prints, by name.
+pub fn t_list() -> Vec<(String, Tc)> {
+    let mut v: Vec<(String, Tc)> = LS_T.iter().map(|&l| (format!("T bias mode L={l}"), Tc { mode: Mode::Bias, l, b: 0.0 })).collect();
+    v.push((format!("T bias mode b={B2_B} L=1"), Tc { mode: Mode::Bias, l: 1.0, b: B2_B }));
+    v
+}
+
+/// The H and C rows: main's list, moved here unchanged in session 31 (#50) so that `crate::refrows` runs the rows main prints, by name.
+pub fn hc_list() -> Vec<(String, Hc)> {
+    let mut v = Vec::new();
+    let bm = |s, closed, l, b| Hc { s, mode: Mode::Bias, closed, l, b };
+    v.push(("R1 H open".to_string(), bm(Scen::H, false, None, 0.0)));
+    v.push(("R2 C open".to_string(), bm(Scen::C, false, None, 0.0)));
+    v.push(("R3 H closed".to_string(), bm(Scen::H, true, None, 0.0)));
+    v.push(("R4 C closed".to_string(), bm(Scen::C, true, None, 0.0)));
+    for s in [Scen::H, Scen::C] {
+        for l in LS_HC {
+            v.push((o_name(s, l), bm(s, true, Some(l), 0.0)));
+        }
+        for b in BS {
+            v.push((ref_name(s, b), bm(s, true, None, b)));
+            for l in &LS_HC[..3] {
+                v.push((b_name(s, b, *l), bm(s, true, Some(*l), b)));
+            }
+        }
+        for b in [0.0].iter().chain(BS.iter()) {
+            v.push((tilt_name(s, *b), Hc { s, mode: Mode::Tilt, closed: true, l: Some(1.0), b: *b }));
+        }
+    }
+    v
+}

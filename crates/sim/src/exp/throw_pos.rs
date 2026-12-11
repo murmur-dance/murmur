@@ -298,36 +298,11 @@ pub fn diag() {
          IMU-, Lighthouse- and hand-model sim, every parameter PLACEHOLDER | {}",
         provenance::line()
     );
-    let est = |mode| Tc { mode, l: 0.0, b: 0.0, on_est: true, off: 0.0 };
-    let list = [("D1 tilt L=0", est(Mode::Tilt)), ("D2 bias L=0", est(Mode::Bias)), ("D3 E2 L=0", est(Mode::E2)), ("D4 tilt q_a 0.01 L=0", est(Mode::TiltQaE2))];
+    let list = diag_list();
     let ds = draws();
     let out: Vec<[[Vec<f32>; 4]; 3]> = std::thread::scope(|sc| {
         let dsr = &ds;
-        let h: Vec<_> = list
-            .iter()
-            .map(|&(_, c)| {
-                sc.spawn(move || {
-                    let mut v: [[Vec<f32>; 4]; 3] = Default::default();
-                    for d in dsr {
-                        let path = out_path(&d.wind, d.q, d.w, d.v);
-                        let truth = hand_truth(&path, p_release(), d.v);
-                        let p = pre(d, &path, &truth, c);
-                        for (j, &delay) in DELAYS.iter().enumerate() {
-                            let (r, pt) = flight(d, &p, c, delay, true, None);
-                            let (rf, _) = flight(d, &p, c, delay, false, None);
-                            let ok = r.min_z() >= 0.05 && r.rms(6.0, 8.0) < 0.10;
-                            if ok {
-                                v[j][0].push(departure(&r, &rf, delay));
-                                v[j][1].push(departure_in(&r, &rf, delay, delay + 2.0));
-                                v[j][2].push(departure_in(&r, &rf, delay + 2.0, 8.0 + 1.0));
-                            }
-                            v[j][3].push(pt.max_err(2.0, 8.0));
-                        }
-                    }
-                    v
-                })
-            })
-            .collect();
+        let h: Vec<_> = list.iter().map(|&(_, c)| sc.spawn(move || diag_row(c, dsr))).collect();
         h.into_iter().map(|x| x.join().unwrap()).collect()
     });
     for ((name, _), v) in list.iter().zip(&out) {
@@ -343,4 +318,56 @@ pub fn diag() {
             );
         }
     }
+}
+
+/// The rows: main's list, moved here unchanged in session 31 (#50) so that `crate::refrows` runs the rows main prints, by name.
+pub fn list() -> Vec<(&'static str, Tc)> {
+    let est = |mode, l, b| Tc { mode, l, b, on_est: true, off: 0.0 };
+    let truth_off = |off| Tc { mode: Mode::Tilt, l: 0.0, b: 0.0, on_est: false, off };
+    vec![
+        ("tilt L=0", est(Mode::Tilt, 0.0, 0.0)),
+        ("tilt L=1", est(Mode::Tilt, 1.0, 0.0)),
+        ("bias L=0", est(Mode::Bias, 0.0, 0.0)),
+        ("bias L=1", est(Mode::Bias, 1.0, 0.0)),
+        ("E2 L=0", est(Mode::E2, 0.0, 0.0)),
+        ("E2 L=1", est(Mode::E2, 1.0, 0.0)),
+        ("tilt b=0.01 L=1", est(Mode::Tilt, 1.0, 0.01)),
+        ("bias b=0.01 L=1", est(Mode::Bias, 1.0, 0.01)),
+        ("tilt L=2", est(Mode::Tilt, 2.0, 0.0)),
+        ("bias L=2", est(Mode::Bias, 2.0, 0.0)),
+        ("K1 truth +0.02 m", truth_off(0.02)),
+        ("K2 truth +0.08 m", truth_off(0.08)),
+        ("truth +0.04 m", truth_off(0.04)),
+        ("truth +0.06 m", truth_off(0.06)),
+        ("K3 tilt +0.08 m", Tc { off: 0.08, ..est(Mode::Tilt, 0.0, 0.0) }),
+    ]
+}
+
+/// `--diag`'s rows: its list, moved here unchanged in session 31 (#50).
+pub fn diag_list() -> [(&'static str, Tc); 4] {
+    let est = |mode| Tc { mode, l: 0.0, b: 0.0, on_est: true, off: 0.0 };
+    [("D1 tilt L=0", est(Mode::Tilt)), ("D2 bias L=0", est(Mode::Bias)), ("D3 E2 L=0", est(Mode::E2)), ("D4 tilt q_a 0.01 L=0", est(Mode::TiltQaE2))]
+}
+
+/// One `--diag` row: per delay, D, D over [arm, arm + 2) and over [arm + 2, 8) for ok throws, and max |e| over [2, 8) s. The
+/// body of `diag`'s per-row thread, moved here unchanged in session 31 (#50) so that `crate::refrows` runs it.
+pub fn diag_row(c: Tc, dsr: &[Draw]) -> [[Vec<f32>; 4]; 3] {
+    let mut v: [[Vec<f32>; 4]; 3] = Default::default();
+    for d in dsr {
+        let path = out_path(&d.wind, d.q, d.w, d.v);
+        let truth = hand_truth(&path, p_release(), d.v);
+        let p = pre(d, &path, &truth, c);
+        for (j, &delay) in DELAYS.iter().enumerate() {
+            let (r, pt) = flight(d, &p, c, delay, true, None);
+            let (rf, _) = flight(d, &p, c, delay, false, None);
+            let ok = r.min_z() >= 0.05 && r.rms(6.0, 8.0) < 0.10;
+            if ok {
+                v[j][0].push(departure(&r, &rf, delay));
+                v[j][1].push(departure_in(&r, &rf, delay, delay + 2.0));
+                v[j][2].push(departure_in(&r, &rf, delay + 2.0, 8.0 + 1.0));
+            }
+            v[j][3].push(pt.max_err(2.0, 8.0));
+        }
+    }
+    v
 }
