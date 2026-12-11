@@ -6,7 +6,7 @@
 //! Lighthouse, with the attitude from the truth (E1-sim, E9-sim) or from the onboard estimator with the throw policy
 //! (E9-sim-est2, b = 0). `sim/tests/live.rs` holds it to `simulate` bit for bit, and to E9-sim's and E9-sim-est2's
 //! printed counts. Gains and the setpoint can change between steps; nothing else can.
-use crate::{plant_step, specific_force, FailsafeCount, Faults, Guard, ImuParams, LandLog, QuadParams, Rng, Sample, State};
+use crate::{plant_step, FailsafeCount, Faults, Guard, ImuParams, LandLog, QuadParams, Rng, Sample, State};
 use murmur_core::control::{AttitudeController, AttitudeTarget, PositionController, PositionGains, RateController, GRAVITY};
 use murmur_core::estimator::{Mahony, MahonyGains, ThrowAccelPolicy};
 use murmur_core::failsafe::Action;
@@ -223,7 +223,7 @@ impl Live {
             Some((m, imu, arng, policy)) => {
                 let gyro = self.s.w + imu.gyro_bias + gyro_noise;
                 let an = V3::new(arng.gauss(), arng.gauss(), arng.gauss()) * imu.accel_noise;
-                let accel = specific_force(&self.qp, &self.s, V3::ZERO) + an;
+                let accel = f.accel(&self.qp, &self.s, V3::ZERO) + an;
                 let admit = policy.admit(m, accel, if self.throw_mode { Some(t - self.arm_delay) } else { None });
                 m.update_with(gyro, accel, DT, admit);
                 (m.q(), m.rate(gyro))
@@ -232,6 +232,7 @@ impl Live {
         if k.is_multiple_of(10) {
             let (sp, vsp) = self.guard.setpoint(t, self.s.p, self.s.v, p_des, 0.01);
             self.target = self.pos.update(&self.qp.af, self.s.p, self.s.v, q_fb, sp, vsp, 0.0, 0.01);
+            self.guard.commanded(self.target.thrust / (self.qp.af.mass * GRAVITY));
         }
         let action = self.guard.step(t, q_fb.tilt(), self.arm_delay, self.throw_mode, &mut self.fs);
         let cmd = if t < self.arm_delay {

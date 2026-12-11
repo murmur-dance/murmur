@@ -957,3 +957,23 @@ Newest at the bottom. Failures stay in.
   - A perl `|` delimiter collided with `\|` and mangled pos_bias_lo.rs before commit. It was restored from HEAD and
     redone.
   - I wrote "at most 0.08 mm" before measuring it. It is 0.29 mm, and was fixed before commit.
+
+## 2026-12-10 (session 28): #77, E1-sim-land2, a thrust-based touchdown rule
+- Scott said "yes" to closing #74, filing option 2 as #77, and doing it next. Relayed by murmur-dance-85. He merged
+  #76 himself ("merge 76"), as b374a5b.
+- Registration ae48003, before any code. The rule is in murmur-core at dd22630: T1 setpoint at z_min, T2 thrust at
+  most 0.9 of hover, T3 z within 0.05 m, for 0.5 s, all PLACEHOLDER. The sim switches and the thrust feed are at
+  2f18b39, and bin/hover_land2 at 79ac131.
+- **E1-sim-land2 FAIL, on P9 alone.** With the floor off, L3 touches down 4.87-5.29 s after contact, against a 2.0 s
+  line. It used to never touch down, so P2 and P6 now PASS there. Every other line holds, and nothing touched down in
+  the air.
+- K1 held: E1-sim-land (floor)'s rows are unchanged under the default Lander. K2 held: the switch reproduces the
+  pre-#74 rows, 15 of 15. K3 held. The 25-binary regression run is byte-identical.
+- Mutant N2 (no T2) would pass, at 0.78-0.87 s, and an inherited core test kills it: an estimate held still in the air
+  would land. T2's 0.9 trades that latency for that protection.
+- Site reviews for murmur-dance-85, read-only: #46 (verdicts applied in b52b1dc) and #47 (two small corrections).
+- Warts:
+  - The registration promised a feed test in every loop, but `simulate_pos` had no faults entry. It gained
+    `simulate_pos_faults`.
+  - `cargo test` stops at the first failing test binary. My first N2 run hid core land2.rs's verdict, and
+    --no-fail-fast showed it.
