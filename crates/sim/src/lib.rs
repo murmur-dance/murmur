@@ -1549,6 +1549,23 @@ pub struct PosTrace {
     pub rejects: [u32; 6],
 }
 
+/// One position update, as the controller saw it (E1-sim-land2's diagnostic, session 29; `simulate_out_rec`).
+#[derive(Clone, Copy, Debug)]
+pub struct CtrlSample {
+    pub t: f32,
+    pub p_fb: V3,
+    pub v_fb: V3,
+    /// The setpoints the controller got (the Lander's in Land).
+    pub sp: V3,
+    pub vsp: V3,
+    /// The commanded collective thrust over m g.
+    pub thrust_ratio: f32,
+    /// The integrator after this update.
+    pub integ: V3,
+    /// The body z axis in the world frame, from the attitude the controller flew on.
+    pub zb: V3,
+}
+
 impl PosTrace {
     fn window(&self, t0: f32, t1: f32) -> impl Iterator<Item = &PosSample> {
         self.samples.iter().filter(move |s| s.t >= t0 && s.t < t1)
@@ -1980,6 +1997,26 @@ pub fn simulate_out_faults(
     sched: Option<QaSchedule>,
     faults: Faults,
 ) -> (Report, EstStats, PosTrace, OutTrace) {
+    simulate_out_rec(qp, sc, s0, imu, policy, start, lh, r, fb_offset, sched, faults, None)
+}
+
+/// `simulate_out_faults`, also recording the height controller at every position update into `rec` when given
+/// (E1-sim-land2's diagnostic, session 29). Recording changes nothing that flies, and nothing it returns.
+#[allow(clippy::too_many_arguments)]
+pub fn simulate_out_rec(
+    qp: &QuadParams,
+    sc: &Scenario,
+    s0: State,
+    imu: ImuParams,
+    policy: ThrowAccelPolicy,
+    start: Mahony,
+    lh: LhSim,
+    r: &OutRun,
+    fb_offset: Option<V3>,
+    sched: Option<QaSchedule>,
+    faults: Faults,
+    mut rec: Option<&mut Vec<CtrlSample>>,
+) -> (Report, EstStats, PosTrace, OutTrace) {
     const DT: f32 = 0.001;
     let mut phase = sched.filter(|_| r.throw_mode).map(QaPhase::new);
     let mut s = s0;
@@ -2063,6 +2100,18 @@ pub fn simulate_out_faults(
             let (sp, vsp) = guard.setpoint(t, p_fb, v_fb, p_des, 0.01);
             target = pos.update(&qp.af, p_fb, v_fb, q_fb, sp, vsp, sc.yaw, 0.01);
             guard.commanded(target.thrust / (qp.af.mass * GRAVITY));
+            if let Some(rec) = rec.as_deref_mut() {
+                rec.push(CtrlSample {
+                    t,
+                    p_fb,
+                    v_fb,
+                    sp,
+                    vsp,
+                    thrust_ratio: target.thrust / (qp.af.mass * GRAVITY),
+                    integ: pos.integ(),
+                    zb: q_fb.rotate(V3::new(0.0, 0.0, 1.0)),
+                });
+            }
         }
         let action = guard.step(t, q_fb.tilt(), r.arm_delay, r.throw_mode, &mut stats.failsafe);
         let cmd = if t < r.arm_delay {

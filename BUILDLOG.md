@@ -977,3 +977,17 @@ Newest at the bottom. Failures stay in.
     `simulate_pos_faults`.
   - `cargo test` stops at the first failing test binary. My first N2 run hid core land2.rs's verdict, and
     --no-fail-fast showed it.
+
+## 2026-12-11 (session 29): E1-sim-land2's P9 miss, diagnosed (unregistered)
+- Scott: "merge 78 and proceed as recommended", relayed by murmur-dance-85. #78 merged at 1384ab7, and CI on it is
+  green.
+- Forecast 9837c83, before any code: H1 (60%), the D term on a sinking velocity estimate holds the thrust up. The rule
+  for step 2 was to register E1-sim-land3 only under H2.
+- Diagnostic 22953d6, re-run at 9c60ac5 (L3, estimated-state sim). **H1 holds.** With the floor off, D's median
+  after contact is +0.63 to +0.66 m/s^2. With the floor on it is -0.04 to -0.01. The sum check held, within
+  3.59e-5. D grows as the integrator winds, so the thrust falls at 0.56-0.58 of the integrator's rate.
+- By the rule, nothing was registered. The rule's reasoning was too narrow: a T2 on m (g + P + I) zb_z would not read
+  v_hat. It is 0.899-0.912 at contact + 1 s with the floor off. That is a candidate for Scott.
+- Wart: the first version kept the record in PosTrace, and pos_out's and pos_bias's C1 (Debug comparison) voided in
+  the regression check. Moved to simulate_out_rec (9c60ac5). The seven simulate_out binaries are byte-identical to
+  1384ab7.

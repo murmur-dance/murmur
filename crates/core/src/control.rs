@@ -83,6 +83,10 @@ impl PositionController {
         self.integ = V3::ZERO;
         self.still = 0.0;
     }
+    /// The integrator as the last `update` left it (read-only; E1-sim-land2's diagnostic, session 29).
+    pub fn integ(&self) -> V3 {
+        self.integ
+    }
     #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
