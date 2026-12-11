@@ -23,6 +23,7 @@ pub mod fig;
 pub mod live;
 pub mod refbench;
 pub mod refrows;
+pub mod exp;
 pub mod provenance;
 pub mod guard;
 pub use guard::{Faults, Guard, LandLog};
