@@ -119,7 +119,8 @@ fn diag() {
             sc.duration = DURATION;
             let run = OutRun::scenario(&lh, OutState::tilt(TiltPosParams::default(), e2_start().p + E2_P0_ERR), true, None);
             let f = faults(c, Rules::Thrust, nf);
-            let (_, st, pt, _) = simulate_out_faults(&qp, &sc, e2_start(), imu, ThrowAccelPolicy::default(), start, lh, &run, None, None, f);
+            let mut ctrl = Vec::new();
+            let (_, st, _, _) = simulate_out_rec(&qp, &sc, e2_start(), imu, ThrowAccelPolicy::default(), start, lh, &run, None, None, f, Some(&mut ctrl));
             let (Some(tc), Some(td)) = (st.land.contact_at, st.land.touchdown_at) else {
                 println!("floor {} {c:?}: no contact or no touchdown", if nf { "off" } else { "on" });
                 continue;
@@ -130,7 +131,7 @@ fn diag() {
                 let i = g.ki_z * x.integ.z;
                 (p, d, i)
             };
-            let win: Vec<&CtrlSample> = pt.ctrl.iter().filter(|x| x.t >= tc && x.t < td).collect();
+            let win: Vec<&CtrlSample> = ctrl.iter().filter(|x| x.t >= tc && x.t < td).collect();
             for x in &win {
                 let (p, d, i) = terms(x);
                 worst = worst.max(((p + d + i + GRAVITY) * x.zb.z / GRAVITY - x.thrust_ratio).abs());
