@@ -113,7 +113,17 @@ fn main() {
         void.push("C1");
     }
     let mut c2_ok = true;
-    for (b, want_h, want_c) in C2_WANT {
+    // C2's reference: E2-sim-out's worst max |e| over [12, 14), tilt mode closed, L = 1.0, run by `bin/pos_out`'s harness
+    // at this commit (session 31, #50; until then the printed values were pinned here).
+    let e2 = refrows::E2Rows::run(&refrows::E2Names {
+        out_hc: &["O H closed L=1", "O C closed L=1", "bias 0.01 H closed L=1", "bias 0.01 C closed L=1"],
+        ..Default::default()
+    });
+    let c2_want = [
+        (0.0f32, e2.out_max("O H closed L=1"), e2.out_max("O C closed L=1")),
+        (0.01, e2.out_max("bias 0.01 H closed L=1"), e2.out_max("bias 0.01 C closed L=1")),
+    ];
+    for (b, want_h, want_c) in c2_want {
         for (s, want) in [(Scen::H, want_h), (Scen::C, want_c)] {
             let got = format!("{:.2}", mm(worst(row(&tilt_name(s, b)).iter().map(|o| o.max_out))));
             let ok = got == want;

@@ -50,12 +50,26 @@ fn main() {
     let mut void = Vec::new();
     println!("\ncontrols");
     let mut k0 = true;
-    for (name, want) in K0_ARM {
+    // K0's references: E2-sim-out's and E2-sim-bias's T rows, run by `bin/pos_out`'s and `bin/pos_bias`'s harnesses at
+    // this commit (session 31, #50; until then the printed values were pinned here).
+    let e2 = refrows::E2Rows::run(&refrows::E2Names {
+        out_t: &["T tilt L=0", "T tilt L=1", "T E2 mode L=0"],
+        bias_t: &["T bias mode L=0", "T bias mode L=1"],
+        ..Default::default()
+    });
+    let k0_ref = [
+        ("tilt L=0", e2.out_ok("T tilt L=0"), e2.out_arm("T tilt L=0")),
+        ("tilt L=1", e2.out_ok("T tilt L=1"), e2.out_arm("T tilt L=1")),
+        ("bias L=0", e2.bias_ok("T bias mode L=0"), e2.bias_arm("T bias mode L=0")),
+        ("bias L=1", e2.bias_ok("T bias mode L=1"), e2.bias_arm("T bias mode L=1")),
+        ("E2 L=0", e2.out_ok("T E2 mode L=0"), e2.out_arm("T E2 mode L=0")),
+    ];
+    for (name, want_ok, want) in k0_ref {
         let r = row(name);
         let got: Vec<String> = (0..3).map(|j| format!("{:.2}", mm(p95(&r.e_arm[j])))).collect();
-        let ok = r.ok == K0_OK && got.iter().zip(want).all(|(g, w)| g == w);
+        let ok = r.ok == want_ok && got.iter().zip(&want).all(|(g, w)| g == w);
         k0 &= ok;
-        println!("K0 {name}: E9 ok {:?} (printed {K0_OK:?}), |e| at arming p95 {got:?} mm (printed {want:?}): {}", r.ok, if ok { "ok" } else { "MISMATCH" });
+        println!("K0 {name}: E9 ok {:?} (printed {want_ok:?}), |e| at arming p95 {got:?} mm (printed {want:?}): {}", r.ok, if ok { "ok" } else { "MISMATCH" });
     }
     if !k0 {
         void.push("K0");

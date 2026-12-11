@@ -35,8 +35,6 @@ pub const NOISE: f32 = 0.05; // gyro rad/s and accelerometer m/s^2, PLACEHOLDER
 pub const DROPOUT: f32 = 0.3; // s after release
 pub const F_COVER: f32 = 0.25;
 pub const QA: f32 = 1e-4; // tilt and bias mode
-/// C2: E2-sim-out's printed worst max |e| over [12, 14), tilt mode closed, L = 1.0, mm: (b, H, C).
-pub const C2_WANT: [(f32, &str, &str); 2] = [(0.0, "19.31", "31.39"), (0.01, "52.70", "62.66")];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Scen {

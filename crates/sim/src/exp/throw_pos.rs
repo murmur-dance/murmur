@@ -27,15 +27,6 @@ pub const DROPOUT: f32 = 0.3; // s after release
 pub const F_COVER: f32 = 0.25;
 pub const QA_E2: f32 = 0.01;
 pub const QA: f32 = 1e-4; // tilt and bias mode
-/// K0: printed ok counts and |e| at arming p95 (mm) per delay, from E2-sim-out (7f7012b) and E2-sim-bias (50db652).
-pub const K0_OK: [usize; 3] = [299, 298, 293];
-pub const K0_ARM: [(&str, [&str; 3]); 5] = [
-    ("tilt L=0", ["13.53", "14.79", "16.31"]),
-    ("tilt L=1", ["12.04", "12.97", "14.10"]),
-    ("bias L=0", ["15.52", "17.13", "18.67"]),
-    ("bias L=1", ["13.49", "13.96", "14.68"]),
-    ("E2 L=0", ["48.20", "50.95", "53.41"]),
-];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Mode {
