@@ -4686,3 +4686,45 @@ Every other line holds on all 48 trigger rows, and P7 holds on all 12 controls.
 - Mutants: N1 and N3 survive as forecast. N2 survives as forecast, but its rows show the latency tradeoff, which I
   did not forecast.
 - Not forecast: `simulate_pos` needed a new faults entry.
+
+## E1-sim-land2 diagnostic forecast (session 29; unregistered, written after the recorded result ec2005d, before any diagnostic code or run)
+
+**Why.** Scott on #77, "merge 78 and proceed as recommended" (relayed by murmur-dance-85): option (c), a diagnostic of why
+L3's commanded thrust stays near 0.95 of hover for about 5 s after contact with the floor off. It is not registered:
+no pass line, and no new rows in the record.
+
+**What it will read.** `hover_land2 --diag` reads L3's four trigger rows with the thrust rule alone, the floor off, and
+the floor on for contrast. Domain: estimated-state sim, closed loop; every parameter PLACEHOLDER. At every position
+update from first contact to touchdown it reads:
+- the commanded thrust over m g;
+- the height controller's three terms in m/s^2: P = kp_z (z_sp - z_hat), D = kd_z (v_sp - v_hat) and I = ki_z integ_z;
+- z_hat and v_hat.
+
+It prints these at contact + 0.5, 1, 2, 3 and 4 s and at the last update before touchdown, with medians over the
+interval. The loop gains a per-update controller record, and `PositionController` gains a read-only getter for its
+integrator. Neither changes what flies. A regression check of the binaries that run `simulate_out` will show it.
+
+**Hypotheses** (with the floor on, v_hat sits near 0 after contact, E1-sim-land (floor)'s diagnostic):
+- H1, 60%: the D term on the sinking velocity estimate holds the thrust up.
+  - With the floor off, v_hat sits near -0.2 m/s (session 26's diagnostic), so D is about +1.0 m/s^2. Then:
+    - the median D after contact is at least +0.5 m/s^2;
+    - P is about -0.65 m/s^2;
+    - the thrust falls below 0.9 only as I winds down, to about -1.3 m/s^2 at touchdown.
+  - With the floor on, D stays within +-0.1 m/s^2.
+- H2, 20%: D is small (under 0.2 m/s^2), and the integrator is what is slow: it starts near 0 or above at contact
+  and winds slowly.
+- H3, 10%: z_hat sits near the setpoint, -0.1 m, so P is small.
+- H4, 10%: something else, such as the tilt term in the thrust, the f.z clamp or mixer saturation.
+
+**What each would mean for step 2** (decided now, before the run):
+- H1: the thrust is held up by the controller acting on a wrong velocity estimate. A T2 that ignores that would
+  have to read the D term, which means reading the velocity estimate, the signal the thrust rule was made to avoid.
+  So the cause points somewhere else, at the estimate or at Land's velocity setpoint. I stop and report, and register
+  nothing.
+- H2: a T2 relative to the thrust at the end of the descent could fire sooner, and still read no velocity. That
+  points to E1-sim-land3, registered before any code.
+- H3 or H4: stop and report.
+
+**Me.** I read the controller's terms at a different instant than the controller used them, so the sum does not add
+up to the thrust: 20%. The check: P + D + I + g, over g, must equal the recorded thrust ratio within 1e-3 at every
+update, with the tilt factor included. Otherwise the diagnostic is void.
