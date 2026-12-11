@@ -390,3 +390,38 @@ pub fn norel_cond(c: NoRel) -> NoRelOut {
 pub fn lat_sum(v: &[usize]) -> (String, usize, usize) {
     (lat_str(v), v.len(), v.iter().filter(|&&l| l > BUDGET_MS).count())
 }
+
+/// The grid's conditions and outcomes: throw conditions, their outcomes, no-release conditions (label, kind, main), theirs.
+pub type Grid = (Vec<(f32, f32, f32, f32, bool)>, Vec<ThrowOut>, Vec<(String, NoRel, bool)>, Vec<NoRelOut>);
+/// The 48 + 1 throw and 27 + 2 no-release conditions: main's condition lists and their parallel run, moved here unchanged in session 31 (#50) so that `crate::refrows` runs the grid main prints.
+pub fn grid(qp: &QuadParams) -> Grid {
+    let mut tconds = Vec::new();
+    for &t_w in &T_WS {
+        for &a in &AS {
+            for &om in &OMS {
+                for &t_r in &T_RS {
+                    tconds.push((t_w, a, om, t_r, false));
+                }
+            }
+        }
+    }
+    tconds.push((0.5, 1.0, 0.0, 0.0, true)); // late spin-up (stress)
+    let mut nconds: Vec<(String, NoRel, bool)> = Vec::new();
+    for &t_w in &T_WS {
+        for &a in &AS {
+            for &om in &OMS {
+                nconds.push((format!("pump T_w {t_w} A {a} Om {om}"), NoRel::Pump { t_w, swing: a, wobble: om }, true));
+            }
+        }
+    }
+    nconds.push(("carry 10 s".into(), NoRel::Carry, true));
+    for (a_d, main) in [(0.3f32, true), (0.6, true), (0.8, false), (0.9, false)] {
+        nconds.push((format!("set-down a_d {a_d}{}", if main { "" } else { " (stress)" }), NoRel::SetDown(a_d), main));
+    }
+    let (touts, nouts) = std::thread::scope(|sc| {
+        let th: Vec<_> = tconds.iter().map(|&(t_w, a, om, t_r, late)| { let qp = &qp; sc.spawn(move || throw_cond(qp, t_w, a, om, t_r, late)) }).collect();
+        let nh: Vec<_> = nconds.iter().map(|&(_, c, _)| sc.spawn(move || norel_cond(c))).collect();
+        (th.into_iter().map(|h| h.join().unwrap()).collect::<Vec<_>>(), nh.into_iter().map(|h| h.join().unwrap()).collect::<Vec<_>>())
+    });
+    (tconds, touts, nconds, nouts)
+}

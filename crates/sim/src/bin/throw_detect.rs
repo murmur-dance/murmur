@@ -65,33 +65,7 @@ fn main() {
     }
     println!("controls: C1 truth = E9-sim; C2 session 06 rows reproduced through the new pre-release path");
 
-    let mut tconds = Vec::new();
-    for &t_w in &T_WS {
-        for &a in &AS {
-            for &om in &OMS {
-                for &t_r in &T_RS {
-                    tconds.push((t_w, a, om, t_r));
-                }
-            }
-        }
-    }
-    let mut nconds: Vec<(String, NoRel, bool)> = Vec::new();
-    for &t_w in &T_WS {
-        for &a in &AS {
-            for &om in &OMS {
-                nconds.push((format!("pump T_w {t_w} A {a} Om {om}"), NoRel::Pump { t_w, swing: a, wobble: om }, true));
-            }
-        }
-    }
-    nconds.push(("carry 10 s".into(), NoRel::Carry, true));
-    for (a_d, main) in [(0.3f32, true), (0.6, true), (0.8, false), (0.9, false)] {
-        nconds.push((format!("set-down a_d {a_d}{}", if main { "" } else { " (stress)" }), NoRel::SetDown(a_d), main));
-    }
-    let (touts, nouts) = std::thread::scope(|sc| {
-        let th: Vec<_> = tconds.iter().map(|&(t_w, a, om, t_r)| { let qp = &qp; sc.spawn(move || throw_cond(qp, t_w, a, om, t_r)) }).collect();
-        let nh: Vec<_> = nconds.iter().map(|&(_, c, _)| sc.spawn(move || norel_cond(c))).collect();
-        (th.into_iter().map(|h| h.join().unwrap()).collect::<Vec<_>>(), nh.into_iter().map(|h| h.join().unwrap()).collect::<Vec<_>>())
-    });
+    let (tconds, touts, nconds, nouts) = grid(&qp);
 
     println!("(a)(c) throw sequences: per condition, D1 and D1-50: early fires (before contact end), near misses (>= half the window, no fire),");
     println!("        missed (no fire within {MAX_AFTER} ms of release), latency ms p50/p95/max; (c) D1 flight: ok, crash; release tilt p95");

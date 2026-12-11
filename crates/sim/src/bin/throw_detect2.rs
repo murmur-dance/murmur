@@ -68,34 +68,7 @@ fn main() {
         std::process::exit(2);
     }
 
-    let mut tconds = Vec::new();
-    for &t_w in &T_WS {
-        for &a in &AS {
-            for &om in &OMS {
-                for &t_r in &T_RS {
-                    tconds.push((t_w, a, om, t_r, false));
-                }
-            }
-        }
-    }
-    tconds.push((0.5, 1.0, 0.0, 0.0, true)); // late spin-up (stress)
-    let mut nconds: Vec<(String, NoRel, bool)> = Vec::new();
-    for &t_w in &T_WS {
-        for &a in &AS {
-            for &om in &OMS {
-                nconds.push((format!("pump T_w {t_w} A {a} Om {om}"), NoRel::Pump { t_w, swing: a, wobble: om }, true));
-            }
-        }
-    }
-    nconds.push(("carry 10 s".into(), NoRel::Carry, true));
-    for (a_d, main) in [(0.3f32, true), (0.6, true), (0.8, false), (0.9, false)] {
-        nconds.push((format!("set-down a_d {a_d}{}", if main { "" } else { " (stress)" }), NoRel::SetDown(a_d), main));
-    }
-    let (touts, nouts) = std::thread::scope(|sc| {
-        let th: Vec<_> = tconds.iter().map(|&(t_w, a, om, t_r, late)| { let qp = &qp; sc.spawn(move || throw_cond(qp, t_w, a, om, t_r, late)) }).collect();
-        let nh: Vec<_> = nconds.iter().map(|&(_, c, _)| sc.spawn(move || norel_cond(c))).collect();
-        (th.into_iter().map(|h| h.join().unwrap()).collect::<Vec<_>>(), nh.into_iter().map(|h| h.join().unwrap()).collect::<Vec<_>>())
-    });
+    let (tconds, touts, nconds, nouts) = grid(&qp);
     let main_t: Vec<_> = tconds.iter().zip(&touts).filter(|((.., late), _)| !late).collect();
 
     // D1 control, before any D2 row.
