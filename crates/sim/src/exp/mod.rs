@@ -11,3 +11,9 @@ pub mod pos_out;
 #[path = "../bin/throw_pos.rs"]
 #[allow(dead_code)]
 pub mod throw_pos;
+pub mod throw_detect;
+pub mod throw_detect2;
+pub mod throw_detect3;
+pub mod throw_lh;
+pub mod throw_lh2;
+pub mod throw_sens;
