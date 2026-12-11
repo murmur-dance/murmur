@@ -4728,3 +4728,60 @@ integrator. Neither changes what flies. A regression check of the binaries that 
 **Me.** I read the controller's terms at a different instant than the controller used them, so the sum does not add
 up to the thrust: 20%. The check: P + D + I + g, over g, must equal the recorded thrust ratio within 1e-3 at every
 update, with the tilt factor included. Otherwise the diagnostic is void.
+
+## E1-sim-land2 diagnostic (session 29; unregistered, forecast 9837c83)
+
+`hover_land2 --diag` at 22953d6, clean tree, rustc 1.99.1, 2026-12-11T01:55:23Z. L3, the thrust rule alone, the four
+triggers; estimated-state sim, closed loop; every parameter PLACEHOLDER. No pass line, and no rows enter the record.
+- The sum check held. (P + D + I + g) x zb_z / g equals the commanded thrust ratio within 3.59e-5 at every update, so
+  the terms are the ones the controller used.
+- The recording changes nothing else, though the first version did. At 22953d6 the record was a `PosTrace` field.
+  pos_out's and pos_bias's C1 compare `PosTrace` by its Debug text, so both voided in the regression check, and no
+  other output moved. The record moved to `simulate_out_rec` (9c60ac5), and `simulate_out_faults` calls it with no
+  record.
+  - At 9c60ac5, the seven binaries that run `simulate_out` are byte-identical to 1384ab7, with provenance and
+    wall-clock masked. They are hover_land, hover_land2, throw_pos, pos_out, pos_bias_lo, pos_qa and pos_bias. A
+    planted digit registers.
+  - The diagnostic, re-run there from a clean tree, prints the same output, with sha and path masked.
+
+| floor, row | median from contact + 0.5 s: thrust / m g; P, D, I (m/s^2); vz_hat (m/s) | at the last update before touchdown: thrust / m g; D; I |
+|---|---|---|
+| off: knock / stale / battery / geofence | 0.925 / 0.923 / 0.920 / 0.920; P -0.719 / -0.710 / -0.712 / -0.712; D 0.630 / 0.662 / 0.651 / 0.651; I -0.646 / -0.713 / -0.716 / -0.716; vz_hat -0.1259 / -0.1323 / -0.1302 / -0.1302 | 0.894 / 0.893 / 0.892 / 0.892; D 0.906 / 0.905 / 0.897 / 0.897; I -1.269 / -1.280 / -1.285 / -1.285 |
+| on: knock / stale / battery / geofence | 0.904 / 0.893 / 0.895 / 0.895; P -0.800 / -0.802 / -0.798 / -0.798; D -0.007 / -0.038 / -0.024 / -0.024; I -0.160 / -0.203 / -0.210 / -0.210; vz_hat 0.0015 / 0.0077 / 0.0048 / 0.0048 | 0.884 / 0.889 / 0.889 / 0.889; D -0.005 / -0.006 / 0.004 / 0.004; I -0.331 / -0.281 / -0.297 / -0.297 |
+
+**H1 holds.** With the floor off, the D term on a sinking velocity estimate holds the thrust up. Its median after
+contact is +0.63 to +0.66 m/s^2, where the forecast line was at least +0.5. With the floor on it is -0.04 to -0.01.
+- P is about -0.71, against a forecast of -0.65.
+- The integrator winds to -1.27 to -1.29 by touchdown, against a forecast of about -1.3.
+- H2, H3 and H4 do not hold. The integrator winds at about the same rate floor on and off: -0.27 m/s^2 per s off
+  (1 s to 4 s), and -0.30 on (0.5 s to 1 s).
+- What the forecast did not say: D grows as the integrator winds, from about +0.27-0.48 at contact + 0.5 s to about +0.9
+  at touchdown.
+  - Each drop in thrust lowers the accelerometer reading with the floor off, so the estimate sinks faster.
+  - From 1 s to touchdown, D takes back 0.43-0.49 of the integrator's 1.03-1.14 m/s^2.
+  - The thrust falls at 0.56-0.58 of the rate the integrator alone would give.
+
+**What it shows, and what follows by the rule written before the run.**
+- The thrust stays up because the controller acts on a wrong velocity estimate. Under H1 the forecast's rule was to
+  stop and register nothing, so E1-sim-land3 is not registered.
+- That rule's reasoning was too narrow, and I say so here. I wrote that a T2 which ignores the D term would have to
+  read the velocity estimate. It need not. A T2 on the controller's position and integral terms, m (g + P + I) zb_z,
+  reads z_hat and the integrator and not v_hat.
+  - From the diagnostic's P and I at contact + 1 s with the floor off, (g + P + I) / g is 0.912 (knock) and 0.899
+    (stale, battery, geofence). The commanded thrust at that update was 0.945-0.955.
+  - In the in-air case T2 guards against (an estimate held still at `z_min`), P is about 0 there, so the quantity
+    stays near 1.
+  - This is a candidate, not a result. It also ties the Lander to the controller's internals.
+  - Whether to register it is Scott's decision.
+- Not shown: what a real accelerometer on a real floor reads, and how the estimate behaves on hardware. Nothing was
+  armed.
+
+**Forecast scored.**
+- H1 (60%): hit. Its numbers were D at least +0.5 (hit), P about -0.65 (-0.71, close) and I about -1.3 at touchdown
+  (hit).
+- Floor on, D within +-0.1: hit.
+- My v_hat expectation, about -0.2 from session 26's diagnostic, was for the old floor-blind run with the existing
+  rule. Here the median is -0.13, and v_hat sinks to -0.18 by touchdown.
+- Me, terms read at the wrong instant (20%): no. The sum check held.
+- Not forecast, about me: the record I put in `PosTrace` broke two registered controls' Debug comparison. The
+  regression check caught it before any result was written down.
