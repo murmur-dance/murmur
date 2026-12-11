@@ -991,3 +991,23 @@ Newest at the bottom. Failures stay in.
 - Wart: the first version kept the record in PosTrace, and pos_out's and pos_bias's C1 (Debug comparison) voided in
   the regression check. Moved to simulate_out_rec (9c60ac5). The seven simulate_out binaries are byte-identical to
   1384ab7.
+
+## 2026-12-11 (session 30): #40 checked, #50 group A, controls compute their references
+- Scott: session 30 is #40 and #50, relayed by the coordinator session (brief on #50, comment 7627644756). Branch
+  `session-30-controls` from 053dc51. Plan, inventory and forecast at f4e4a6d, before any code.
+- **#40 holds at 053dc51.** gyro_cal and throw_heading pin no reference. Under the stillness rule their reference rows
+  move and both exit 0, and a planted IC seed VOIDs both. Closing it is Scott's.
+- **#50 inventory:** 24 binaries with an exit(2) control. Group A, recomputable from the library, is in this PR.
+  Group B needs another binary's whole harness (D1, D2, C3, C7, throw_sens, throw_izone, throw_pos, pos_bias,
+  pos_bias_lo, pos_qa, including session 27's hand repoints). It is left for Scott.
+- New copies in `refrows` (4cded3e): `est`, `heading`, `hand` and `trigger`, each held to its binary's printed rows by
+  tests/refrows_more.rs. In 082ccaa, 7 binaries' controls are fully computed and 4 partly (C1, C2, C4). Only control
+  code changed.
+- Acceptance (code, sim probes in scratch worktrees). All 26 binaries are byte-identical to 053dc51 with provenance
+  masked, and a planted break VOIDs all 11. A controller change (kd_z 4.0, or 3.0 for hand_throw and held_trigger)
+  VOIDs all 11 at 053dc51. On the branch the 7 full ones exit 0, and the 4 partial ones exit 2 only on group B.
+- Warts:
+  - I forecast that throw_est2 VOIDs under the stillness rule, and it does not: the rule moves no truth or gate row.
+  - The copies are not all literal. `trigger` keeps only held_trigger's main kind, and `hand` returns one policy.
+  - Runtimes grow by up to 5.0x (throw_est 9 -> 45 s; the after run overlapped the probes).
+  - The runner's BSD grep exclusion failed, and the baseline also ran cflog.

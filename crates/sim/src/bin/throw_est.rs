@@ -1,7 +1,9 @@
 //! E9-sim-est: the E9-sim hand-throw Monte Carlo with attitude from the onboard estimator.
 //! Registered in docs/EXPERIMENTS.md (commit c4eb79f) before this binary existed.
 //! Domain: estimated-attitude, ideal-position sim. Every IMU and airframe parameter is PLACEHOLDER.
-//! A true-attitude control column must reproduce E9-sim exactly or the run is void (exit code 2).
+//! A true-attitude control column must reproduce E9-sim exactly or the run is void (exit code 2). Since session 30 (#50)
+//! the E9-sim row is computed at the commit this runs on, by E9-sim's own loop (`murmur_sim::refrows::e9`), not
+//! hard-coded, so a controller change that moves it does not VOID this run; a harness here that drifts still does.
 use murmur_core::estimator::MahonyGains;
 use murmur_core::math::{Quat, V3};
 use murmur_sim::*;
@@ -11,9 +13,6 @@ fn none(_t: f32) -> V3 { V3::ZERO }
 
 const N: usize = 300;
 const DELAYS: [f32; 5] = [0.05, 0.10, 0.15, 0.20, 0.30];
-/// E9-sim as recorded in BUILDLOG.md / EXPERIMENTS.md: successes and crashes out of 300 per delay.
-const E9_OK: [usize; 5] = [299, 298, 293, 283, 201];
-const E9_CRASH: [usize; 5] = [1, 2, 7, 17, 99];
 const ACCEL_NOISE: f32 = 0.05; // m/s^2, PLACEHOLDER
 const ACCEL_SEED: u64 = 13;
 const BIAS_DIR_SEED: u64 = 7;
@@ -121,9 +120,10 @@ fn main() {
         return;
     }
     let mut void = false;
-    for (i, &d) in DELAYS.iter().enumerate() {
+    for &d in DELAYS.iter() {
         let r = run_condition(&qp, "truth", d, &|_| Attitude::Truth);
-        if r.ok != E9_OK[i] || r.crash != E9_CRASH[i] {
+        let want = refrows::e9(&qp, d);
+        if r.ok != want.ok || r.crash != want.crash {
             void = true;
         }
     }

@@ -3,7 +3,11 @@
 //! Registered in docs/EXPERIMENTS.md (commit 8c60476) before this binary existed.
 //! Domain: estimated-attitude, ideal-position sim. Every IMU and airframe parameter is PLACEHOLDER.
 //! Controls, checked before any e0 > 0 row runs (mismatch: VOID, exit code 2): truth reproduces E9-sim; at e0 = 0,
-//! through the new initial-error path, the policy reproduces E9-sim-est2 and the gate reproduces E9-sim-est.
+//! through the new initial-error path, the policy reproduces E9-sim-est2 and the gate reproduces E9-sim-est. Since
+//! session 30 (#50) the references are computed at the commit this runs on, by other binaries' loops, not hard-coded:
+//! `bin/throw`'s (`murmur_sim::refrows::e9`) and `bin/throw_est2`'s (`refrows::est_gate`, `est2_policy`), never
+//! `refrows::est3`, which is a copy of this binary's own loop. A controller change that moves them does not VOID this
+//! run; a harness here that drifts still does.
 use murmur_core::estimator::{MahonyGains, ThrowAccelPolicy};
 use murmur_core::math::{Quat, V3};
 use murmur_sim::*;
@@ -15,15 +19,6 @@ const N: usize = 300;
 const DELAYS: [f32; 5] = [0.05, 0.10, 0.15, 0.20, 0.30];
 const BIASES: [f32; 3] = [0.0, 0.01, 0.05];
 const E0S: [f32; 7] = [0.0, 0.05, 0.10, 0.15, 0.20, 0.30, 0.50];
-/// E9-sim: successes and crashes out of 300 per delay.
-const E9_OK: [usize; 5] = [299, 298, 293, 283, 201];
-const E9_CRASH: [usize; 5] = [1, 2, 7, 17, 99];
-/// E9-sim-est (gate), per b then delay, as printed by `bin/throw_est2` at 33bb4b4 (session 02).
-const EST_OK: [[usize; 5]; 3] = [[294, 289, 280, 268, 189], [294, 290, 280, 268, 189], [294, 291, 277, 268, 189]];
-const EST_CRASH: [[usize; 5]; 3] = [[1, 2, 7, 17, 98], [1, 2, 7, 17, 98], [1, 2, 7, 17, 98]];
-/// E9-sim-est2 (policy), per b then delay, as printed by `bin/throw_est2` at 33bb4b4 (session 02).
-const EST2_OK: [[usize; 5]; 3] = [[299, 298, 293, 283, 201], [299, 298, 293, 283, 202], [299, 298, 293, 283, 202]];
-const EST2_CRASH: [[usize; 5]; 3] = [[1, 2, 7, 17, 99], [1, 2, 7, 17, 98], [1, 2, 7, 17, 98]];
 const ACCEL_NOISE: f32 = 0.05; // m/s^2, PLACEHOLDER
 const ACCEL_SEED: u64 = 13;
 const BIAS_DIR_SEED: u64 = 7;
@@ -155,9 +150,10 @@ fn main() {
     // ok[estimator][e0][b][delay], estimator 0 = policy, 1 = gate.
     let mut ok = [[[[0usize; 5]; 3]; 7]; 2];
     let mut void = Vec::new();
-    for (i, &d) in DELAYS.iter().enumerate() {
+    for &d in DELAYS.iter() {
         let r = run_condition(&qp, "truth", d, &|_, _| Attitude::Truth);
-        if r.ok != E9_OK[i] || r.crash != E9_CRASH[i] {
+        let want = refrows::e9(&qp, d);
+        if r.ok != want.ok || r.crash != want.crash {
             void.push(format!("truth {d}s"));
         }
     }
@@ -168,9 +164,11 @@ fn main() {
                     let r = run_condition(&qp, &format!("{name} e0={e0} b={b}"), d, &est(b, e0, policy));
                     ok[m][k][j][i] = r.ok;
                     if k == 0 {
-                        let (want_ok, want_crash) =
-                            if m == 0 { (EST2_OK[j][i], EST2_CRASH[j][i]) } else { (EST_OK[j][i], EST_CRASH[j][i]) };
-                        if r.ok != want_ok || r.crash != want_crash {
+                        let want = match policy {
+                            Some(p) => refrows::est2_policy(&qp, g, p, b, d),
+                            None => refrows::est_gate(&qp, g, b, d),
+                        };
+                        if r.ok != want.ok || r.crash != want.crash {
                             void.push(format!("{name} e0=0 b={b} {d}s"));
                         }
                     }

@@ -3,7 +3,10 @@
 //! Domains: release error is IMU-model sim, PLACEHOLDER hand model; end to end is estimated-attitude, ideal-position
 //! sim, PLACEHOLDER hand model. Every hand, IMU and airframe parameter is PLACEHOLDER.
 //! Controls run first; either mismatch voids the run (exit code 2) before any hand row prints: truth must
-//! reproduce E9-sim and the start-from-state path, given an untouched estimator, must reproduce E9-sim-est2.
+//! reproduce E9-sim and the start-from-state path, given an untouched estimator, must reproduce E9-sim-est2. Since
+//! session 30 (#50) both references are computed at the commit this runs on, by `bin/throw`'s and `bin/throw_est2`'s
+//! loops (`murmur_sim::refrows::e9`, `est2_policy`), not hard-coded, so a controller change that moves them does not
+//! VOID this run; a harness here that drifts still does.
 use murmur_core::estimator::{Mahony, MahonyGains, ThrowAccelPolicy};
 use murmur_core::math::{Quat, V3};
 use murmur_sim::*;
@@ -17,12 +20,6 @@ const BIASES: [f32; 2] = [0.0, 0.05];
 const DURATIONS: [f32; 3] = [0.15, 0.30, 0.50]; // s, PLACEHOLDER
 const SWINGS: [f32; 4] = [0.25, 0.5, 1.0, 2.0]; // g, PLACEHOLDER
 const WOBBLES: [f32; 2] = [0.0, 4.0]; // rad/s, PLACEHOLDER
-/// E9-sim, 50 / 100 / 150 ms: successes and crashes out of 300.
-const E9_OK: [usize; 3] = [299, 298, 293];
-const E9_CRASH: [usize; 3] = [1, 2, 7];
-/// E9-sim-est2 policy rows at b = 0 and 0.05, 50 / 100 / 150 ms, as printed by `bin/throw_est2` (session 02).
-const EST2_OK: [[usize; 3]; 2] = [[299, 298, 293], [299, 298, 293]];
-const EST2_CRASH: [[usize; 3]; 2] = [[1, 2, 7], [1, 2, 7]];
 const GYRO_NOISE: f32 = 0.05; // rad/s, PLACEHOLDER (flight and hand)
 const ACCEL_NOISE: f32 = 0.05; // m/s^2, PLACEHOLDER
 const ACCEL_SEED: u64 = 13; // flight
@@ -177,18 +174,20 @@ fn main() {
 
     let mut void = Vec::new();
     let (ok, crash) = control(&qp, &|_, _| Attitude::Truth);
-    println!("control truth: ok {ok:?} crash {crash:?} (E9-sim {E9_OK:?} {E9_CRASH:?})");
-    if ok != E9_OK || crash != E9_CRASH {
+    let (want_ok, want_crash) = refrows::row3(|d| refrows::e9(&qp, d));
+    println!("control truth: ok {ok:?} crash {crash:?} (E9-sim {want_ok:?} {want_crash:?})");
+    if ok != want_ok || crash != want_crash {
         void.push("truth".to_string());
     }
-    for (j, &b) in BIASES.iter().enumerate() {
+    for &b in BIASES.iter() {
         let (ok, crash) = control(&qp, &|s, dir| Attitude::EstimatedFromState {
             imu: imu(dir * b, ACCEL_SEED),
             policy: pol,
             start: Mahony::new(g, s.q),
         });
-        println!("control from-state b={b}: ok {ok:?} crash {crash:?} (E9-sim-est2 {:?} {:?})", EST2_OK[j], EST2_CRASH[j]);
-        if ok != EST2_OK[j] || crash != EST2_CRASH[j] {
+        let (want_ok, want_crash) = refrows::row3(|d| refrows::est2_policy(&qp, g, pol, b, d));
+        println!("control from-state b={b}: ok {ok:?} crash {crash:?} (E9-sim-est2 {want_ok:?} {want_crash:?})");
+        if ok != want_ok || crash != want_crash {
             void.push(format!("from-state b={b}"));
         }
     }

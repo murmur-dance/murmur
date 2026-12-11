@@ -2,7 +2,11 @@
 //! Registered in docs/EXPERIMENTS.md (commit e75d117) before this binary existed.
 //! Domain: estimated-attitude, ideal-position sim. Every IMU and airframe parameter is PLACEHOLDER.
 //! Two controls in the same binary, either mismatch voids the run (exit code 2): the truth column must
-//! reproduce E9-sim and the magnitude-gate column must reproduce E9-sim-est, ok and crash counts per cell.
+//! reproduce E9-sim and the magnitude-gate column must reproduce E9-sim-est, ok and crash counts per cell. Since session
+//! 30 (#50) both references are computed at the commit this runs on, by other binaries' loops, not hard-coded: E9-sim by
+//! `bin/throw`'s (`murmur_sim::refrows::e9`) and E9-sim-est by `bin/throw_est`'s (`refrows::est`), never by
+//! `refrows::est_gate` or `est2_policy`, which are copies of this binary's own loop. A controller change that moves them
+//! does not VOID this run; a harness here that drifts still does.
 use murmur_core::estimator::{MahonyGains, ThrowAccelPolicy};
 use murmur_core::math::{Quat, V3};
 use murmur_sim::*;
@@ -13,14 +17,6 @@ fn none(_t: f32) -> V3 { V3::ZERO }
 const N: usize = 300;
 const DELAYS: [f32; 5] = [0.05, 0.10, 0.15, 0.20, 0.30];
 const BIASES: [f32; 4] = [0.0, 0.01, 0.05, 0.2];
-/// E9-sim (BUILDLOG.md, EXPERIMENTS.md): successes and crashes out of 300 per delay.
-const E9_OK: [usize; 5] = [299, 298, 293, 283, 201];
-const E9_CRASH: [usize; 5] = [1, 2, 7, 17, 99];
-/// E9-sim-est, per b then per delay, as printed by `bin/throw_est` in session 02 at e75d117 (clean), which
-/// reproduced the session-01 table (a6b6388).
-const EST_OK: [[usize; 5]; 4] =
-    [[294, 289, 280, 268, 189], [294, 290, 280, 268, 189], [294, 291, 277, 268, 189], [140, 132, 127, 123, 80]];
-const EST_CRASH: [[usize; 5]; 4] = [[1, 2, 7, 17, 98], [1, 2, 7, 17, 98], [1, 2, 7, 17, 98], [1, 2, 7, 17, 97]];
 const ACCEL_NOISE: f32 = 0.05; // m/s^2, PLACEHOLDER
 const ACCEL_SEED: u64 = 13;
 const BIAS_DIR_SEED: u64 = 7;
@@ -108,22 +104,24 @@ fn main() {
         "tlt_p95", "badadm", "vs gate"
     );
     let mut void = Vec::new();
-    for (i, &d) in DELAYS.iter().enumerate() {
+    for &d in DELAYS.iter() {
         let (r, line) = run_condition(&qp, "truth", d, &|_| Attitude::Truth);
         println!("{line}");
-        if r.ok != E9_OK[i] || r.crash != E9_CRASH[i] {
+        let want = refrows::e9(&qp, d);
+        if r.ok != want.ok || r.crash != want.crash {
             void.push(format!("truth {d}s"));
         }
     }
     let mut gate_rows = Vec::new();
-    for (j, &b) in BIASES.iter().enumerate() {
-        for (i, &d) in DELAYS.iter().enumerate() {
+    for &b in BIASES.iter() {
+        for &d in DELAYS.iter() {
             let (r, line) = run_condition(&qp, &format!("gate b={b}"), d, &|dir| Attitude::Estimated {
                 imu: imu(dir * b),
                 gains: g,
             });
             println!("{line}");
-            if r.ok != EST_OK[j][i] || r.crash != EST_CRASH[j][i] {
+            let want = refrows::est(&qp, g, b, d);
+            if r.ok != want.ok || r.crash != want.crash {
                 void.push(format!("gate b={b} {d}s"));
             }
             gate_rows.push(r);
