@@ -6,9 +6,14 @@
 //! Each function is that experiment's per-condition loop, copied unchanged from its binary (which is not edited and keeps
 //! its own copy): the same draws in the same order, the same scenario and the same classification. A control then
 //! compares the binary's own harness against code that is not that harness, so a harness that drifts still VOIDs.
+//! Session 30 (#50) adds `est` (`bin/throw_est`), `heading` (`bin/throw_heading`), `hand` (`bin/hand_throw`) and `trigger`
+//! (`bin/held_trigger`), for the controls of eleven more binaries.
 //! Domain: ideal-state sim (`e9`) and estimated-attitude, ideal-position sim (the rest). Every parameter is PLACEHOLDER.
-use crate::{run_from, simulate, tilt_error, Attitude, ImuParams, QuadParams, Rng, Scenario, State};
-use murmur_core::estimator::{MahonyGains, ThrowAccelPolicy};
+use crate::{
+    hand_path, hand_phase, prerelease_path, prerelease_phase, release_error, run_from, simulate, tilt_error, Attitude, HandParams,
+    HandPolicy, ImuParams, PreReleaseParams, PreReleaseRun, QuadParams, Rng, Scenario, State,
+};
+use murmur_core::estimator::{HeldTrigger, Mahony, MahonyGains, ThrowAccelPolicy};
 use murmur_core::math::{Quat, V3};
 
 /// Out of `N` throws per condition: the successes (not crashed, RMS position error over 6-8 s under 0.10 m) and crashes.
@@ -118,4 +123,197 @@ pub fn est3(qp: &QuadParams, gains: MahonyGains, policy: Option<ThrowAccelPolicy
         }
     }
     Counts { ok, crash }
+}
+
+// ---- Session 30 (#50): four more reference loops, each copied unchanged from its binary (which is not edited and
+// keeps its own copy). `sim/tests/refrows_more.rs` holds each copy to the rows its binary prints.
+
+/// E9-sim-est as `bin/throw_est` computes it (its `run_condition` with `est`): the plain magnitude gate, gyro bias of
+/// size `b` in a random direction. The same protocol as `est_gate`, which is `bin/throw_est2`'s copy; this one is
+/// throw_est's, so `bin/throw_est2`'s gate control compares its loop with another binary's.
+pub fn est(qp: &QuadParams, gains: MahonyGains, b: f32, delay: f32) -> Counts {
+    let mut rng = Rng::new(42);
+    let mut brng = Rng::new(BIAS_DIR_SEED);
+    let (mut ok, mut crash) = (0usize, 0usize);
+    for _ in 0..N {
+        let s0 = throw_state(&mut rng);
+        let bdir = V3::new(brng.gauss(), brng.gauss(), brng.gauss()).normalized();
+        let sc = Scenario { duration: 8.0, setpoint: target, yaw: 0.0, disturbance: none, gyro_noise: 0.05, seed: 11 };
+        let (r, _) = simulate(qp, &sc, s0, delay, true, Attitude::Estimated { imu: imu(bdir * b), gains });
+        let crashed = r.min_z() < 0.05;
+        if crashed {
+            crash += 1;
+        } else if r.rms(6.0, 8.0) < 0.10 {
+            ok += 1;
+        }
+    }
+    Counts { ok, crash }
+}
+
+const SIGN_SEED: u64 = 61;
+
+/// E9-sim-heading (`bin/throw_heading`'s `run_condition` with its `est` closure): the estimate started off by
+/// R_z(s psi0) T(axis, e_t), the tilt axis and the sign drawn per throw from their own streams; `policy` None is the gate.
+pub fn heading(qp: &QuadParams, gains: MahonyGains, policy: Option<ThrowAccelPolicy>, b: f32, e_t: f32, psi: f32, delay: f32) -> Counts {
+    let mut rng = Rng::new(42);
+    let mut brng = Rng::new(BIAS_DIR_SEED);
+    let mut arng = Rng::new(AXIS_SEED);
+    let mut srng = Rng::new(SIGN_SEED);
+    let (mut ok, mut crash) = (0usize, 0usize);
+    for _ in 0..N {
+        let s0 = throw_state(&mut rng);
+        let bdir = V3::new(brng.gauss(), brng.gauss(), brng.gauss()).normalized();
+        let axis = V3::new(arng.gauss(), arng.gauss(), 0.0);
+        let sign = if srng.gauss() >= 0.0 { 1.0 } else { -1.0 };
+        let att = Attitude::EstimatedFrom { imu: imu(bdir * b), gains, policy, init_err: release_error(axis, e_t, sign * psi) };
+        let (r, _) = simulate(qp, &scenario(), s0, delay, true, att);
+        let crashed = r.min_z() < 0.05;
+        if crashed {
+            crash += 1;
+        } else if r.rms(6.0, 8.0) < 0.10 {
+            ok += 1;
+        }
+    }
+    Counts { ok, crash }
+}
+
+/// The 50 / 100 / 150 ms delays of the hand and trigger experiments.
+pub const HAND_DELAYS: [f32; 3] = [0.05, 0.10, 0.15];
+const HAND_DIR_SEED: u64 = 43;
+const HAND_GYRO_SEED: u64 = 31;
+const HAND_ACCEL_SEED: u64 = 37;
+const PRE_GYRO_SEED: u64 = 31; // held_trigger's names for the pre-release streams (the same values)
+const PRE_ACCEL_SEED: u64 = 37;
+const MOTION_SEED: u64 = 53;
+const OFF_AXIS_SEED: u64 = 59;
+const TRUE_BIAS: f32 = 0.2; // rad/s
+const SPEC_RESIDUAL: f32 = 0.05; // rad/s
+
+/// One hand or trigger row: release tilt error p50 / p95 / max as printed (`{:.3}`, rad), and ok and crash at
+/// `HAND_DELAYS`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandRow {
+    pub tilt: [String; 3],
+    pub ok: [usize; 3],
+    pub crash: [usize; 3],
+}
+
+fn copy(s: &State) -> State {
+    State { p: s.p, v: s.v, q: s.q, w: s.w, thrust: s.thrust }
+}
+fn unit(rng: &mut Rng) -> V3 {
+    V3::new(rng.gauss(), rng.gauss(), rng.gauss()).normalized()
+}
+fn horizontal(rng: &mut Rng) -> V3 {
+    V3::new(rng.gauss(), rng.gauss(), 0.0).normalized()
+}
+fn pct(v: &[f32], p: usize) -> f32 {
+    let mut v = v.to_vec();
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    v[(v.len() * p / 100).min(v.len() - 1)]
+}
+fn max(v: &[f32]) -> f32 {
+    v.iter().cloned().fold(0.0, f32::max)
+}
+/// One throw of the E9-sim protocol with the given attitude; (success, crash). `bin/hand_throw`'s and
+/// `bin/held_trigger`'s `fly`.
+fn fly(qp: &QuadParams, s0: State, delay: f32, att: Attitude) -> (bool, bool) {
+    let (r, _) = simulate(qp, &scenario(), s0, delay, true, att);
+    let crashed = r.min_z() < 0.05;
+    (!crashed && r.rms(6.0, 8.0) < 0.10, crashed)
+}
+fn imu_seed(bias: V3, seed: u64) -> ImuParams {
+    ImuParams { gyro_bias: bias, accel_noise: ACCEL_NOISE, accel_seed: seed }
+}
+fn tilt_row(tilt: &[f32]) -> [String; 3] {
+    let f = |x: f32| format!("{x:.3}");
+    [f(pct(tilt, 50)), f(pct(tilt, 95)), f(max(tilt))]
+}
+
+/// E9-sim-hand (`bin/hand_throw`'s `run_cond`, all three hand policies as it runs them): the condition (b, T_w, A, Om);
+/// returns the row of hand policy `j` (0 the magnitude gate, 1 held; 2, freeze, is not flown).
+pub fn hand(qp: &QuadParams, b: f32, tw: f32, a: f32, om: f32, j: usize) -> HandRow {
+    assert!(j < 2, "freeze is not flown");
+    let g = MahonyGains::default();
+    let pol = ThrowAccelPolicy::default();
+    let pols = [HandPolicy::Magnitude, HandPolicy::Held(pol), HandPolicy::Freeze];
+    let mut rng = Rng::new(42);
+    let mut brng = Rng::new(BIAS_DIR_SEED);
+    let mut hrng = Rng::new(HAND_DIR_SEED);
+    let mut tilt: [Vec<f32>; 3] = Default::default();
+    let (mut ok, mut crash) = ([[0usize; 3]; 2], [[0usize; 3]; 2]);
+    for _ in 0..N {
+        let s0 = throw_state(&mut rng);
+        let bias = unit(&mut brng) * b;
+        let swing_dir = unit(&mut hrng);
+        let wobble_axis = unit(&mut hrng);
+        let h = HandParams { duration: tw, swing: a, wobble: om, swing_dir, wobble_axis };
+        let path = hand_path(&h, s0.q, s0.w, s0.v);
+        let mut starts: [Option<Mahony>; 2] = [None, None];
+        for (k, p) in pols.iter().enumerate() {
+            let r = hand_phase(&path, &imu_seed(bias, HAND_ACCEL_SEED), 0.05, HAND_GYRO_SEED, g, *p);
+            tilt[k].push(r.tilt_err);
+            if k < 2 {
+                starts[k] = Some(r.est);
+            }
+        }
+        for (k, st) in starts.iter().enumerate() {
+            for (i, &d) in HAND_DELAYS.iter().enumerate() {
+                let att = Attitude::EstimatedFromState { imu: imu_seed(bias, ACCEL_SEED), policy: pol, start: st.unwrap() };
+                let (good, crashed) = fly(qp, copy(&s0), d, att);
+                ok[k][i] += good as usize;
+                crash[k][i] += crashed as usize;
+            }
+        }
+    }
+    HandRow { tilt: tilt_row(&tilt[j]), ok: ok[j], crash: crash[j] }
+}
+
+/// E9-sim-trigger's main kind (`bin/held_trigger`'s `run_cond` with `Kind::Main`): table, pick-up, a hold of `hold` s
+/// (tremor, plus sway if `sway`), the wind-up with swing `swing` g, the held policy entered by the stillness calibration;
+/// the true bias calibrated away, or left at the spec residual if `spec`.
+pub fn trigger(qp: &QuadParams, spec: bool, hold: f32, sway: bool, swing: f32) -> HandRow {
+    let (g, pol) = (MahonyGains::default(), ThrowAccelPolicy::default());
+    let mut rng = Rng::new(42);
+    let mut brng = Rng::new(BIAS_DIR_SEED);
+    let mut hrng = Rng::new(HAND_DIR_SEED);
+    let mut mrng = Rng::new(MOTION_SEED);
+    let mut orng = Rng::new(OFF_AXIS_SEED);
+    let (mut tilt, mut ok, mut crash) = (Vec::new(), [0usize; 3], [0usize; 3]);
+    for _ in 0..N {
+        let s0 = throw_state(&mut rng);
+        let bdir = unit(&mut brng);
+        let (swing_dir, wobble_axis) = (unit(&mut hrng), unit(&mut hrng));
+        let (pickup_axis, tremor_axis, tremor_dir, sway_dir) = (unit(&mut mrng), unit(&mut mrng), unit(&mut mrng), horizontal(&mut mrng));
+        let _off_axis = horizontal(&mut orng); // drawn every throw, as held_trigger does; used only by its Off kind
+        let wind = HandParams { duration: 0.5, swing, wobble: 4.0, swing_dir, wobble_axis };
+        let pp = PreReleaseParams {
+            table: 10.0,
+            pickup: 0.3,
+            pickup_rate: 1.5,
+            pickup_lift: 3.0,
+            hold,
+            tremor_rate: 0.5,
+            tremor_accel: 0.05,
+            tremor_hz: 8.0,
+            sway: if sway { 0.15 } else { 0.0 },
+            sway_hz: 1.0,
+            pickup_axis,
+            tremor_axis,
+            tremor_dir,
+            sway_dir,
+        };
+        let path = prerelease_path(&pp, &wind, s0.q, s0.w, s0.v);
+        let run = PreReleaseRun { residual: if spec { Some(bdir * SPEC_RESIDUAL) } else { None }, late: None, off: None, hold_gyro_only: false };
+        let r = prerelease_phase(&path, &imu_seed(bdir * TRUE_BIAS, PRE_ACCEL_SEED), 0.05, PRE_GYRO_SEED, g, HeldTrigger::new(pol), run);
+        tilt.push(r.tilt_err);
+        let Some(resid) = r.residual else { continue }; // refused: the drone does not arm (a failed throw)
+        for (i, &d) in HAND_DELAYS.iter().enumerate() {
+            let att = Attitude::EstimatedFromState { imu: imu_seed(resid, ACCEL_SEED), policy: pol, start: r.est };
+            let (good, crashed) = fly(qp, copy(&s0), d, att);
+            ok[i] += good as usize;
+            crash[i] += crashed as usize;
+        }
+    }
+    HandRow { tilt: tilt_row(&tilt), ok, crash }
 }
