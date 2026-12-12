@@ -1042,3 +1042,8 @@ Newest at the bottom. Failures stay in.
   - at 6151a04 (459ab22's code): identity 26 of 26; the planted breaks VOID all 6; kd_z 4.0 VOIDs all 6 at 4e462a6 and
     none on the branch; 247 tests passed.
   - Wart: I did not grep the tests for the files I moved, so the checklist found the `fig` seed tests, not me.
+- **PR 3, the fold** (branch session-31-fold): refrows' eight group A functions call the loops they copied (bin/throw,
+  throw_est, throw_est2, throw_est3, throw_heading, hand_throw, held_trigger), after three small factorings. refrows.rs
+  is 220 lines shorter. Identity 26 of 26 at d8d82f0. A seed planted in each source leaves its consumer at exit 0
+  before the fold and exits it 2 after, 7 of 7 each way. The inherited refrows tests pass unedited. Their module docs
+  still say "copy" (#84).

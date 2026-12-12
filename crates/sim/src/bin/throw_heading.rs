@@ -8,27 +8,29 @@
 //! E9-sim-est3's e0 = 0.20 rows (tilt 0.20). Since session 18 (#40) the reference rows are computed at the commit this
 //! runs on, by those experiments' own harnesses (`murmur_sim::refrows`), not hard-coded, so a controller change that
 //! moves them does not VOID this run; a harness here that drifts from theirs still does.
+//! The library compiles this file a second time as `murmur_sim::exp::throw_heading` (session 31, #50): other binaries' controls
+//! run its rows, so a change here changes their references too.
 use murmur_core::estimator::{MahonyGains, ThrowAccelPolicy};
 use murmur_core::math::{Quat, V3};
 use murmur_sim::*;
 
-fn target(_t: f32) -> V3 { V3::new(0.0, 0.0, 1.5) }
-fn none(_t: f32) -> V3 { V3::ZERO }
+pub fn target(_t: f32) -> V3 { V3::new(0.0, 0.0, 1.5) }
+pub fn none(_t: f32) -> V3 { V3::ZERO }
 
-const N: usize = 300;
-const DELAYS: [f32; 5] = [0.05, 0.10, 0.15, 0.20, 0.30];
-const BIASES: [f32; 3] = [0.0, 0.01, 0.05];
-const PSIS: [f32; 9] = [0.0, 0.10, 0.20, 0.30, 0.40, 0.50, 0.75, 1.00, 1.50];
+pub const N: usize = 300;
+pub const DELAYS: [f32; 5] = [0.05, 0.10, 0.15, 0.20, 0.30];
+pub const BIASES: [f32; 3] = [0.0, 0.01, 0.05];
+pub const PSIS: [f32; 9] = [0.0, 0.10, 0.20, 0.30, 0.40, 0.50, 0.75, 1.00, 1.50];
 /// Main grid has no tilt error; the combined grid sits at the E9-sim-est3 / #13 spec edge.
-const TILT_COMBINED: f32 = 0.20;
-const ACCEL_NOISE: f32 = 0.05; // m/s^2, PLACEHOLDER
-const ACCEL_SEED: u64 = 13;
-const BIAS_DIR_SEED: u64 = 7;
-const AXIS_SEED: u64 = 17;
-const SIGN_SEED: u64 = 61;
+pub const TILT_COMBINED: f32 = 0.20;
+pub const ACCEL_NOISE: f32 = 0.05; // m/s^2, PLACEHOLDER
+pub const ACCEL_SEED: u64 = 13;
+pub const BIAS_DIR_SEED: u64 = 7;
+pub const AXIS_SEED: u64 = 17;
+pub const SIGN_SEED: u64 = 61;
 
 /// The E9-sim initial-condition draw, in E9-sim's order (`bin/throw.rs`, copied unchanged from `bin/throw_est3`).
-fn throw_state(rng: &mut Rng, max_spin: f32, max_speed: f32) -> State {
+pub fn throw_state(rng: &mut Rng, max_spin: f32, max_speed: f32) -> State {
     let q = Quat { w: rng.gauss(), x: rng.gauss(), y: rng.gauss(), z: rng.gauss() }.normalized();
     let dir = V3::new(rng.gauss(), rng.gauss(), rng.gauss()).normalized();
     let w = dir * (max_spin * (0.5 + 0.5 * (rng.gauss() / 3.0).abs().min(1.0)));
@@ -37,16 +39,16 @@ fn throw_state(rng: &mut Rng, max_spin: f32, max_speed: f32) -> State {
     State { p: V3::new(0.0, 0.0, 2.0), v, q, w, thrust: [0.0; 4] }
 }
 
-fn pct(v: &mut [f32], p: usize) -> f32 {
+pub fn pct(v: &mut [f32], p: usize) -> f32 {
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
     v[v.len() * p / 100]
 }
 
 #[derive(Clone, Copy, Default)]
-struct Row { ok: usize, crash: usize }
+pub struct Row { pub ok: usize, pub crash: usize }
 
 /// `attitude_for(bias_dir, tilt_axis, sign)`.
-fn run_condition(qp: &QuadParams, label: &str, delay: f32, attitude_for: &dyn Fn(V3, V3, f32) -> Attitude) -> Row {
+pub fn condition(qp: &QuadParams, label: &str, delay: f32, attitude_for: &dyn Fn(V3, V3, f32) -> Attitude) -> (Row, String) {
     let (max_spin, max_speed) = (8.0f32, 3.0f32);
     let mut rng = Rng::new(42);
     let mut brng = Rng::new(BIAS_DIR_SEED);
@@ -74,20 +76,39 @@ fn run_condition(qp: &QuadParams, label: &str, delay: f32, attitude_for: &dyn Fn
         end.push(st.err_end);
         tilt_end.push(st.tilt_err_end);
     }
-    println!(
+    let line = format!(
         "{:>22} {:>5.2}s {:>6.1}% {:>4} {:>6.2} {:>6.2} {:>6} {:>6} {:>8.3} {:>8.3} {:>8.3} {:>8.3} {:>8.3}",
         label, delay, 100.0 * ok as f32 / N as f32, ok, pct(&mut drops, 50), pct(&mut drops, 95), crash, unsettled,
         pct(&mut peak, 50), pct(&mut peak, 95), pct(&mut end, 50), pct(&mut end, 95), pct(&mut tilt_end, 95)
     );
-    Row { ok, crash }
+    (Row { ok, crash }, line)
+}
+/// `condition`, printed. Until session 31 (#50) this was one function; the printing was split off, unchanged, so that
+/// `murmur_sim::refrows` runs the condition without printing.
+pub fn run_condition(qp: &QuadParams, label: &str, delay: f32, attitude_for: &dyn Fn(V3, V3, f32) -> Attitude) -> Row {
+    let (row, line) = condition(qp, label, delay, attitude_for);
+    println!("{line}");
+    row
 }
 
-fn imu(bias: V3) -> ImuParams {
+pub fn imu(bias: V3) -> ImuParams {
     ImuParams { gyro_bias: bias, accel_noise: ACCEL_NOISE, accel_seed: ACCEL_SEED }
 }
 
 /// The three grids: 0 = main policy, 1 = main gate (tilt 0), 2 = combined policy (tilt 0.20).
-const GRIDS: [(&str, bool, f32); 3] = [("pol", true, 0.0), ("gate", false, 0.0), ("pol+tilt", true, TILT_COMBINED)];
+pub const GRIDS: [(&str, bool, f32); 3] = [("pol", true, 0.0), ("gate", false, 0.0), ("pol+tilt", true, TILT_COMBINED)];
+
+/// A row's attitude: gyro bias `b` along the throw's direction, the estimate started off by R_z(s psi) T(axis, e_t);
+/// `policy` None is the gate. main's `est` closure, its gains an argument, moved out of `main` in session 31 (#50) so
+/// that `murmur_sim::refrows::heading` runs it.
+pub fn release_est(g: MahonyGains, b: f32, e_t: f32, psi: f32, policy: Option<ThrowAccelPolicy>) -> impl Fn(V3, V3, f32) -> Attitude {
+    move |dir: V3, axis: V3, sign: f32| Attitude::EstimatedFrom {
+        imu: imu(dir * b),
+        gains: g,
+        policy,
+        init_err: release_error(axis, e_t, sign * psi),
+    }
+}
 
 fn main() {
     let qp = QuadParams::micro45();
@@ -110,14 +131,7 @@ fn main() {
         "cond", "delay", "success", "ok", "p50_m", "p95_m", "crash", "unsetl", "pk_p50", "pk_p95", "end_p50", "end_p95",
         "tlt_p95"
     );
-    let est = |b: f32, e_t: f32, psi: f32, policy: Option<ThrowAccelPolicy>| {
-        move |dir: V3, axis: V3, sign: f32| Attitude::EstimatedFrom {
-            imu: imu(dir * b),
-            gains: g,
-            policy,
-            init_err: release_error(axis, e_t, sign * psi),
-        }
-    };
+    let est = |b: f32, e_t: f32, psi: f32, policy: Option<ThrowAccelPolicy>| release_est(g, b, e_t, psi, policy);
     // rows[grid][psi][b][delay]
     let mut rows = [[[[Row::default(); 5]; 3]; PSIS.len()]; 3];
     let mut void = Vec::new();

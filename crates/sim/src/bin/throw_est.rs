@@ -4,21 +4,23 @@
 //! A true-attitude control column must reproduce E9-sim exactly or the run is void (exit code 2). Since session 30 (#50)
 //! the E9-sim row is computed at the commit this runs on, by E9-sim's own loop (`murmur_sim::refrows::e9`), not
 //! hard-coded, so a controller change that moves it does not VOID this run; a harness here that drifts still does.
+//! The library compiles this file a second time as `murmur_sim::exp::throw_est` (session 31, #50): other binaries' controls
+//! run its rows, so a change here changes their references too.
 use murmur_core::estimator::MahonyGains;
 use murmur_core::math::{Quat, V3};
 use murmur_sim::*;
 
-fn target(_t: f32) -> V3 { V3::new(0.0, 0.0, 1.5) }
-fn none(_t: f32) -> V3 { V3::ZERO }
+pub fn target(_t: f32) -> V3 { V3::new(0.0, 0.0, 1.5) }
+pub fn none(_t: f32) -> V3 { V3::ZERO }
 
-const N: usize = 300;
-const DELAYS: [f32; 5] = [0.05, 0.10, 0.15, 0.20, 0.30];
-const ACCEL_NOISE: f32 = 0.05; // m/s^2, PLACEHOLDER
-const ACCEL_SEED: u64 = 13;
-const BIAS_DIR_SEED: u64 = 7;
+pub const N: usize = 300;
+pub const DELAYS: [f32; 5] = [0.05, 0.10, 0.15, 0.20, 0.30];
+pub const ACCEL_NOISE: f32 = 0.05; // m/s^2, PLACEHOLDER
+pub const ACCEL_SEED: u64 = 13;
+pub const BIAS_DIR_SEED: u64 = 7;
 
 /// The E9-sim initial-condition draw, in E9-sim's order (`bin/throw.rs`).
-fn throw_state(rng: &mut Rng, max_spin: f32, max_speed: f32) -> State {
+pub fn throw_state(rng: &mut Rng, max_spin: f32, max_speed: f32) -> State {
     let q = Quat { w: rng.gauss(), x: rng.gauss(), y: rng.gauss(), z: rng.gauss() }.normalized();
     let dir = V3::new(rng.gauss(), rng.gauss(), rng.gauss()).normalized();
     let w = dir * (max_spin * (0.5 + 0.5 * (rng.gauss() / 3.0).abs().min(1.0)));
@@ -27,14 +29,14 @@ fn throw_state(rng: &mut Rng, max_spin: f32, max_speed: f32) -> State {
     State { p: V3::new(0.0, 0.0, 2.0), v, q, w, thrust: [0.0; 4] }
 }
 
-fn pct(v: &mut [f32], p: usize) -> f32 {
+pub fn pct(v: &mut [f32], p: usize) -> f32 {
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
     v[v.len() * p / 100]
 }
 
-struct Row { ok: usize, crash: usize }
+pub struct Row { pub ok: usize, pub crash: usize }
 
-fn run_condition(qp: &QuadParams, label: &str, delay: f32, attitude_for: &dyn Fn(V3) -> Attitude) -> Row {
+pub fn condition(qp: &QuadParams, label: &str, delay: f32, attitude_for: &dyn Fn(V3) -> Attitude) -> (Row, String) {
     let (max_spin, max_speed) = (8.0f32, 3.0f32);
     let mut rng = Rng::new(42);
     let mut brng = Rng::new(BIAS_DIR_SEED);
@@ -60,28 +62,35 @@ fn run_condition(qp: &QuadParams, label: &str, delay: f32, attitude_for: &dyn Fn
         tilt_end.push(st.tilt_err_end);
         bad += st.bad_admit_frac;
     }
-    println!(
+    let line = format!(
         "{:>10} {:>5.2}s {:>6.1}% {:>4} {:>6.2} {:>6.2} {:>6} {:>6} {:>8.3} {:>8.3} {:>8.3} {:>8.3} {:>8.3} {:>7.2}%",
         label, delay, 100.0 * ok as f32 / N as f32, ok, pct(&mut drops, 50), pct(&mut drops, 95), crash, unsettled,
         pct(&mut peak, 50), pct(&mut peak, 95), pct(&mut end, 50), pct(&mut end, 95), pct(&mut tilt_end, 95),
         100.0 * bad / N as f32
     );
-    Row { ok, crash }
+    (Row { ok, crash }, line)
+}
+/// `condition`, printed. Until session 31 (#50) this was one function; the printing was split off, unchanged, so that
+/// `murmur_sim::refrows` runs the condition without printing.
+pub fn run_condition(qp: &QuadParams, label: &str, delay: f32, attitude_for: &dyn Fn(V3) -> Attitude) -> Row {
+    let (row, line) = condition(qp, label, delay, attitude_for);
+    println!("{line}");
+    row
 }
 
-fn imu(bias: V3) -> ImuParams {
+pub fn imu(bias: V3) -> ImuParams {
     ImuParams { gyro_bias: bias, accel_noise: ACCEL_NOISE, accel_seed: ACCEL_SEED }
 }
-fn est(bias: V3) -> Attitude {
+pub fn est(bias: V3) -> Attitude {
     Attitude::Estimated { imu: imu(bias), gains: MahonyGains::default() }
 }
-fn oracle(bias: V3) -> Attitude {
+pub fn oracle(bias: V3) -> Attitude {
     Attitude::EstimatedOracleGate { imu: imu(bias), gains: MahonyGains::default() }
 }
 
 /// `--diag`: NOT registered, attribution only, run after the registered result was recorded. Which part of the
 /// E9-sim-est loss is the accelerometer gate (oracle gate), and at b = 0.2 which is yaw (z) vs roll/pitch (xy) bias.
-fn diag(qp: &QuadParams) {
+pub fn diag(qp: &QuadParams) {
     println!("DIAGNOSTIC (not registered; attribution of the E9-sim-est result, no pass line)");
     let conds: [(&str, &dyn Fn(V3) -> Attitude); 6] = [
         ("b=0 gate", &|_| est(V3::ZERO)),

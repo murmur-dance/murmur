@@ -7,29 +7,31 @@
 //! session 30 (#50) both references are computed at the commit this runs on, by `bin/throw`'s and `bin/throw_est2`'s
 //! loops (`murmur_sim::refrows::e9`, `est2_policy`), not hard-coded, so a controller change that moves them does not
 //! VOID this run; a harness here that drifts still does.
+//! The library compiles this file a second time as `murmur_sim::exp::hand_throw` (session 31, #50): other binaries' controls
+//! run its rows, so a change here changes their references too.
 use murmur_core::estimator::{Mahony, MahonyGains, ThrowAccelPolicy};
 use murmur_core::math::{Quat, V3};
 use murmur_sim::*;
 
-fn target(_t: f32) -> V3 { V3::new(0.0, 0.0, 1.5) }
-fn none(_t: f32) -> V3 { V3::ZERO }
+pub fn target(_t: f32) -> V3 { V3::new(0.0, 0.0, 1.5) }
+pub fn none(_t: f32) -> V3 { V3::ZERO }
 
-const N: usize = 300;
-const DELAYS: [f32; 3] = [0.05, 0.10, 0.15];
-const BIASES: [f32; 2] = [0.0, 0.05];
-const DURATIONS: [f32; 3] = [0.15, 0.30, 0.50]; // s, PLACEHOLDER
-const SWINGS: [f32; 4] = [0.25, 0.5, 1.0, 2.0]; // g, PLACEHOLDER
-const WOBBLES: [f32; 2] = [0.0, 4.0]; // rad/s, PLACEHOLDER
-const GYRO_NOISE: f32 = 0.05; // rad/s, PLACEHOLDER (flight and hand)
-const ACCEL_NOISE: f32 = 0.05; // m/s^2, PLACEHOLDER
-const ACCEL_SEED: u64 = 13; // flight
-const BIAS_DIR_SEED: u64 = 7;
-const HAND_DIR_SEED: u64 = 43;
-const HAND_GYRO_SEED: u64 = 31;
-const HAND_ACCEL_SEED: u64 = 37;
+pub const N: usize = 300;
+pub const DELAYS: [f32; 3] = [0.05, 0.10, 0.15];
+pub const BIASES: [f32; 2] = [0.0, 0.05];
+pub const DURATIONS: [f32; 3] = [0.15, 0.30, 0.50]; // s, PLACEHOLDER
+pub const SWINGS: [f32; 4] = [0.25, 0.5, 1.0, 2.0]; // g, PLACEHOLDER
+pub const WOBBLES: [f32; 2] = [0.0, 4.0]; // rad/s, PLACEHOLDER
+pub const GYRO_NOISE: f32 = 0.05; // rad/s, PLACEHOLDER (flight and hand)
+pub const ACCEL_NOISE: f32 = 0.05; // m/s^2, PLACEHOLDER
+pub const ACCEL_SEED: u64 = 13; // flight
+pub const BIAS_DIR_SEED: u64 = 7;
+pub const HAND_DIR_SEED: u64 = 43;
+pub const HAND_GYRO_SEED: u64 = 31;
+pub const HAND_ACCEL_SEED: u64 = 37;
 
 /// The E9-sim initial-condition draw, in E9-sim's order (`bin/throw.rs`, copied unchanged from `bin/throw_est2`).
-fn throw_state(rng: &mut Rng, max_spin: f32, max_speed: f32) -> State {
+pub fn throw_state(rng: &mut Rng, max_spin: f32, max_speed: f32) -> State {
     let q = Quat { w: rng.gauss(), x: rng.gauss(), y: rng.gauss(), z: rng.gauss() }.normalized();
     let dir = V3::new(rng.gauss(), rng.gauss(), rng.gauss()).normalized();
     let w = dir * (max_spin * (0.5 + 0.5 * (rng.gauss() / 3.0).abs().min(1.0)));
@@ -37,36 +39,36 @@ fn throw_state(rng: &mut Rng, max_spin: f32, max_speed: f32) -> State {
     let v = vd * (max_speed * ((rng.gauss() / 3.0).abs().min(1.0)));
     State { p: V3::new(0.0, 0.0, 2.0), v, q, w, thrust: [0.0; 4] }
 }
-fn copy(s: &State) -> State {
+pub fn copy(s: &State) -> State {
     State { p: s.p, v: s.v, q: s.q, w: s.w, thrust: s.thrust }
 }
-fn unit(rng: &mut Rng) -> V3 {
+pub fn unit(rng: &mut Rng) -> V3 {
     V3::new(rng.gauss(), rng.gauss(), rng.gauss()).normalized()
 }
 
-fn pct(v: &[f32], p: usize) -> f32 {
+pub fn pct(v: &[f32], p: usize) -> f32 {
     let mut v = v.to_vec();
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
     v[(v.len() * p / 100).min(v.len() - 1)]
 }
-fn max(v: &[f32]) -> f32 {
+pub fn max(v: &[f32]) -> f32 {
     v.iter().cloned().fold(0.0, f32::max)
 }
 
 /// One throw of the E9-sim protocol with the given attitude; (success, crash).
-fn fly(qp: &QuadParams, s0: State, delay: f32, att: Attitude) -> (bool, bool) {
+pub fn fly(qp: &QuadParams, s0: State, delay: f32, att: Attitude) -> (bool, bool) {
     let sc = Scenario { duration: 8.0, setpoint: target, yaw: 0.0, disturbance: none, gyro_noise: GYRO_NOISE, seed: 11 };
     let (r, _) = simulate(qp, &sc, s0, delay, true, att);
     let crashed = r.min_z() < 0.05;
     (!crashed && r.rms(6.0, 8.0) < 0.10, crashed)
 }
 
-fn imu(bias: V3, seed: u64) -> ImuParams {
+pub fn imu(bias: V3, seed: u64) -> ImuParams {
     ImuParams { gyro_bias: bias, accel_noise: ACCEL_NOISE, accel_seed: seed }
 }
 
 /// Control rows: ok and crash per delay, for `att(state, bias dir)`.
-fn control(qp: &QuadParams, att: &(dyn Fn(&State, V3) -> Attitude + Sync)) -> ([usize; 3], [usize; 3]) {
+pub fn control(qp: &QuadParams, att: &(dyn Fn(&State, V3) -> Attitude + Sync)) -> ([usize; 3], [usize; 3]) {
     let (mut ok, mut crash) = ([0usize; 3], [0usize; 3]);
     std::thread::scope(|sc| {
         let hs: Vec<_> = DELAYS
@@ -95,24 +97,24 @@ fn control(qp: &QuadParams, att: &(dyn Fn(&State, V3) -> Attitude + Sync)) -> ([
     (ok, crash)
 }
 
-struct Cond {
-    b: f32,
-    tw: f32,
-    a: f32,
-    om: f32,
+pub struct Cond {
+    pub b: f32,
+    pub tw: f32,
+    pub a: f32,
+    pub om: f32,
 }
 #[derive(Default)]
-struct Out {
+pub struct Out {
     /// Release tilt error per policy (gate, held, freeze), rad.
-    tilt: [Vec<f32>; 3],
-    bias: [Vec<f32>; 3],
-    admit: [f32; 3],
+    pub tilt: [Vec<f32>; 3],
+    pub bias: [Vec<f32>; 3],
+    pub admit: [f32; 3],
     /// End to end: ok and crash per delay, for gate and held.
-    ok: [[usize; 3]; 2],
-    crash: [[usize; 3]; 2],
+    pub ok: [[usize; 3]; 2],
+    pub crash: [[usize; 3]; 2],
 }
 
-fn run_cond(qp: &QuadParams, c: &Cond) -> Out {
+pub fn run_cond(qp: &QuadParams, c: &Cond) -> Out {
     let g = MahonyGains::default();
     let pol = ThrowAccelPolicy::default();
     let pols = [HandPolicy::Magnitude, HandPolicy::Held(pol), HandPolicy::Freeze];

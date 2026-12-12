@@ -6,26 +6,28 @@
 //! through the new initial-error path, the policy reproduces E9-sim-est2 and the gate reproduces E9-sim-est. Since
 //! session 30 (#50) the references are computed at the commit this runs on, by other binaries' loops, not hard-coded:
 //! `bin/throw`'s (`murmur_sim::refrows::e9`) and `bin/throw_est2`'s (`refrows::est_gate`, `est2_policy`), never
-//! `refrows::est3`, which is a copy of this binary's own loop. A controller change that moves them does not VOID this
-//! run; a harness here that drifts still does.
+//! `refrows::est3`, which runs this binary's own loop (a copy of it until session 31). A controller change that moves
+//! them does not VOID this run; a harness here that drifts still does.
+//! The library compiles this file a second time as `murmur_sim::exp::throw_est3` (session 31, #50): other binaries' controls
+//! run its rows, so a change here changes their references too.
 use murmur_core::estimator::{MahonyGains, ThrowAccelPolicy};
 use murmur_core::math::{Quat, V3};
 use murmur_sim::*;
 
-fn target(_t: f32) -> V3 { V3::new(0.0, 0.0, 1.5) }
-fn none(_t: f32) -> V3 { V3::ZERO }
+pub fn target(_t: f32) -> V3 { V3::new(0.0, 0.0, 1.5) }
+pub fn none(_t: f32) -> V3 { V3::ZERO }
 
-const N: usize = 300;
-const DELAYS: [f32; 5] = [0.05, 0.10, 0.15, 0.20, 0.30];
-const BIASES: [f32; 3] = [0.0, 0.01, 0.05];
-const E0S: [f32; 7] = [0.0, 0.05, 0.10, 0.15, 0.20, 0.30, 0.50];
-const ACCEL_NOISE: f32 = 0.05; // m/s^2, PLACEHOLDER
-const ACCEL_SEED: u64 = 13;
-const BIAS_DIR_SEED: u64 = 7;
-const AXIS_SEED: u64 = 17;
+pub const N: usize = 300;
+pub const DELAYS: [f32; 5] = [0.05, 0.10, 0.15, 0.20, 0.30];
+pub const BIASES: [f32; 3] = [0.0, 0.01, 0.05];
+pub const E0S: [f32; 7] = [0.0, 0.05, 0.10, 0.15, 0.20, 0.30, 0.50];
+pub const ACCEL_NOISE: f32 = 0.05; // m/s^2, PLACEHOLDER
+pub const ACCEL_SEED: u64 = 13;
+pub const BIAS_DIR_SEED: u64 = 7;
+pub const AXIS_SEED: u64 = 17;
 
 /// The E9-sim initial-condition draw, in E9-sim's order (`bin/throw.rs`, copied unchanged from `bin/throw_est`).
-fn throw_state(rng: &mut Rng, max_spin: f32, max_speed: f32) -> State {
+pub fn throw_state(rng: &mut Rng, max_spin: f32, max_speed: f32) -> State {
     let q = Quat { w: rng.gauss(), x: rng.gauss(), y: rng.gauss(), z: rng.gauss() }.normalized();
     let dir = V3::new(rng.gauss(), rng.gauss(), rng.gauss()).normalized();
     let w = dir * (max_spin * (0.5 + 0.5 * (rng.gauss() / 3.0).abs().min(1.0)));
@@ -34,15 +36,15 @@ fn throw_state(rng: &mut Rng, max_spin: f32, max_speed: f32) -> State {
     State { p: V3::new(0.0, 0.0, 2.0), v, q, w, thrust: [0.0; 4] }
 }
 
-fn pct(v: &mut [f32], p: usize) -> f32 {
+pub fn pct(v: &mut [f32], p: usize) -> f32 {
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
     v[v.len() * p / 100]
 }
 
-struct Row { ok: usize, crash: usize }
+pub struct Row { pub ok: usize, pub crash: usize }
 
 /// `attitude_for(bias_dir, error_axis)`.
-fn run_condition(qp: &QuadParams, label: &str, delay: f32, attitude_for: &dyn Fn(V3, V3) -> Attitude) -> Row {
+pub fn condition(qp: &QuadParams, label: &str, delay: f32, attitude_for: &dyn Fn(V3, V3) -> Attitude) -> (Row, String) {
     let (max_spin, max_speed) = (8.0f32, 3.0f32);
     let mut rng = Rng::new(42);
     let mut brng = Rng::new(BIAS_DIR_SEED);
@@ -70,18 +72,25 @@ fn run_condition(qp: &QuadParams, label: &str, delay: f32, attitude_for: &dyn Fn
         tilt_end.push(st.tilt_err_end);
         bad += st.bad_admit_frac;
     }
-    println!(
+    let line = format!(
         "{:>16} {:>5.2}s {:>6.1}% {:>4} {:>6.2} {:>6.2} {:>6} {:>6} {:>8.3} {:>8.3} {:>8.3} {:>8.3} {:>8.3} {:>7.2}%",
         label, delay, 100.0 * ok as f32 / N as f32, ok, pct(&mut drops, 50), pct(&mut drops, 95), crash, unsettled,
         pct(&mut peak, 50), pct(&mut peak, 95), pct(&mut end, 50), pct(&mut end, 95), pct(&mut tilt_end, 95),
         100.0 * bad / N as f32
     );
-    Row { ok, crash }
+    (Row { ok, crash }, line)
+}
+/// `condition`, printed. Until session 31 (#50) this was one function; the printing was split off, unchanged, so that
+/// `murmur_sim::refrows` runs the condition without printing.
+pub fn run_condition(qp: &QuadParams, label: &str, delay: f32, attitude_for: &dyn Fn(V3, V3) -> Attitude) -> Row {
+    let (row, line) = condition(qp, label, delay, attitude_for);
+    println!("{line}");
+    row
 }
 
 /// `--diag`: NOT registered, attribution only, written after the registered result was recorded (bbf2ad9). Do the
 /// throws that are unsettled at 6-8 s settle with more time, or stay stuck at a wrong tilt? Same throws, 20 s runs.
-fn diag(qp: &QuadParams, g: MahonyGains, pol: ThrowAccelPolicy) {
+pub fn diag(qp: &QuadParams, g: MahonyGains, pol: ThrowAccelPolicy) {
     println!("DIAGNOSTIC (not registered; attribution of the E9-sim-est3 miss, no pass line): b = 0, delay 0.15 s, 20 s runs");
     println!("{:>16} {:>8} {:>8} {:>6} {:>9} {:>9} {:>9}", "cond", "ok@6-8s", "ok@18-20", "crash", "tlt8_p95", "tlt20_p50", "tlt20_p95");
     for e0 in [0.20f32, 0.30, 0.50] {
@@ -117,8 +126,15 @@ fn diag(qp: &QuadParams, g: MahonyGains, pol: ThrowAccelPolicy) {
     }
 }
 
-fn imu(bias: V3) -> ImuParams {
+pub fn imu(bias: V3) -> ImuParams {
     ImuParams { gyro_bias: bias, accel_noise: ACCEL_NOISE, accel_seed: ACCEL_SEED }
+}
+
+/// A row's attitude: gyro bias `b` along the throw's direction, the estimate started off by T(axis, e0); `policy` None is
+/// the gate. main's `est` closure, its gains an argument, moved out of `main` in session 31 (#50) so that
+/// `murmur_sim::refrows::est3` runs it.
+pub fn release_est(g: MahonyGains, b: f32, e0: f32, policy: Option<ThrowAccelPolicy>) -> impl Fn(V3, V3) -> Attitude {
+    move |dir: V3, axis: V3| Attitude::EstimatedFrom { imu: imu(dir * b), gains: g, policy, init_err: tilt_error(axis, e0) }
 }
 
 fn main() {
@@ -140,9 +156,7 @@ fn main() {
         "cond", "delay", "success", "ok", "p50_m", "p95_m", "crash", "unsetl", "pk_p50", "pk_p95", "end_p50", "end_p95",
         "tlt_p95", "badadm"
     );
-    let est = |b: f32, e0: f32, policy: Option<ThrowAccelPolicy>| {
-        move |dir: V3, axis: V3| Attitude::EstimatedFrom { imu: imu(dir * b), gains: g, policy, init_err: tilt_error(axis, e0) }
-    };
+    let est = |b: f32, e0: f32, policy: Option<ThrowAccelPolicy>| release_est(g, b, e0, policy);
     if std::env::args().any(|a| a == "--diag") {
         diag(&qp, g, pol);
         return;
