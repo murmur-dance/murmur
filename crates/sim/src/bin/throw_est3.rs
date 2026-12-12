@@ -6,8 +6,8 @@
 //! through the new initial-error path, the policy reproduces E9-sim-est2 and the gate reproduces E9-sim-est. Since
 //! session 30 (#50) the references are computed at the commit this runs on, by other binaries' loops, not hard-coded:
 //! `bin/throw`'s (`murmur_sim::refrows::e9`) and `bin/throw_est2`'s (`refrows::est_gate`, `est2_policy`), never
-//! `refrows::est3`, which is a copy of this binary's own loop. A controller change that moves them does not VOID this
-//! run; a harness here that drifts still does.
+//! `refrows::est3`, which runs this binary's own loop (a copy of it until session 31). A controller change that moves
+//! them does not VOID this run; a harness here that drifts still does.
 //! The library compiles this file a second time as `murmur_sim::exp::throw_est3` (session 31, #50): other binaries' controls
 //! run its rows, so a change here changes their references too.
 use murmur_core::estimator::{MahonyGains, ThrowAccelPolicy};

@@ -5,8 +5,8 @@
 //! reproduce E9-sim and the magnitude-gate column must reproduce E9-sim-est, ok and crash counts per cell. Since session
 //! 30 (#50) both references are computed at the commit this runs on, by other binaries' loops, not hard-coded: E9-sim by
 //! `bin/throw`'s (`murmur_sim::refrows::e9`) and E9-sim-est by `bin/throw_est`'s (`refrows::est`), never by
-//! `refrows::est_gate` or `est2_policy`, which are copies of this binary's own loop. A controller change that moves them
-//! does not VOID this run; a harness here that drifts still does.
+//! `refrows::est_gate` or `est2_policy`, which run this binary's own loop (copies of it until session 31). A controller
+//! change that moves them does not VOID this run; a harness here that drifts still does.
 //! The library compiles this file a second time as `murmur_sim::exp::throw_est2` (session 31, #50): other binaries' controls
 //! run its rows, so a change here changes their references too.
 use murmur_core::estimator::{MahonyGains, ThrowAccelPolicy};
