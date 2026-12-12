@@ -6,56 +6,57 @@
 //! Controls (mismatch: VOID, exit code 2, before any gated-fit row): C1-C6 as E9-sim-lh; C7 session 11's fit reproduces
 //! E9-sim-lh's main row and its three missed stress rows.
 //! Since session 30 (#50) C1 and C2 compute their references at the commit this runs on, with `bin/throw`'s and
-//! `bin/held_trigger`'s loops (`murmur_sim::refrows::e9`, `trigger`), not hard-coded. C3 and C7 are still hard-coded: they need `bin/throw_detect`'s, `bin/throw_detect3`'s and `bin/throw_lh`'s
-//! whole harnesses (#50, left for Scott).
+//! `bin/held_trigger`'s loops (`murmur_sim::refrows::e9`, `trigger`), not hard-coded. Since session 31 (#50) C3 and C7 are computed too,
+//! by `bin/throw_detect`'s, `bin/throw_detect3`'s and `bin/throw_lh`'s harnesses (`murmur_sim::refrows::detect_d1`,
+//! `detect3_c3`, `lh_row`).
+//! The library compiles this file a second time as `murmur_sim::exp::throw_lh2` (session 31, #50): other binaries' controls
+//! run its rows, so a change here changes their references too.
 use murmur_core::detect::{DetectParams, TorqueParams, D3_K_TOL};
 use murmur_core::estimator::{HeldTrigger, MahonyGains, ThrowAccelPolicy};
 use murmur_core::lighthouse::{FixParams, Receiver, MAX_SENSORS};
 use murmur_core::math::{Quat, V3};
 use murmur_sim::*;
 
-fn target(_t: f32) -> V3 { V3::new(0.0, 0.0, 1.5) }
-fn none(_t: f32) -> V3 { V3::ZERO }
+pub fn target(_t: f32) -> V3 { V3::new(0.0, 0.0, 1.5) }
+pub fn none(_t: f32) -> V3 { V3::ZERO }
 
-const N: usize = 300;
-const DELAYS: [f32; 3] = [0.05, 0.10, 0.15];
+pub const N: usize = 300;
+pub const DELAYS: [f32; 3] = [0.05, 0.10, 0.15];
 /// C3: heading by construction, session 08 path: sum ok / lowest ok / sum crash over the 48 conditions.
-const C3_D1: (usize, usize, usize) = (14_212, 285, 144); // session 08 (a597540), rerun at e0317d4
-const C3_D3: (usize, usize, usize) = (14_256, 296, 144); // session 10 (06a57d1), rerun at e0317d4
 /// C4: session 07 `bin/throw_heading` policy rows, tilt 0, at (psi0, b). Since session 30 (#50) their ok and crash at
 /// 50/100/150 ms are computed at the commit this runs on, by throw_heading's loop (`murmur_sim::refrows::heading`).
-const C4: [(f32, f32); 6] = [(0.0, 0.0), (0.0, 0.05), (0.1, 0.0), (0.1, 0.05), (0.2, 0.0), (0.2, 0.05)];
-const GYRO_NOISE: f32 = 0.05; // rad/s, PLACEHOLDER
-const ACCEL_NOISE: f32 = 0.05; // m/s^2, PLACEHOLDER
-const ACCEL_SEED: u64 = 13; // flight
-const POST_GYRO_SEED: u64 = 71; // D3's gyro after release
-const BIAS_DIR_SEED: u64 = 7;
-const HAND_DIR_SEED: u64 = 43;
-const PRE_GYRO_SEED: u64 = 31;
-const PRE_ACCEL_SEED: u64 = 37;
-const MOTION_SEED: u64 = 53;
-const TRUE_BIAS: f32 = 0.2; // rad/s, calibrated away
-const T_WS: [f32; 3] = [0.15, 0.3, 0.5];
-const AS: [f32; 4] = [0.25, 0.5, 1.0, 2.0];
-const OMS: [f32; 2] = [0.0, 4.0];
-const T_RS: [f32; 2] = [0.0, 0.020];
-const ARM: f32 = 0.005; // s, PLACEHOLDER: detection to first motor command
-const MAX_AFTER: usize = 1000;
+pub const C4: [(f32, f32); 6] = [(0.0, 0.0), (0.0, 0.05), (0.1, 0.0), (0.1, 0.05), (0.2, 0.0), (0.2, 0.05)];
+pub const GYRO_NOISE: f32 = 0.05; // rad/s, PLACEHOLDER
+pub const ACCEL_NOISE: f32 = 0.05; // m/s^2, PLACEHOLDER
+pub const ACCEL_SEED: u64 = 13; // flight
+pub const POST_GYRO_SEED: u64 = 71; // D3's gyro after release
+pub const BIAS_DIR_SEED: u64 = 7;
+pub const HAND_DIR_SEED: u64 = 43;
+pub const PRE_GYRO_SEED: u64 = 31;
+pub const PRE_ACCEL_SEED: u64 = 37;
+pub const MOTION_SEED: u64 = 53;
+pub const TRUE_BIAS: f32 = 0.2; // rad/s, calibrated away
+pub const T_WS: [f32; 3] = [0.15, 0.3, 0.5];
+pub const AS: [f32; 4] = [0.25, 0.5, 1.0, 2.0];
+pub const OMS: [f32; 2] = [0.0, 4.0];
+pub const T_RS: [f32; 2] = [0.0, 0.020];
+pub const ARM: f32 = 0.005; // s, PLACEHOLDER: detection to first motor command
+pub const MAX_AFTER: usize = 1000;
 // E9-sim-lh (new, every number PLACEHOLDER).
-const COVER_SEED: u64 = 67;
-const BOOT_SEED: u64 = 73;
-const LH_PRE_SEED: u64 = 79;
-const LH_FLIGHT_SEED: u64 = 83;
-const T_TURN: f32 = 1.0; // s
-const F_MAIN: f32 = 0.25; // fraction of photodiodes the hand covers
-const DROPOUT_MAIN: f32 = 0.3; // s after contact end
-const DROPOUTS: [f32; 3] = [1.0, 2.0, 8.0];
-const SPEC_HEADING: f32 = 0.1;
-const SPEC_TILT: f32 = 0.2;
-const LINE_OK: usize = 285; // 95% of 300
-fn p_hand() -> V3 { V3::new(0.0, 0.0, 1.2) }
+pub const COVER_SEED: u64 = 67;
+pub const BOOT_SEED: u64 = 73;
+pub const LH_PRE_SEED: u64 = 79;
+pub const LH_FLIGHT_SEED: u64 = 83;
+pub const T_TURN: f32 = 1.0; // s
+pub const F_MAIN: f32 = 0.25; // fraction of photodiodes the hand covers
+pub const DROPOUT_MAIN: f32 = 0.3; // s after contact end
+pub const DROPOUTS: [f32; 3] = [1.0, 2.0, 8.0];
+pub const SPEC_HEADING: f32 = 0.1;
+pub const SPEC_TILT: f32 = 0.2;
+pub const LINE_OK: usize = 285; // 95% of 300
+pub fn p_hand() -> V3 { V3::new(0.0, 0.0, 1.2) }
 
-fn throw_state(rng: &mut Rng, max_spin: f32, max_speed: f32) -> State {
+pub fn throw_state(rng: &mut Rng, max_spin: f32, max_speed: f32) -> State {
     let q = Quat { w: rng.gauss(), x: rng.gauss(), y: rng.gauss(), z: rng.gauss() }.normalized();
     let dir = V3::new(rng.gauss(), rng.gauss(), rng.gauss()).normalized();
     let w = dir * (max_spin * (0.5 + 0.5 * (rng.gauss() / 3.0).abs().min(1.0)));
@@ -63,46 +64,46 @@ fn throw_state(rng: &mut Rng, max_spin: f32, max_speed: f32) -> State {
     let v = vd * (max_speed * ((rng.gauss() / 3.0).abs().min(1.0)));
     State { p: V3::new(0.0, 0.0, 2.0), v, q, w, thrust: [0.0; 4] }
 }
-fn copy(s: &State) -> State {
+pub fn copy(s: &State) -> State {
     State { p: s.p, v: s.v, q: s.q, w: s.w, thrust: s.thrust }
 }
-fn unit(rng: &mut Rng) -> V3 {
+pub fn unit(rng: &mut Rng) -> V3 {
     V3::new(rng.gauss(), rng.gauss(), rng.gauss()).normalized()
 }
-fn horizontal(rng: &mut Rng) -> V3 {
+pub fn horizontal(rng: &mut Rng) -> V3 {
     V3::new(rng.gauss(), rng.gauss(), 0.0).normalized()
 }
-fn pct_f(v: &[f32], p: usize) -> f32 {
+pub fn pct_f(v: &[f32], p: usize) -> f32 {
     let mut v = v.to_vec();
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
     v[(v.len() * p / 100).min(v.len() - 1)]
 }
-fn fly(qp: &QuadParams, s0: State, delay: f32, att: Attitude) -> (bool, bool, EstStats) {
+pub fn fly(qp: &QuadParams, s0: State, delay: f32, att: Attitude) -> (bool, bool, EstStats) {
     let sc = Scenario { duration: 8.0, setpoint: target, yaw: 0.0, disturbance: none, gyro_noise: GYRO_NOISE, seed: 11 };
     let (r, st) = simulate(qp, &sc, s0, delay, true, att);
     let crashed = r.min_z() < 0.05;
     (!crashed && r.rms(6.0, 8.0) < 0.10, crashed, st)
 }
-fn imu(bias: V3, seed: u64) -> ImuParams {
+pub fn imu(bias: V3, seed: u64) -> ImuParams {
     ImuParams { gyro_bias: bias, accel_noise: ACCEL_NOISE, accel_seed: seed }
 }
-fn d1() -> DetectParams {
+pub fn d1() -> DetectParams {
     DetectParams::default()
 }
-fn d3() -> Detect3Trace {
+pub fn d3() -> Detect3Trace {
     Detect3Trace::new(d1(), TorqueParams::default(), D3_K_TOL)
 }
 
 /// One throw's draws, in session 06's order, plus E9-sim-lh's cover ranks and boot heading (their own Rngs).
-struct Draw {
-    s0: State,
-    bdir: V3,
-    wind: HandParams,
-    pp: PreReleaseParams,
-    cover: [f32; MAX_SENSORS],
-    boot: f32,
+pub struct Draw {
+    pub s0: State,
+    pub bdir: V3,
+    pub wind: HandParams,
+    pub pp: PreReleaseParams,
+    pub cover: [f32; MAX_SENSORS],
+    pub boot: f32,
 }
-fn draws(t_w: f32, swing: f32, wobble: f32) -> Vec<Draw> {
+pub fn draws(t_w: f32, swing: f32, wobble: f32) -> Vec<Draw> {
     let mut rng = Rng::new(42);
     let mut brng = Rng::new(BIAS_DIR_SEED);
     let mut hrng = Rng::new(HAND_DIR_SEED);
@@ -139,7 +140,7 @@ fn draws(t_w: f32, swing: f32, wobble: f32) -> Vec<Draw> {
         .collect()
 }
 /// The round(f n) photodiodes with the smallest cover draws are covered (nested in f: paired across rows).
-fn covered(cover: &[f32; MAX_SENSORS], f: f32) -> [bool; MAX_SENSORS] {
+pub fn covered(cover: &[f32; MAX_SENSORS], f: f32) -> [bool; MAX_SENSORS] {
     let k = (f * MAX_SENSORS as f32).round() as usize;
     let mut out = [false; MAX_SENSORS];
     for i in 0..MAX_SENSORS {
@@ -149,55 +150,53 @@ fn covered(cover: &[f32; MAX_SENSORS], f: f32) -> [bool; MAX_SENSORS] {
     out
 }
 
-fn pre_old(path: &PreReleasePath, bdir: V3, dets: &mut [DetectTrace], dets3: &mut [Detect3Trace]) -> PreReleaseOutcome {
+pub fn pre_old(path: &PreReleasePath, bdir: V3, dets: &mut [DetectTrace], dets3: &mut [Detect3Trace]) -> PreReleaseOutcome {
     let (g, pol) = (MahonyGains::default(), ThrowAccelPolicy::default());
     let i = imu(bdir * TRUE_BIAS, PRE_ACCEL_SEED);
     prerelease_detect3(path, &i, GYRO_NOISE, PRE_GYRO_SEED, g, HeldTrigger::new(pol), PreReleaseRun::default(), dets, &mut [], dets3)
 }
-fn pre_lh(path: &PreReleasePath, bdir: V3, dets: &mut [DetectTrace], dets3: &mut [Detect3Trace], lh: &LhPre) -> (PreReleaseOutcome, LhStats) {
+pub fn pre_lh(path: &PreReleasePath, bdir: V3, dets: &mut [DetectTrace], dets3: &mut [Detect3Trace], lh: &LhPre) -> (PreReleaseOutcome, LhStats) {
     let (g, pol) = (MahonyGains::default(), ThrowAccelPolicy::default());
     let i = imu(bdir * TRUE_BIAS, PRE_ACCEL_SEED);
     prerelease_lh(path, &i, GYRO_NOISE, PRE_GYRO_SEED, g, HeldTrigger::new(pol), PreReleaseRun::default(), dets, dets3, lh)
 }
-fn post_d3(qp: &QuadParams, s: &State, mut t: Detect3Trace, resid: V3) -> Option<usize> {
+pub fn post_d3(qp: &QuadParams, s: &State, mut t: Detect3Trace, resid: V3) -> Option<usize> {
     free_flight_imu(qp, s, ACCEL_NOISE, ACCEL_SEED, V3::ZERO, resid, GYRO_NOISE, POST_GYRO_SEED, MAX_AFTER, |a, g| t.det.update(true, a, g))
 }
 
 /// The Lighthouse settings of one row: before release, in flight, the hand's cover fraction, the boot heading switch, and
 /// the hold time.
 #[derive(Clone, Copy)]
-struct LhRow {
-    label: &'static str,
-    pre: LhSim,
-    flight: LhSim,
-    f: f32,
-    boot: bool,
-    dropout: f32,
-    hold: f32,
+pub struct LhRow {
+    pub label: &'static str,
+    pub pre: LhSim,
+    pub flight: LhSim,
+    pub f: f32,
+    pub boot: bool,
+    pub dropout: f32,
+    pub hold: f32,
 }
-fn main_row() -> LhRow {
+pub fn main_row() -> LhRow {
     let pre = LhSim { seed: LH_PRE_SEED, rule: FitRule::Gated, ..LhSim::placeholder() };
     LhRow { label: "main", pre, flight: LhSim { seed: LH_FLIGHT_SEED, ..pre }, f: F_MAIN, boot: false, dropout: DROPOUT_MAIN, hold: 2.0 }
 }
 /// `r` under session 11's fit, before release and in flight (C7).
-fn s11(r: LhRow) -> LhRow {
+pub fn s11(r: LhRow) -> LhRow {
     LhRow { pre: LhSim { rule: FitRule::Session11, ..r.pre }, flight: LhSim { rule: FitRule::Session11, ..r.flight }, ..r }
 }
-/// C7: E9-sim-lh's result (session 11, d00a4e4) for its main row and the three stress rows that missed: label, worst
-/// heading p95 as printed, (b1) sum ok, sum crash.
-const C7: [(&str, &str, usize, usize); 4] =
-    [("main", "0.037", 14_304, 96), ("sigma x4", "0.282", 14_308, 92), ("sigma x20", "1.942", 3_720, 374), ("rect /3 (10 x 5 mm)", "0.210", 14_300, 100)];
-fn with_lh(r: LhRow, label: &'static str, f: impl Fn(LhSim) -> LhSim) -> LhRow {
+/// C7's rows: E9-sim-lh's main row and the three stress rows that missed (session 11, d00a4e4), by label.
+pub const C7_ROWS: [&str; 4] = ["main", "sigma x4", "sigma x20", "rect /3 (10 x 5 mm)"];
+pub fn with_lh(r: LhRow, label: &'static str, f: impl Fn(LhSim) -> LhSim) -> LhRow {
     LhRow { label, pre: f(r.pre), flight: f(r.flight), ..r }
 }
-fn noise(k: f32) -> impl Fn(LhSim) -> LhSim {
+pub fn noise(k: f32) -> impl Fn(LhSim) -> LhSim {
     move |l: LhSim| LhSim { sigma: l.sigma * k, fix: FixParams { sigma: l.fix.sigma * k, ..l.fix }, ..l }
 }
-fn rect(len: f32, wid: f32) -> impl Fn(LhSim) -> LhSim {
+pub fn rect(len: f32, wid: f32) -> impl Fn(LhSim) -> LhSim {
     move |l: LhSim| LhSim { rx: Receiver::rectangle(len, wid), ..l }
 }
 /// Stress rows that need their own pre-release (the dropout rows reuse the main pre-release).
-fn stress_rows() -> Vec<LhRow> {
+pub fn stress_rows() -> Vec<LhRow> {
     let m = main_row();
     vec![
         with_lh(m, "sigma x4", noise(4.0)),
@@ -219,36 +218,36 @@ fn stress_rows() -> Vec<LhRow> {
     ]
 }
 /// Session 11's rows for C7, by label.
-fn c7_rows() -> Vec<LhRow> {
+pub fn c7_rows() -> Vec<LhRow> {
     let mut v = vec![s11(main_row())];
-    v.extend(stress_rows().into_iter().filter(|r| C7[1..].iter().any(|c| c.0 == r.label)).map(s11));
+    v.extend(stress_rows().into_iter().filter(|r| C7_ROWS[1..].contains(&r.label)).map(s11));
     v
 }
 
 /// Per condition, one Lighthouse row: (a) and (b1), plus counts.
 #[derive(Default, Clone)]
-struct RowOut {
-    heading: Vec<f32>,
-    tilt: Vec<f32>,
-    b1_ok: usize,
-    b1_crash: usize,
-    early: usize,
-    missed: usize,
-    fixes_table: u64,
-    fixes_held: u64,
-    fixes_flight: u64,
-    heading_end: Vec<f32>,
+pub struct RowOut {
+    pub heading: Vec<f32>,
+    pub tilt: Vec<f32>,
+    pub b1_ok: usize,
+    pub b1_crash: usize,
+    pub early: usize,
+    pub missed: usize,
+    pub fixes_table: u64,
+    pub fixes_held: u64,
+    pub fixes_flight: u64,
+    pub heading_end: Vec<f32>,
     /// Table fixes: median predicted sd, RMS of delta minus the true turn.
-    table_sd_med: f32,
-    table_rms: f32,
+    pub table_sd_med: f32,
+    pub table_rms: f32,
     /// Sweeps rejected before release, by `Reject::index`; every sweep before release.
-    rejects: [u64; 6],
-    sweeps: u64,
+    pub rejects: [u64; 6],
+    pub sweeps: u64,
     /// |heading error| after the last table step and after the last hold step, per throw.
-    heading_table_end: Vec<f32>,
-    heading_hold_end: Vec<f32>,
+    pub heading_table_end: Vec<f32>,
+    pub heading_hold_end: Vec<f32>,
 }
-fn add_pre(o: &mut RowOut, st: &LhStats) {
+pub fn add_pre(o: &mut RowOut, st: &LhStats) {
     for (a, b) in o.rejects.iter_mut().zip(st.rejects) {
         *a += b as u64;
     }
@@ -258,33 +257,33 @@ fn add_pre(o: &mut RowOut, st: &LhStats) {
 }
 /// Per condition, the main grid.
 #[derive(Default, Clone)]
-struct MainOut {
-    lh: RowOut,
-    b2_ok: [usize; 3],
-    b2_crash: [usize; 3],
-    dropout_ok: [usize; 3],
-    dropout_crash: [usize; 3],
+pub struct MainOut {
+    pub lh: RowOut,
+    pub b2_ok: [usize; 3],
+    pub b2_crash: [usize; 3],
+    pub dropout_ok: [usize; 3],
+    pub dropout_crash: [usize; 3],
     // Reported baselines on the level-table path (no Lighthouse).
-    al_b1: (usize, usize),
-    al_b2: ([usize; 3], [usize; 3]),
-    off_b1: (usize, usize),
-    off_b2_150: (usize, usize),
-    off_heading: Vec<f32>,
-    off_tilt: Vec<f32>,
-    c6_mismatch: usize,
-    accepted: usize,
+    pub al_b1: (usize, usize),
+    pub al_b2: ([usize; 3], [usize; 3]),
+    pub off_b1: (usize, usize),
+    pub off_b2_150: (usize, usize),
+    pub off_heading: Vec<f32>,
+    pub off_tilt: Vec<f32>,
+    pub c6_mismatch: usize,
+    pub accepted: usize,
 }
 
-fn lh_att(resid: V3, start: murmur_core::estimator::Mahony, lh: LhSim, dropout: f32) -> Attitude {
+pub fn lh_att(resid: V3, start: murmur_core::estimator::Mahony, lh: LhSim, dropout: f32) -> Attitude {
     Attitude::EstimatedFromStateLh { imu: imu(resid, ACCEL_SEED), policy: ThrowAccelPolicy::default(), start, lh, dropout }
 }
-fn plain_att(resid: V3, start: murmur_core::estimator::Mahony) -> Attitude {
+pub fn plain_att(resid: V3, start: murmur_core::estimator::Mahony) -> Attitude {
     Attitude::EstimatedFromState { imu: imu(resid, ACCEL_SEED), policy: ThrowAccelPolicy::default(), start }
 }
-fn lh_pre_of(row: &LhRow, d: &Draw) -> LhPre {
+pub fn lh_pre_of(row: &LhRow, d: &Draw) -> LhPre {
     LhPre { lh: row.pre, p_hand: p_hand(), covered: covered(&d.cover, row.f), boot_heading: if row.boot { d.boot } else { 0.0 } }
 }
-fn finish_table(o: &mut RowOut, sds: &mut [f32], err2: f64, n: u64) {
+pub fn finish_table(o: &mut RowOut, sds: &mut [f32], err2: f64, n: u64) {
     if !sds.is_empty() {
         sds.sort_by(|a, b| a.total_cmp(b));
         o.table_sd_med = sds[sds.len() / 2];
@@ -293,13 +292,13 @@ fn finish_table(o: &mut RowOut, sds: &mut [f32], err2: f64, n: u64) {
 }
 
 #[derive(Clone, Copy)]
-struct Cond {
-    t_w: f32,
-    swing: f32,
-    wobble: f32,
-    t_r: f32,
+pub struct Cond {
+    pub t_w: f32,
+    pub swing: f32,
+    pub wobble: f32,
+    pub t_r: f32,
 }
-fn conds() -> Vec<Cond> {
+pub fn conds() -> Vec<Cond> {
     let mut v = Vec::new();
     for &t_w in &T_WS {
         for &swing in &AS {
@@ -312,7 +311,7 @@ fn conds() -> Vec<Cond> {
     }
     v
 }
-fn par<T: Send>(cs: &[Cond], f: impl Fn(Cond) -> T + Sync) -> Vec<T> {
+pub fn par<T: Send>(cs: &[Cond], f: impl Fn(Cond) -> T + Sync) -> Vec<T> {
     std::thread::scope(|sc| {
         let f = &f;
         let hs: Vec<_> = cs.iter().map(|&c| sc.spawn(move || f(c))).collect();
@@ -321,7 +320,7 @@ fn par<T: Send>(cs: &[Cond], f: impl Fn(Cond) -> T + Sync) -> Vec<T> {
 }
 
 /// The main grid for one condition: no-Lighthouse and Lighthouse pre-releases of each throw, then every flight.
-fn main_cond(qp: &QuadParams, c: Cond) -> MainOut {
+pub fn main_cond(qp: &QuadParams, c: Cond) -> MainOut {
     let row = main_row();
     let mut o = MainOut::default();
     let (mut sds, mut err2, mut nerr) = (Vec::new(), 0.0f64, 0u64);
@@ -398,7 +397,7 @@ fn main_cond(qp: &QuadParams, c: Cond) -> MainOut {
 }
 
 /// One stress row for one condition: its own Lighthouse pre-release, then (b1).
-fn stress_cond(qp: &QuadParams, c: Cond, row: LhRow) -> RowOut {
+pub fn stress_cond(qp: &QuadParams, c: Cond, row: LhRow) -> RowOut {
     let mut o = RowOut::default();
     let (mut sds, mut err2, mut nerr) = (Vec::new(), 0.0f64, 0u64);
     for d in draws(c.t_w, c.swing, c.wobble) {
@@ -435,7 +434,7 @@ fn stress_cond(qp: &QuadParams, c: Cond, row: LhRow) -> RowOut {
 }
 
 /// C2 (and, with `lh`, C5): session 06's condition through the session 08 path, flown on the timer without heading alignment.
-fn c2(qp: &QuadParams, swing: f32, lh: Option<LhRow>) -> ([String; 3], [usize; 3], [usize; 3]) {
+pub fn c2(qp: &QuadParams, swing: f32, lh: Option<LhRow>) -> ([String; 3], [usize; 3], [usize; 3]) {
     let (mut tilt, mut ok, mut crash) = (Vec::new(), [0usize; 3], [0usize; 3]);
     for d in draws(0.5, swing, 4.0) {
         let path = release_ramp_path(&d.pp, &d.wind, 0.0, d.s0.q, d.s0.w, d.s0.v);
@@ -460,7 +459,7 @@ fn c2(qp: &QuadParams, swing: f32, lh: Option<LhRow>) -> ([String; 3], [usize; 3
 }
 
 /// C3 for one condition, session 08 path: (c) with heading by construction, D1 then D3 at s = 1: (ok, crash).
-fn c3_cond(qp: &QuadParams, c: Cond) -> [(usize, usize); 2] {
+pub fn c3_cond(qp: &QuadParams, c: Cond) -> [(usize, usize); 2] {
     let mut out = [(0usize, 0usize); 2];
     for d in draws(c.t_w, c.swing, c.wobble) {
         let path = release_ramp_path(&d.pp, &d.wind, c.t_r, d.s0.q, d.s0.w, d.s0.v);
@@ -484,7 +483,7 @@ fn c3_cond(qp: &QuadParams, c: Cond) -> [(usize, usize); 2] {
 }
 
 /// C4: one session 07 policy row (tilt 0): ok and crash at 50 / 100 / 150 ms.
-fn c4_row(qp: &QuadParams, psi: f32, b: f32) -> ([usize; 3], [usize; 3]) {
+pub fn c4_row(qp: &QuadParams, psi: f32, b: f32) -> ([usize; 3], [usize; 3]) {
     let (g, pol) = (MahonyGains::default(), ThrowAccelPolicy::default());
     let (mut ok, mut crash) = ([0usize; 3], [0usize; 3]);
     for (i, &dl) in DELAYS.iter().enumerate() {
@@ -506,10 +505,10 @@ fn c4_row(qp: &QuadParams, psi: f32, b: f32) -> ([usize; 3], [usize; 3]) {
     (ok, crash)
 }
 
-fn cond_label(c: &Cond) -> String {
+pub fn cond_label(c: &Cond) -> String {
     format!("{:>4} {:>4} {:>2} {:>3}", c.t_w, c.swing, c.wobble, (c.t_r * 1000.0) as u32)
 }
-fn hp(v: &[f32]) -> String {
+pub fn hp(v: &[f32]) -> String {
     if v.is_empty() { "-".into() } else { format!("{:.3}/{:.3}/{:.3}", pct_f(v, 50), pct_f(v, 95), v.iter().cloned().fold(0.0, f32::max)) }
 }
 
@@ -582,7 +581,9 @@ fn main() {
     }
     let cs = conds();
     let c3 = par(&cs, |c| c3_cond(&qp, c));
-    for (k, (name, want)) in [("D1", C3_D1), ("D3 s=1", C3_D3)].into_iter().enumerate() {
+    // C3's references: E9-sim-detect's D1 and E9-sim-detect3's D3 s=1 (c) totals, run by `bin/throw_detect`'s and
+    // `bin/throw_detect3`'s harnesses at this commit (session 31, #50; until then pinned here).
+    for (k, (name, want)) in [("D1", refrows::detect_d1().c), ("D3 s=1", refrows::detect3_c3())].into_iter().enumerate() {
         let got = (c3.iter().map(|x| x[k].0).sum::<usize>(), c3.iter().map(|x| x[k].0).min().unwrap(), c3.iter().map(|x| x[k].1).sum::<usize>());
         println!("control C3 {name}, heading by construction, session 08 path: sum ok / lowest / sum crash {got:?} (want {want:?})");
         if got != want {
@@ -608,7 +609,9 @@ fn main() {
         void.push("C6".to_string());
     }
     let c7: Vec<Vec<RowOut>> = c7_rows().into_iter().map(|r| par(&cs, |c| stress_cond(&qp, c, r))).collect();
-    for ((label, want_h, want_ok, want_crash), outs) in C7.iter().zip(&c7) {
+    // C7's reference: E9-sim-lh's rows, run by `bin/throw_lh`'s harness at this commit (session 31, #50; until then pinned).
+    let c7_want: Vec<(String, usize, usize)> = C7_ROWS.iter().map(|l| refrows::lh_row(l)).collect();
+    for ((label, (want_h, want_ok, want_crash)), outs) in C7_ROWS.iter().zip(&c7_want).zip(&c7) {
         let h = format!("{:.3}", outs.iter().map(|o| pct_f(&o.heading, 95)).fold(0.0f32, f32::max));
         let (ok, crash) = (outs.iter().map(|o| o.b1_ok).sum::<usize>(), outs.iter().map(|o| o.b1_crash).sum::<usize>());
         println!("control C7 session 11's fit, {label}: worst heading p95 {h}, (b1) sum ok {ok} crash {crash} (E9-sim-lh {want_h}, {want_ok}, {want_crash})");

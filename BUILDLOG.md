@@ -1035,3 +1035,10 @@ Newest at the bottom. Failures stay in.
     time as `exp::<name>` (`#[path]`, `extern crate self as murmur_sim`). One source, no copy.
   - At f057df3 (clean), PR 1's head: 26 of 26 identical to 4e462a6 and both `--diag`s; the planted break VOIDs all 4
     consumers; the Lighthouse change VOIDs none.
+- **PR 2, the detector and Lighthouse chain** (branch session-31-detector):
+  - six harnesses moved and then, after the layout change, back in their files;
+  - now computed: throw_detect2 D1, throw_detect3 D1 and D2, throw_lh and throw_lh2 C3, throw_lh2 C7, throw_sens C1-C3
+    and throw_izone C1-C3;
+  - at 6151a04 (459ab22's code): identity 26 of 26; the planted breaks VOID all 6; kd_z 4.0 VOIDs all 6 at 4e462a6 and
+    none on the branch; 247 tests passed.
+  - Wart: I did not grep the tests for the files I moved, so the checklist found the `fig` seed tests, not me.

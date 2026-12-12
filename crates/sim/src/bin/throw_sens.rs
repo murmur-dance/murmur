@@ -6,6 +6,8 @@
 //! the plausible ranges included.
 //! Controls (mismatch: VOID, exit code 2, before any sweep row): C1 nominal = E9-sim-lh2 main; C2 baseline / 3 = its
 //! rectangle / 3; C3 cover f 0.5 = its f 0.5; C5 every plant-only row's (a) bit-equal to nominal. C4 is the identity diff.
+//! The library compiles this file a second time as `murmur_sim::exp::throw_sens` (session 31, #50): other binaries' controls
+//! run its rows, so a change here changes their references too.
 use murmur_core::control::PositionGains;
 use murmur_core::detect::{DetectParams, TorqueParams, D3_K_TOL};
 use murmur_core::estimator::{HeldTrigger, MahonyGains, ThrowAccelPolicy};
@@ -13,69 +15,69 @@ use murmur_core::lighthouse::{Receiver, MAX_SENSORS};
 use murmur_core::math::{Quat, V3};
 use murmur_sim::*;
 
-fn target(_t: f32) -> V3 { V3::new(0.0, 0.0, 1.5) }
-fn none(_t: f32) -> V3 { V3::ZERO }
+pub fn target(_t: f32) -> V3 { V3::new(0.0, 0.0, 1.5) }
+pub fn none(_t: f32) -> V3 { V3::ZERO }
 
-const N: usize = 300;
-const GYRO_NOISE: f32 = 0.05; // rad/s, PLACEHOLDER
-const ACCEL_NOISE: f32 = 0.05; // m/s^2, PLACEHOLDER
-const ACCEL_SEED: u64 = 13; // flight
-const POST_GYRO_SEED: u64 = 71; // D3's gyro after release
-const BIAS_DIR_SEED: u64 = 7;
-const HAND_DIR_SEED: u64 = 43;
-const PRE_GYRO_SEED: u64 = 31;
-const PRE_ACCEL_SEED: u64 = 37;
-const MOTION_SEED: u64 = 53;
-const TRUE_BIAS: f32 = 0.2; // rad/s, calibrated away
-const T_WS: [f32; 3] = [0.15, 0.3, 0.5];
-const AS: [f32; 4] = [0.25, 0.5, 1.0, 2.0];
-const OMS: [f32; 2] = [0.0, 4.0];
-const T_RS: [f32; 2] = [0.0, 0.020];
-const ARM: f32 = 0.005; // s, PLACEHOLDER: detection to first motor command
-const MAX_AFTER: usize = 1000;
-const COVER_SEED: u64 = 67;
-const LH_PRE_SEED: u64 = 79;
-const LH_FLIGHT_SEED: u64 = 83;
-const ACCEL_BIAS_SEED: u64 = 89; // new: the accelerometer bias direction, per throw
-const T_TURN: f32 = 1.0; // s
-const F_MAIN: f32 = 0.25;
-const DROPOUT_MAIN: f32 = 0.3; // s after contact end
-const SPEC_HEADING: f32 = 0.1;
-const SPEC_TILT: f32 = 0.2;
-const LINE_OK: usize = 285;
-fn p_hand() -> V3 { V3::new(0.0, 0.0, 1.2) }
+pub const N: usize = 300;
+pub const GYRO_NOISE: f32 = 0.05; // rad/s, PLACEHOLDER
+pub const ACCEL_NOISE: f32 = 0.05; // m/s^2, PLACEHOLDER
+pub const ACCEL_SEED: u64 = 13; // flight
+pub const POST_GYRO_SEED: u64 = 71; // D3's gyro after release
+pub const BIAS_DIR_SEED: u64 = 7;
+pub const HAND_DIR_SEED: u64 = 43;
+pub const PRE_GYRO_SEED: u64 = 31;
+pub const PRE_ACCEL_SEED: u64 = 37;
+pub const MOTION_SEED: u64 = 53;
+pub const TRUE_BIAS: f32 = 0.2; // rad/s, calibrated away
+pub const T_WS: [f32; 3] = [0.15, 0.3, 0.5];
+pub const AS: [f32; 4] = [0.25, 0.5, 1.0, 2.0];
+pub const OMS: [f32; 2] = [0.0, 4.0];
+pub const T_RS: [f32; 2] = [0.0, 0.020];
+pub const ARM: f32 = 0.005; // s, PLACEHOLDER: detection to first motor command
+pub const MAX_AFTER: usize = 1000;
+pub const COVER_SEED: u64 = 67;
+pub const LH_PRE_SEED: u64 = 79;
+pub const LH_FLIGHT_SEED: u64 = 83;
+pub const ACCEL_BIAS_SEED: u64 = 89; // new: the accelerometer bias direction, per throw
+pub const T_TURN: f32 = 1.0; // s
+pub const F_MAIN: f32 = 0.25;
+pub const DROPOUT_MAIN: f32 = 0.3; // s after contact end
+pub const SPEC_HEADING: f32 = 0.1;
+pub const SPEC_TILT: f32 = 0.2;
+pub const LINE_OK: usize = 285;
+pub fn p_hand() -> V3 { V3::new(0.0, 0.0, 1.2) }
 
 /// Everything a row may change. `nominal()` is E9-sim-lh2's main row.
 #[derive(Clone, Copy)]
-struct Knobs {
-    gyro_off: f32,
-    accel_off: f32,
-    gyro_on: f32,
-    accel_on: f32,
-    gyro_bias: f32,
-    accel_bias: f32,
-    plant: QuadParams,
-    arm: f32,
-    sigma_k: f32,
-    rx: Option<(f32, f32)>,
-    sensor_fov_deg: f32,
-    period: usize,
-    station_fov_k: f32,
-    f: f32,
-    dropout: f32,
-    table: f32,
-    hold: f32,
-    tremor_rate_k: f32,
-    tremor_accel_k: f32,
-    sway: f32,
-    spin: f32,
-    speed: f32,
-    a_k: f32,
-    om_k: f32,
-    tr_k: f32,
-    tw_k: f32,
+pub struct Knobs {
+    pub gyro_off: f32,
+    pub accel_off: f32,
+    pub gyro_on: f32,
+    pub accel_on: f32,
+    pub gyro_bias: f32,
+    pub accel_bias: f32,
+    pub plant: QuadParams,
+    pub arm: f32,
+    pub sigma_k: f32,
+    pub rx: Option<(f32, f32)>,
+    pub sensor_fov_deg: f32,
+    pub period: usize,
+    pub station_fov_k: f32,
+    pub f: f32,
+    pub dropout: f32,
+    pub table: f32,
+    pub hold: f32,
+    pub tremor_rate_k: f32,
+    pub tremor_accel_k: f32,
+    pub sway: f32,
+    pub spin: f32,
+    pub speed: f32,
+    pub a_k: f32,
+    pub om_k: f32,
+    pub tr_k: f32,
+    pub tw_k: f32,
 }
-fn nominal() -> Knobs {
+pub fn nominal() -> Knobs {
     Knobs {
         gyro_off: GYRO_NOISE,
         accel_off: ACCEL_NOISE,
@@ -107,7 +109,7 @@ fn nominal() -> Knobs {
 }
 /// The truth's Lighthouse. The fit's assumptions (`fix`, including its sigma) are never changed; the receiver is a design
 /// value both sides know.
-fn lh_of(k: &Knobs, seed: u64) -> LhSim {
+pub fn lh_of(k: &Knobs, seed: u64) -> LhSim {
     let l = LhSim { seed, rule: FitRule::Gated, ..LhSim::placeholder() };
     let rx = match k.rx {
         None => l.rx,
@@ -118,7 +120,7 @@ fn lh_of(k: &Knobs, seed: u64) -> LhSim {
     LhSim { sigma: l.sigma * k.sigma_k, rx, sensor_fov: k.sensor_fov_deg.to_radians(), period: k.period, offset, station_fov, ..l }
 }
 
-fn throw_state(rng: &mut Rng, max_spin: f32, max_speed: f32) -> State {
+pub fn throw_state(rng: &mut Rng, max_spin: f32, max_speed: f32) -> State {
     let q = Quat { w: rng.gauss(), x: rng.gauss(), y: rng.gauss(), z: rng.gauss() }.normalized();
     let dir = V3::new(rng.gauss(), rng.gauss(), rng.gauss()).normalized();
     let w = dir * (max_spin * (0.5 + 0.5 * (rng.gauss() / 3.0).abs().min(1.0)));
@@ -126,40 +128,40 @@ fn throw_state(rng: &mut Rng, max_spin: f32, max_speed: f32) -> State {
     let v = vd * (max_speed * ((rng.gauss() / 3.0).abs().min(1.0)));
     State { p: V3::new(0.0, 0.0, 2.0), v, q, w, thrust: [0.0; 4] }
 }
-fn copy(s: &State) -> State {
+pub fn copy(s: &State) -> State {
     State { p: s.p, v: s.v, q: s.q, w: s.w, thrust: s.thrust }
 }
-fn unit(rng: &mut Rng) -> V3 {
+pub fn unit(rng: &mut Rng) -> V3 {
     V3::new(rng.gauss(), rng.gauss(), rng.gauss()).normalized()
 }
-fn horizontal(rng: &mut Rng) -> V3 {
+pub fn horizontal(rng: &mut Rng) -> V3 {
     V3::new(rng.gauss(), rng.gauss(), 0.0).normalized()
 }
-fn pct_f(v: &[f32], p: usize) -> f32 {
+pub fn pct_f(v: &[f32], p: usize) -> f32 {
     let mut v = v.to_vec();
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
     v[(v.len() * p / 100).min(v.len() - 1)]
 }
-fn imu(bias: V3, seed: u64, accel_noise: f32) -> ImuParams {
+pub fn imu(bias: V3, seed: u64, accel_noise: f32) -> ImuParams {
     ImuParams { gyro_bias: bias, accel_noise, accel_seed: seed }
 }
-fn d1() -> DetectParams {
+pub fn d1() -> DetectParams {
     DetectParams::default()
 }
-fn d3() -> Detect3Trace {
+pub fn d3() -> Detect3Trace {
     Detect3Trace::new(d1(), TorqueParams::default(), D3_K_TOL)
 }
 
 /// One throw's draws, in E9-sim-lh's order, plus the accelerometer bias direction (its own Rng).
-struct Draw {
-    s0: State,
-    bdir: V3,
-    wind: HandParams,
-    pp: PreReleaseParams,
-    cover: [f32; MAX_SENSORS],
-    adir: V3,
+pub struct Draw {
+    pub s0: State,
+    pub bdir: V3,
+    pub wind: HandParams,
+    pub pp: PreReleaseParams,
+    pub cover: [f32; MAX_SENSORS],
+    pub adir: V3,
 }
-fn draws(c: Cond, k: &Knobs) -> Vec<Draw> {
+pub fn draws(c: Cond, k: &Knobs) -> Vec<Draw> {
     let mut rng = Rng::new(42);
     let mut brng = Rng::new(BIAS_DIR_SEED);
     let mut hrng = Rng::new(HAND_DIR_SEED);
@@ -196,7 +198,7 @@ fn draws(c: Cond, k: &Knobs) -> Vec<Draw> {
         .collect()
 }
 /// The round(f n) photodiodes with the smallest cover draws are covered (as bin/throw_lh2).
-fn covered(cover: &[f32; MAX_SENSORS], f: f32) -> [bool; MAX_SENSORS] {
+pub fn covered(cover: &[f32; MAX_SENSORS], f: f32) -> [bool; MAX_SENSORS] {
     let n = (f * MAX_SENSORS as f32).round() as usize;
     let mut out = [false; MAX_SENSORS];
     for i in 0..MAX_SENSORS {
@@ -206,13 +208,13 @@ fn covered(cover: &[f32; MAX_SENSORS], f: f32) -> [bool; MAX_SENSORS] {
 }
 
 #[derive(Clone, Copy)]
-struct Cond {
-    t_w: f32,
-    swing: f32,
-    wobble: f32,
-    t_r: f32,
+pub struct Cond {
+    pub t_w: f32,
+    pub swing: f32,
+    pub wobble: f32,
+    pub t_r: f32,
 }
-fn conds(k: &Knobs) -> Vec<Cond> {
+pub fn conds(k: &Knobs) -> Vec<Cond> {
     let mut v = Vec::new();
     for &t_w in &T_WS {
         for &swing in &AS {
@@ -225,7 +227,7 @@ fn conds(k: &Knobs) -> Vec<Cond> {
     }
     v
 }
-fn par<T: Send>(cs: &[Cond], f: impl Fn(Cond) -> T + Sync) -> Vec<T> {
+pub fn par<T: Send>(cs: &[Cond], f: impl Fn(Cond) -> T + Sync) -> Vec<T> {
     std::thread::scope(|sc| {
         let f = &f;
         let hs: Vec<_> = cs.iter().map(|&c| sc.spawn(move || f(c))).collect();
@@ -235,21 +237,21 @@ fn par<T: Send>(cs: &[Cond], f: impl Fn(Cond) -> T + Sync) -> Vec<T> {
 
 /// One condition of one row.
 #[derive(Default, Clone)]
-struct CondOut {
-    heading: Vec<f32>,
-    tilt: Vec<f32>,
-    ok: usize,
-    crash: usize,
-    refused: usize,
-    early: usize,
-    missed: usize,
-    fixes_table: u64,
-    fixes_held: u64,
-    fixes_flight: u64,
+pub struct CondOut {
+    pub heading: Vec<f32>,
+    pub tilt: Vec<f32>,
+    pub ok: usize,
+    pub crash: usize,
+    pub refused: usize,
+    pub early: usize,
+    pub missed: usize,
+    pub fixes_table: u64,
+    pub fixes_held: u64,
+    pub fixes_flight: u64,
     /// Per flown throw (draw index, in-flight fixes, crashed, failsafe count): read only by `--diag` (session 26).
-    throws: Vec<(usize, u32, bool, FailsafeCount)>,
+    pub throws: Vec<(usize, u32, bool, FailsafeCount)>,
 }
-fn run_cond(k: &Knobs, c: Cond) -> CondOut {
+pub fn run_cond(k: &Knobs, c: Cond) -> CondOut {
     let model = QuadParams::micro45();
     let (g, pol) = (MahonyGains::default(), ThrowAccelPolicy::default());
     let mut o = CondOut::default();
@@ -294,7 +296,7 @@ fn run_cond(k: &Knobs, c: Cond) -> CondOut {
 
 /// `--diag`: NOT registered (session 26; forecast 438cd65, written after the labelled re-run found this row moved). Row
 /// #11 at 0.08 s, throw by throw, so that the run at the counter commit and at the #71 change can be joined.
-fn diag() {
+pub fn diag() {
     println!("DIAGNOSTIC (not registered; attribution of the re-run's one moved row, no pass line) | {}", provenance::line());
     let k = params().into_iter().find(|p| p.id == 11).unwrap().rows.into_iter().find(|r| r.0 == 0.08).unwrap().1;
     let r = run_row(&k);
@@ -308,19 +310,19 @@ fn diag() {
 }
 
 /// One row over the 48 conditions.
-struct RowOut {
-    h: f32,
-    t: f32,
-    b: usize,
-    sum_ok: usize,
-    sum_crash: usize,
-    refused: usize,
-    early: usize,
-    missed: usize,
-    fixes: (f64, f64, f64),
-    per: Vec<CondOut>,
+pub struct RowOut {
+    pub h: f32,
+    pub t: f32,
+    pub b: usize,
+    pub sum_ok: usize,
+    pub sum_crash: usize,
+    pub refused: usize,
+    pub early: usize,
+    pub missed: usize,
+    pub fixes: (f64, f64, f64),
+    pub per: Vec<CondOut>,
 }
-fn run_row(k: &Knobs) -> RowOut {
+pub fn run_row(k: &Knobs) -> RowOut {
     let cs = conds(k);
     let per = par(&cs, |c| run_cond(k, c));
     let n = (cs.len() * N) as f64;
@@ -342,14 +344,14 @@ fn run_row(k: &Knobs) -> RowOut {
     }
 }
 /// The registered margin: the least fraction of a line's room left; < 0 fails a line.
-fn margin(h: f32, t: f32, b: usize) -> f64 {
+pub fn margin(h: f32, t: f32, b: usize) -> f64 {
     let mh = 1.0 - h as f64 / SPEC_HEADING as f64;
     let mt = 1.0 - t as f64 / SPEC_TILT as f64;
     let mb = 1.0 - (N - b) as f64 / (N - LINE_OK) as f64;
     mh.min(mt).min(mb)
 }
 /// Release heading and tilt bit-equal to `base`'s, throw by throw, in every condition.
-fn a_equal(r: &RowOut, base: &RowOut) -> bool {
+pub fn a_equal(r: &RowOut, base: &RowOut) -> bool {
     r.per.len() == base.per.len()
         && r.per.iter().zip(&base.per).all(|(x, y)| {
             x.heading.len() == y.heading.len() && x.heading.iter().zip(&y.heading).all(|(a, b)| a.to_bits() == b.to_bits()) && x.tilt.iter().zip(&y.tilt).all(|(a, b)| a.to_bits() == b.to_bits())
@@ -357,16 +359,16 @@ fn a_equal(r: &RowOut, base: &RowOut) -> bool {
 }
 
 /// A registered parameter: number, name, unit, nominal value, plausible range, and whether the pre-release sees it (C5).
-struct Param {
-    id: usize,
-    name: &'static str,
-    x0: f64,
-    lo: f64,
-    hi: f64,
-    plant_only: bool,
-    rows: Vec<(f64, Knobs)>,
+pub struct Param {
+    pub id: usize,
+    pub name: &'static str,
+    pub x0: f64,
+    pub lo: f64,
+    pub hi: f64,
+    pub plant_only: bool,
+    pub rows: Vec<(f64, Knobs)>,
 }
-fn params() -> Vec<Param> {
+pub fn params() -> Vec<Param> {
     let n = nominal();
     let mut v = Vec::new();
     let mut p = |id, name, x0, lo, hi, plant_only, xs: &[f64], f: &dyn Fn(f64) -> Knobs| {
@@ -418,7 +420,7 @@ fn params() -> Vec<Param> {
 }
 
 /// F, M_plaus, M_all and the breaks, from the (x, M) points (nominal included), M linear between neighbours.
-fn rank_stats(pts: &mut [(f64, f64)], lo: f64, hi: f64) -> (f64, f64, f64, Vec<f64>) {
+pub fn rank_stats(pts: &mut [(f64, f64)], lo: f64, hi: f64) -> (f64, f64, f64, Vec<f64>) {
     pts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
     let mut fail = 0.0;
     let mut breaks = Vec::new();
@@ -486,9 +488,12 @@ fn main() {
     let rect3 = run_row(&Knobs { rx: Some((0.010, 0.005)), ..n });
     let f05 = run_row(&Knobs { f: 0.5, ..n });
     let mut void = Vec::new();
-    for (name, r, h) in [("C1 nominal", &base, "0.037"), ("C2 baseline / 3", &rect3, "0.077"), ("C3 cover f 0.5", &f05, "0.048")] {
-        let ok = format!("{:.3}", r.h) == h && r.b == 298 && r.sum_ok == 14_304 && r.sum_crash == 96;
-        println!("{name}: H {:.3} (want {h}), B {}, sum {} / {} (want 298, 14,304 / 96): {}", r.h, r.b, r.sum_ok, r.sum_crash, if ok { "ok" } else { "MISMATCH" });
+    // C1-C3's references: E9-sim-lh2's main, "rect /3 (10 x 5 mm)" and "cover f 0.5" rows, run by `bin/throw_lh2`'s harness
+    // at this commit (session 31, #50; until then pinned here).
+    let want = ["main", "rect /3 (10 x 5 mm)", "cover f 0.5"].map(refrows::lh2_row);
+    for ((name, r), (h, wb, wok, wcr)) in [("C1 nominal", &base), ("C2 baseline / 3", &rect3), ("C3 cover f 0.5", &f05)].into_iter().zip(want) {
+        let ok = format!("{:.3}", r.h) == h && r.b == wb && r.sum_ok == wok && r.sum_crash == wcr;
+        println!("{name}: H {:.3} (want {h}), B {}, sum {} / {} (want {wb}, {} / {}): {}", r.h, r.b, r.sum_ok, r.sum_crash, refrows::thousands(wok), refrows::thousands(wcr), if ok { "ok" } else { "MISMATCH" });
         if !ok {
             void.push(name);
         }

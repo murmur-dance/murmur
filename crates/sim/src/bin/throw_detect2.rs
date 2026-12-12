@@ -6,45 +6,42 @@
 //! Controls (mismatch: VOID, exit code 2, before any D2 row): C1 truth reproduces E9-sim; C2 two session-06 rows; D1, on
 //! the same sequences, reproduces session 08's E9-sim-detect totals.
 //! Since session 30 (#50) C1 and C2 compute their references at the commit this runs on, with `bin/throw`'s and
-//! `bin/held_trigger`'s loops (`murmur_sim::refrows::e9`, `trigger`), not hard-coded. D1 is still hard-coded: it needs `bin/throw_detect`'s whole harness (#50, left for Scott).
+//! `bin/held_trigger`'s loops (`murmur_sim::refrows::e9`, `trigger`), not hard-coded. Since session 31 (#50) D1 is computed too, by
+//! `bin/throw_detect`'s harness (`murmur_sim::refrows::detect_d1`).
+//! The library compiles this file a second time as `murmur_sim::exp::throw_detect2` (session 31, #50): other binaries' controls
+//! run its rows, so a change here changes their references too.
 use murmur_core::detect::{DetectParams, TorqueParams};
 use murmur_core::estimator::{HeldTrigger, MahonyGains, ThrowAccelPolicy};
 use murmur_core::math::{Quat, V3};
 use murmur_sim::*;
 
-fn target(_t: f32) -> V3 { V3::new(0.0, 0.0, 1.5) }
-fn none(_t: f32) -> V3 { V3::ZERO }
+pub fn target(_t: f32) -> V3 { V3::new(0.0, 0.0, 1.5) }
+pub fn none(_t: f32) -> V3 { V3::ZERO }
 
-const N: usize = 300;
-const DELAYS: [f32; 3] = [0.05, 0.10, 0.15];
-/// Session 08 E9-sim-detect, D1 (run at a597540; rerun identical at 832b6e3).
-const D1_FALSE: usize = 30;
-const D1_EARLY: usize = 44;
-const D1_NEAR_NOREL: usize = 42;
-const D1_LAT: (usize, usize, usize, usize) = (100, 100, 100, 14_356); // p50, p95, max, n detected
-const D1_C: (usize, usize, usize) = (14_212, 285, 144); // sum ok, lowest ok, sum crash
-const GYRO_NOISE: f32 = 0.05; // rad/s, PLACEHOLDER
-const ACCEL_NOISE: f32 = 0.05; // m/s^2, PLACEHOLDER
-const ACCEL_SEED: u64 = 13; // flight
-const POST_GYRO_SEED: u64 = 71; // D2's gyro after release
-const LEVER_SEED: u64 = 73;
-const BIAS_DIR_SEED: u64 = 7;
-const HAND_DIR_SEED: u64 = 43;
-const PRE_GYRO_SEED: u64 = 31;
-const PRE_ACCEL_SEED: u64 = 37;
-const MOTION_SEED: u64 = 53;
-const TRUE_BIAS: f32 = 0.2; // rad/s, calibrated away
-const T_WS: [f32; 3] = [0.15, 0.3, 0.5];
-const AS: [f32; 4] = [0.25, 0.5, 1.0, 2.0];
-const OMS: [f32; 2] = [0.0, 4.0];
-const T_RS: [f32; 2] = [0.0, 0.020];
-const ARM: f32 = 0.005; // s, PLACEHOLDER: detection to first motor command
-const BUDGET_MS: usize = 125;
-const MAX_AFTER: usize = 1000;
-const LEVERS_MM: [f32; 2] = [10.0, 30.0];
-const LATE_FRAC: f32 = 0.2; // spin-up in the last 0.1 s of a 0.5 s wind-up
+pub const N: usize = 300;
+pub const DELAYS: [f32; 3] = [0.05, 0.10, 0.15];
+pub const GYRO_NOISE: f32 = 0.05; // rad/s, PLACEHOLDER
+pub const ACCEL_NOISE: f32 = 0.05; // m/s^2, PLACEHOLDER
+pub const ACCEL_SEED: u64 = 13; // flight
+pub const POST_GYRO_SEED: u64 = 71; // D2's gyro after release
+pub const LEVER_SEED: u64 = 73;
+pub const BIAS_DIR_SEED: u64 = 7;
+pub const HAND_DIR_SEED: u64 = 43;
+pub const PRE_GYRO_SEED: u64 = 31;
+pub const PRE_ACCEL_SEED: u64 = 37;
+pub const MOTION_SEED: u64 = 53;
+pub const TRUE_BIAS: f32 = 0.2; // rad/s, calibrated away
+pub const T_WS: [f32; 3] = [0.15, 0.3, 0.5];
+pub const AS: [f32; 4] = [0.25, 0.5, 1.0, 2.0];
+pub const OMS: [f32; 2] = [0.0, 4.0];
+pub const T_RS: [f32; 2] = [0.0, 0.020];
+pub const ARM: f32 = 0.005; // s, PLACEHOLDER: detection to first motor command
+pub const BUDGET_MS: usize = 125;
+pub const MAX_AFTER: usize = 1000;
+pub const LEVERS_MM: [f32; 2] = [10.0, 30.0];
+pub const LATE_FRAC: f32 = 0.2; // spin-up in the last 0.1 s of a 0.5 s wind-up
 
-fn throw_state(rng: &mut Rng, max_spin: f32, max_speed: f32) -> State {
+pub fn throw_state(rng: &mut Rng, max_spin: f32, max_speed: f32) -> State {
     let q = Quat { w: rng.gauss(), x: rng.gauss(), y: rng.gauss(), z: rng.gauss() }.normalized();
     let dir = V3::new(rng.gauss(), rng.gauss(), rng.gauss()).normalized();
     let w = dir * (max_spin * (0.5 + 0.5 * (rng.gauss() / 3.0).abs().min(1.0)));
@@ -52,42 +49,42 @@ fn throw_state(rng: &mut Rng, max_spin: f32, max_speed: f32) -> State {
     let v = vd * (max_speed * ((rng.gauss() / 3.0).abs().min(1.0)));
     State { p: V3::new(0.0, 0.0, 2.0), v, q, w, thrust: [0.0; 4] }
 }
-fn copy(s: &State) -> State {
+pub fn copy(s: &State) -> State {
     State { p: s.p, v: s.v, q: s.q, w: s.w, thrust: s.thrust }
 }
-fn unit(rng: &mut Rng) -> V3 {
+pub fn unit(rng: &mut Rng) -> V3 {
     V3::new(rng.gauss(), rng.gauss(), rng.gauss()).normalized()
 }
-fn horizontal(rng: &mut Rng) -> V3 {
+pub fn horizontal(rng: &mut Rng) -> V3 {
     V3::new(rng.gauss(), rng.gauss(), 0.0).normalized()
 }
-fn pct_f(v: &[f32], p: usize) -> f32 {
+pub fn pct_f(v: &[f32], p: usize) -> f32 {
     let mut v = v.to_vec();
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
     v[(v.len() * p / 100).min(v.len() - 1)]
 }
-fn pct_u(v: &[usize], p: usize) -> usize {
+pub fn pct_u(v: &[usize], p: usize) -> usize {
     let mut v = v.to_vec();
     v.sort();
     v[(v.len() * p / 100).min(v.len() - 1)]
 }
-fn lat_str(v: &[usize]) -> String {
+pub fn lat_str(v: &[usize]) -> String {
     if v.is_empty() { "-".to_string() } else { format!("{}/{}/{}", pct_u(v, 50), pct_u(v, 95), v.iter().max().unwrap()) }
 }
-fn fly(qp: &QuadParams, s0: State, delay: f32, att: Attitude) -> (bool, bool) {
+pub fn fly(qp: &QuadParams, s0: State, delay: f32, att: Attitude) -> (bool, bool) {
     let sc = Scenario { duration: 8.0, setpoint: target, yaw: 0.0, disturbance: none, gyro_noise: GYRO_NOISE, seed: 11 };
     let (r, _) = simulate(qp, &sc, s0, delay, true, att);
     let crashed = r.min_z() < 0.05;
     (!crashed && r.rms(6.0, 8.0) < 0.10, crashed)
 }
-fn imu(bias: V3, seed: u64) -> ImuParams {
+pub fn imu(bias: V3, seed: u64) -> ImuParams {
     ImuParams { gyro_bias: bias, accel_noise: ACCEL_NOISE, accel_seed: seed }
 }
-fn d1() -> DetectParams {
+pub fn d1() -> DetectParams {
     DetectParams::default()
 }
 /// D2 and its inertia stress variants: (label, detector inertia).
-fn d2_variants() -> [(&'static str, TorqueParams); 4] {
+pub fn d2_variants() -> [(&'static str, TorqueParams); 4] {
     let t = TorqueParams::default();
     let j = t.inertia;
     [
@@ -97,18 +94,18 @@ fn d2_variants() -> [(&'static str, TorqueParams); 4] {
         ("J iso", TorqueParams { inertia: V3::new(j.x, j.x, j.x), ..t }),
     ]
 }
-fn d2_traces() -> Vec<Detect2Trace> {
+pub fn d2_traces() -> Vec<Detect2Trace> {
     d2_variants().iter().map(|&(_, t)| Detect2Trace::new(d1(), t)).collect()
 }
 
 /// One throw's draws, in session 06's order.
-struct Draw {
-    s0: State,
-    bdir: V3,
-    wind: HandParams,
-    pp: PreReleaseParams,
+pub struct Draw {
+    pub s0: State,
+    pub bdir: V3,
+    pub wind: HandParams,
+    pub pp: PreReleaseParams,
 }
-fn draws(t_w: f32, swing: f32, wobble: f32) -> Vec<Draw> {
+pub fn draws(t_w: f32, swing: f32, wobble: f32) -> Vec<Draw> {
     let mut rng = Rng::new(42);
     let mut brng = Rng::new(BIAS_DIR_SEED);
     let mut hrng = Rng::new(HAND_DIR_SEED);
@@ -141,14 +138,14 @@ fn draws(t_w: f32, swing: f32, wobble: f32) -> Vec<Draw> {
         .collect()
 }
 
-fn pre(path: &PreReleasePath, bdir: V3, dets: &mut [DetectTrace], dets2: &mut [Detect2Trace]) -> PreReleaseOutcome {
+pub fn pre(path: &PreReleasePath, bdir: V3, dets: &mut [DetectTrace], dets2: &mut [Detect2Trace]) -> PreReleaseOutcome {
     let (g, pol) = (MahonyGains::default(), ThrowAccelPolicy::default());
     let i = imu(bdir * TRUE_BIAS, PRE_ACCEL_SEED);
     prerelease_detect2(path, &i, GYRO_NOISE, PRE_GYRO_SEED, g, HeldTrigger::new(pol), PreReleaseRun::default(), dets, dets2)
 }
 
 /// C2: session 06's condition through the pre-release path, flown on the timer without heading alignment.
-fn c2(qp: &QuadParams, swing: f32) -> ([String; 3], [usize; 3], [usize; 3]) {
+pub fn c2(qp: &QuadParams, swing: f32) -> ([String; 3], [usize; 3], [usize; 3]) {
     let pol = ThrowAccelPolicy::default();
     let (mut tilt, mut ok, mut crash) = (Vec::new(), [0usize; 3], [0usize; 3]);
     for d in draws(0.5, swing, 4.0) {
@@ -168,36 +165,36 @@ fn c2(qp: &QuadParams, swing: f32) -> ([String; 3], [usize; 3], [usize; 3]) {
 }
 
 #[derive(Default, Clone)]
-struct DetOut {
-    early: usize,
-    near: usize,
-    missed: usize,
-    lat_ms: Vec<usize>,
+pub struct DetOut {
+    pub early: usize,
+    pub near: usize,
+    pub missed: usize,
+    pub lat_ms: Vec<usize>,
 }
 /// Lever-arm outcome: D1, D2, and how many D1 / D2 latencies differ from r = 0's.
-type LeverOut = (DetOut, DetOut, usize, usize);
+pub type LeverOut = (DetOut, DetOut, usize, usize);
 #[derive(Default, Clone)]
-struct ThrowOut {
-    accepted: usize,
-    d1: DetOut,
-    d2: Vec<DetOut>, // per d2_variants()
+pub struct ThrowOut {
+    pub accepted: usize,
+    pub d1: DetOut,
+    pub d2: Vec<DetOut>, // per d2_variants()
     /// D2 throws (detected by both) whose latency differs from D1's.
-    lat_diff: usize,
+    pub lat_diff: usize,
     /// Lever arm rows, per LEVERS_MM: (D1, D2) post-release outcomes, and the count whose latency differs from r = 0's.
-    lever: Vec<LeverOut>,
-    c1: (usize, usize), // D1 flight ok, crash (control)
-    c2: (usize, usize), // D2 flight ok, crash
-    tilt: Vec<f32>,
+    pub lever: Vec<LeverOut>,
+    pub c1: (usize, usize), // D1 flight ok, crash (control)
+    pub c2: (usize, usize), // D2 flight ok, crash
+    pub tilt: Vec<f32>,
 }
 
 /// D2's post-release run for one detector state (a copy is consumed).
-fn post_d2(qp: &QuadParams, s: &State, mut t: Detect2Trace, resid: V3, lever: V3) -> Option<usize> {
+pub fn post_d2(qp: &QuadParams, s: &State, mut t: Detect2Trace, resid: V3, lever: V3) -> Option<usize> {
     free_flight_imu(qp, s, ACCEL_NOISE, ACCEL_SEED, lever, resid, GYRO_NOISE, POST_GYRO_SEED, MAX_AFTER, |a, g| t.det.update(true, a, g))
 }
-fn post_d1(qp: &QuadParams, s: &State, mut t: DetectTrace, lever: V3) -> Option<usize> {
+pub fn post_d1(qp: &QuadParams, s: &State, mut t: DetectTrace, lever: V3) -> Option<usize> {
     free_flight_imu(qp, s, ACCEL_NOISE, ACCEL_SEED, lever, V3::ZERO, GYRO_NOISE, POST_GYRO_SEED, MAX_AFTER, |a, _| t.det.update(true, a))
 }
-fn record(o: &mut DetOut, lat: Option<usize>) {
+pub fn record(o: &mut DetOut, lat: Option<usize>) {
     match lat {
         Some(k) => o.lat_ms.push(k + 1),
         None => o.missed += 1,
@@ -206,7 +203,7 @@ fn record(o: &mut DetOut, lat: Option<usize>) {
 
 /// (a) and (c) for one throw condition. D1 (control, session 08's post-release function) and every D2 variant see the same
 /// pre-release; D1 and D2 each drive their own flight. `late`: the late spin-up stress path instead of the ramp path.
-fn throw_cond(qp: &QuadParams, t_w: f32, swing: f32, wobble: f32, t_r: f32, late: bool) -> ThrowOut {
+pub fn throw_cond(qp: &QuadParams, t_w: f32, swing: f32, wobble: f32, t_r: f32, late: bool) -> ThrowOut {
     let pol = ThrowAccelPolicy::default();
     let nv = d2_variants().len();
     let mut o = ThrowOut { d2: vec![DetOut::default(); nv], lever: vec![Default::default(); LEVERS_MM.len()], ..Default::default() };
@@ -286,19 +283,19 @@ fn throw_cond(qp: &QuadParams, t_w: f32, swing: f32, wobble: f32, t_r: f32, late
 }
 
 #[derive(Clone, Copy)]
-enum NoRel {
+pub enum NoRel {
     Pump { t_w: f32, swing: f32, wobble: f32 },
     Carry,
     SetDown(f32),
 }
 #[derive(Default, Clone)]
-struct NoRelOut {
+pub struct NoRelOut {
     /// D1 then each D2 variant: fired, near, max_run.
-    fired: Vec<usize>,
-    near: Vec<usize>,
-    max_run: Vec<u32>,
+    pub fired: Vec<usize>,
+    pub near: Vec<usize>,
+    pub max_run: Vec<u32>,
 }
-fn norel_cond(c: NoRel) -> NoRelOut {
+pub fn norel_cond(c: NoRel) -> NoRelOut {
     let (t_w, swing, wobble) = match c {
         NoRel::Pump { t_w, swing, wobble } => (t_w, swing, wobble),
         _ => (0.5, 0.25, 4.0),
@@ -330,6 +327,41 @@ fn norel_cond(c: NoRel) -> NoRelOut {
         }
     }
     o
+}
+
+/// The grid's conditions and outcomes: throw conditions, their outcomes, no-release conditions (label, kind, main), theirs.
+pub type Grid = (Vec<(f32, f32, f32, f32, bool)>, Vec<ThrowOut>, Vec<(String, NoRel, bool)>, Vec<NoRelOut>);
+/// The 48 + 1 throw and 27 + 2 no-release conditions: main's condition lists and their parallel run, moved out of `main` unchanged in session 31 (#50) so that `murmur_sim::refrows` runs the grid main prints.
+pub fn grid(qp: &QuadParams) -> Grid {
+    let mut tconds = Vec::new();
+    for &t_w in &T_WS {
+        for &a in &AS {
+            for &om in &OMS {
+                for &t_r in &T_RS {
+                    tconds.push((t_w, a, om, t_r, false));
+                }
+            }
+        }
+    }
+    tconds.push((0.5, 1.0, 0.0, 0.0, true)); // late spin-up (stress)
+    let mut nconds: Vec<(String, NoRel, bool)> = Vec::new();
+    for &t_w in &T_WS {
+        for &a in &AS {
+            for &om in &OMS {
+                nconds.push((format!("pump T_w {t_w} A {a} Om {om}"), NoRel::Pump { t_w, swing: a, wobble: om }, true));
+            }
+        }
+    }
+    nconds.push(("carry 10 s".into(), NoRel::Carry, true));
+    for (a_d, main) in [(0.3f32, true), (0.6, true), (0.8, false), (0.9, false)] {
+        nconds.push((format!("set-down a_d {a_d}{}", if main { "" } else { " (stress)" }), NoRel::SetDown(a_d), main));
+    }
+    let (touts, nouts) = std::thread::scope(|sc| {
+        let th: Vec<_> = tconds.iter().map(|&(t_w, a, om, t_r, late)| { let qp = &qp; sc.spawn(move || throw_cond(qp, t_w, a, om, t_r, late)) }).collect();
+        let nh: Vec<_> = nconds.iter().map(|&(_, c, _)| sc.spawn(move || norel_cond(c))).collect();
+        (th.into_iter().map(|h| h.join().unwrap()).collect::<Vec<_>>(), nh.into_iter().map(|h| h.join().unwrap()).collect::<Vec<_>>())
+    });
+    (tconds, touts, nconds, nouts)
 }
 
 fn main() {
@@ -389,37 +421,12 @@ fn main() {
         std::process::exit(2);
     }
 
-    let mut tconds = Vec::new();
-    for &t_w in &T_WS {
-        for &a in &AS {
-            for &om in &OMS {
-                for &t_r in &T_RS {
-                    tconds.push((t_w, a, om, t_r, false));
-                }
-            }
-        }
-    }
-    tconds.push((0.5, 1.0, 0.0, 0.0, true)); // late spin-up (stress)
-    let mut nconds: Vec<(String, NoRel, bool)> = Vec::new();
-    for &t_w in &T_WS {
-        for &a in &AS {
-            for &om in &OMS {
-                nconds.push((format!("pump T_w {t_w} A {a} Om {om}"), NoRel::Pump { t_w, swing: a, wobble: om }, true));
-            }
-        }
-    }
-    nconds.push(("carry 10 s".into(), NoRel::Carry, true));
-    for (a_d, main) in [(0.3f32, true), (0.6, true), (0.8, false), (0.9, false)] {
-        nconds.push((format!("set-down a_d {a_d}{}", if main { "" } else { " (stress)" }), NoRel::SetDown(a_d), main));
-    }
-    let (touts, nouts) = std::thread::scope(|sc| {
-        let th: Vec<_> = tconds.iter().map(|&(t_w, a, om, t_r, late)| { let qp = &qp; sc.spawn(move || throw_cond(qp, t_w, a, om, t_r, late)) }).collect();
-        let nh: Vec<_> = nconds.iter().map(|&(_, c, _)| sc.spawn(move || norel_cond(c))).collect();
-        (th.into_iter().map(|h| h.join().unwrap()).collect::<Vec<_>>(), nh.into_iter().map(|h| h.join().unwrap()).collect::<Vec<_>>())
-    });
+    let (tconds, touts, nconds, nouts) = grid(&qp);
     let main_t: Vec<_> = tconds.iter().zip(&touts).filter(|((.., late), _)| !late).collect();
 
-    // D1 control, before any D2 row.
+    // D1 control, before any D2 row. Its reference is E9-sim-detect's D1, run by `bin/throw_detect`'s harness at this commit
+    // (session 31, #50; until then pinned here).
+    let r1 = refrows::detect_d1();
     let b1: usize = nconds.iter().zip(&nouts).filter(|((_, _, m), _)| *m).map(|(_, o)| o.fired[0]).sum();
     let n1: usize = nconds.iter().zip(&nouts).filter(|((_, _, m), _)| *m).map(|(_, o)| o.near[0]).sum();
     let e1: usize = main_t.iter().map(|(_, o)| o.d1.early).sum();
@@ -428,9 +435,10 @@ fn main() {
     let c1 = (main_t.iter().map(|(_, o)| o.c1.0).sum::<usize>(), main_t.iter().map(|(_, o)| o.c1.0).min().unwrap(), main_t.iter().map(|(_, o)| o.c1.1).sum::<usize>());
     println!(
         "control D1: false {b1} early {e1} near(no-release) {n1}; latency p50/p95/max/n {l1:?}; (c) sum ok / lowest / sum crash {c1:?} \
-         (session 08: {D1_FALSE} {D1_EARLY} {D1_NEAR_NOREL}; {D1_LAT:?}; {D1_C:?})"
+         (session 08: {} {} {}; {:?}; {:?})",
+        r1.false_trig, r1.early, r1.near, r1.lat, r1.c
     );
-    if b1 != D1_FALSE || e1 != D1_EARLY || n1 != D1_NEAR_NOREL || l1 != D1_LAT || c1 != D1_C {
+    if b1 != r1.false_trig || e1 != r1.early || n1 != r1.near || l1 != r1.lat || c1 != r1.c {
         println!("CONTROL MISMATCH (D1): this run is VOID");
         std::process::exit(2);
     }

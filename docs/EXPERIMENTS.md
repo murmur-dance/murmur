@@ -1253,6 +1253,11 @@ D1's 11 early-fire runs in the base condition cover tau 0.128-0.332 in 3 draws a
 At 082ccaa (clean) it prints what it printed at 053dc51, every line but the provenance line. No line or threshold
 changed.
 
+**Session 31 (#50).** `bin/throw_detect2`'s D1 now computes E9-sim-detect's D1 totals at the commit it runs on, with
+`bin/throw_detect`'s harness (`sim::exp::throw_detect::grid`, through `sim::refrows::detect_d1`); (c) is the sum ok /
+lowest / sum crash a person took from its printed rows, now in code. At 6151a04 (clean; the same code as 459ab22) it prints what it printed at 4e462a6, every line but the provenance line.
+No line or threshold changed.
+
 ## E9-sim-detect3 registration (session 10, committed before any E9-sim-detect3 code or run)
 
 **Question (#25).** D2 predicts the gyro with the airframe inertia. In E9-sim-detect2, with the detector's Izz off by 10%,
@@ -1462,6 +1467,11 @@ every condition.
 (`sim::refrows::e9`, `trigger`). D1 and D2 are still fixed: they need `bin/throw_detect`'s and `bin/throw_detect2`'s
 whole harnesses (#50, left for Scott). At 082ccaa (clean) it prints what it printed at 053dc51, every line but the
 provenance line. No line or threshold changed.
+
+**Session 31 (#50).** `bin/throw_detect3`'s D1 and D2 (s = 1, Izz x0.9 and x1.1, J iso) now compute their references at
+the commit they run on, with `bin/throw_detect`'s and `bin/throw_detect2`'s harnesses (`sim::refrows::detect_d1`,
+`detect2_d2`); J iso had been repointed by hand in session 27. At 6151a04 (clean; the same code as 459ab22) it prints what it printed at 4e462a6, every line but the provenance line.
+No line or threshold changed.
 
 ## E9-sim-lh registration (session 11, committed before any E9-sim-lh code or run)
 
@@ -1744,6 +1754,10 @@ number. The throws already succeed on the release estimate.
 and `bin/throw_detect3`'s whole harnesses (#50, left for Scott). At 082ccaa (clean) it prints what it printed at
 053dc51, every line but the provenance line. No line or threshold changed.
 
+**Session 31 (#50).** `bin/throw_lh`'s C3 now computes E9-sim-detect's D1 and E9-sim-detect3's D3 s = 1 (c) totals at
+the commit it runs on, with those binaries' harnesses (`sim::refrows::detect_d1`, `detect3_c3`). At 6151a04 (clean; the same code as 459ab22) it prints what it printed at 4e462a6, every line but the provenance line.
+No line or threshold changed.
+
 ## E9-sim-lh2 registration (session 13, committed before any E9-sim-lh2 code or run)
 
 **Question (#30; #29).** Session 11's yaw fix passed (a) and (b), and missed three stress rows: sigma x 4 (worst heading
@@ -1944,6 +1958,11 @@ reach would need a different fusion gain or gate, which is a new registration.
 (`sim::refrows::e9`, `trigger`, `heading`). C3 and C7 are still fixed: they need whole harnesses (#50, left for Scott).
 At 082ccaa (clean) it prints what it printed at 053dc51, every line but the provenance line. No line or threshold
 changed.
+
+**Session 31 (#50).** `bin/throw_lh2`'s C3 (as `bin/throw_lh`'s) and C7 now compute their references at the commit they
+run on; C7's are E9-sim-lh's main row (its `main_cond`) and three stress rows, with `bin/throw_lh`'s harness
+(`sim::refrows::lh_row`). At 6151a04 (clean; the same code as 459ab22) it prints what it printed at 4e462a6, every line but the provenance line.
+No line or threshold changed.
 
 ## E9-sim-sens registration (session 14, committed before any E9-sim-sens code or run)
 
@@ -2337,6 +2356,11 @@ accelerometer bias, photodiode field of view. **Then (F = 0, M_plaus < 0.3):** r
 
 Under the floor model (session 27, #74): three rows move and no verdict does; see "Floor reaction result".
 
+**Session 31 (#50).** `bin/throw_sens`'s C1-C3 now compute E9-sim-lh2's main, "rect /3 (10 x 5 mm)" and "cover f 0.5"
+rows at the commit they run on, with `bin/throw_lh2`'s harness (`sim::refrows::lh2_row`). Its inline tests stay in the
+binary, unedited. At 6151a04 (clean; the same code as 459ab22) it prints what it printed at 4e462a6, every line but the provenance line.
+No line or threshold changed.
+
 ## E9-sim-izone registration (session 15, committed before any E9-sim-izone code or run)
 
 **Question (#37).** E9-sim-sens found the throw line failing at a plant 1.3x heavier than the firmware's mass: 0 of 300
@@ -2519,6 +2543,10 @@ CSVs and 18 figure files, all exit 0.
 - Joint variation, or a real airframe. Position is ideal: on hardware "still" would come from E2's velocity estimate.
 - Why the drift regimes come out unsettled.
 - Whether a z-only rule would keep L3. That's the follow-up.
+
+**Session 31 (#50).** `bin/throw_izone`'s C1-C3 now compute E9-sim-sens's nominal row and its #9 rows at x 1.3 and 1.15
+at the commit they run on, with `bin/throw_sens`'s harness (`sim::refrows::sens_row`), T included. At 6151a04 (clean; the same code as 459ab22) it prints what it printed at 4e462a6, every line but the provenance line.
+No line or threshold changed.
 
 ## E2-sim registration (session 16, committed before any E2-sim code or run)
 

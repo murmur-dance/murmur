@@ -385,9 +385,12 @@ fn main() {
     let c2 = run_row(&heavy(1.3, old));
     let c3 = run_row(&heavy(1.15, old));
     let mut void = Vec::new();
-    for (name, r, h, b, ok, cr) in [("C1 old nominal", &c1, "0.037", 298, 14_304, 96), ("C2 old mass x 1.3", &c2, "0.037", 0, 0, 384), ("C3 old mass x 1.15", &c3, "0.037", 294, 14_152, 248)] {
-        let good = format!("{:.3}", r.h) == h && format!("{:.3}", r.t) == "0.018" && r.b == b && r.sum_ok == ok && r.sum_crash == cr;
-        println!("{name}: H {:.3} T {:.3} B {} sum {} / {} (want {h}, 0.018, {b}, {ok} / {cr}): {}", r.h, r.t, r.b, r.sum_ok, r.sum_crash, if good { "ok" } else { "MISMATCH" });
+    // C1-C3's references: E9-sim-sens's nominal row and its #9 rows at x 1.3 and 1.15, run by `bin/throw_sens`'s harness at
+    // this commit (session 31, #50; until then pinned here).
+    let want = [None, Some((9, 1.3)), Some((9, 1.15))].map(refrows::sens_row);
+    for ((name, r), (h, t, b, ok, cr)) in [("C1 old nominal", &c1), ("C2 old mass x 1.3", &c2), ("C3 old mass x 1.15", &c3)].into_iter().zip(want) {
+        let good = format!("{:.3}", r.h) == h && format!("{:.3}", r.t) == t && r.b == b && r.sum_ok == ok && r.sum_crash == cr;
+        println!("{name}: H {:.3} T {:.3} B {} sum {} / {} (want {h}, {t}, {b}, {ok} / {cr}): {}", r.h, r.t, r.b, r.sum_ok, r.sum_crash, if good { "ok" } else { "MISMATCH" });
         if !good {
             void.push(name);
         }

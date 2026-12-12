@@ -494,3 +494,132 @@ pub fn still_drone(heading: f32) -> (String, String) {
     let (b, t) = (xy(m.bias() - B), up_err(m.q(), q_true));
     (format!("{b:.6}"), format!("{t:.6}"))
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Session 31 (#50): the E9 release-detector and Lighthouse rows, run by the harnesses that print them (`crate::exp`),
+// with the airframe their binaries' `main` uses (`QuadParams::micro45()`), not the caller's. Each total is computed as the
+// binary's `main` computes the number it prints; where a person summed printed columns (D1's and D2's (c)), as stated.
+// Domain: IMU-, hand- and Lighthouse-model sim; estimated-attitude, ideal-position sim; every parameter PLACEHOLDER.
+use crate::exp::{throw_detect, throw_detect2, throw_detect3, throw_lh, throw_lh2, throw_sens};
+
+/// E9-sim-detect's D1 totals (`bin/throw_detect`): false triggers and near misses in the main no-release sequences, early
+/// fires in the 48 throw conditions, latency over every detected throw (p50, p95, max, n), as its "totals" and "D1
+/// latency" lines print them; and (c), sum ok / lowest ok / sum crash over its 48 printed rows, a person's sum (session 09).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct D1Ref {
+    pub false_trig: usize,
+    pub early: usize,
+    pub near: usize,
+    pub lat: (usize, usize, usize, usize),
+    pub c: (usize, usize, usize),
+}
+pub fn detect_d1() -> D1Ref {
+    let (_, touts, nconds, nouts) = throw_detect::grid(&QuadParams::micro45());
+    let main = || nconds.iter().zip(&nouts).filter(|((_, _, m), _)| *m).map(|(_, o)| o);
+    let lat: Vec<usize> = touts.iter().flat_map(|o| o.d[0].lat_ms.iter().copied()).collect();
+    D1Ref {
+        false_trig: main().map(|o| o.fired[0]).sum(),
+        early: touts.iter().map(|o| o.d[0].early).sum(),
+        near: main().map(|o| o.near[0]).sum(),
+        lat: (throw_detect::pct_u(&lat, 50), throw_detect::pct_u(&lat, 95), *lat.iter().max().unwrap(), lat.len()),
+        c: (touts.iter().map(|o| o.ok).sum(), touts.iter().map(|o| o.ok).min().unwrap(), touts.iter().map(|o| o.crash).sum()),
+    }
+}
+
+/// E9-sim-detect2's D2 totals (`bin/throw_detect2`), over its 48 main throw conditions: (no-release fired, early) and
+/// latency as its "totals" and "D2 latency" lines print them; (c) sum ok / lowest / sum crash, a person's sum of its
+/// printed column (session 09); the late spin-up's D2 early; and per stress variant 1 (Izz x0.9), 2 (Izz x1.1) and 3 (J
+/// iso): missed, latencies over the budget and the max latency, as its "detector" lines print them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct D2Ref {
+    pub b: (usize, usize),
+    pub lat: (usize, usize, usize, usize),
+    pub c: (usize, usize, usize),
+    pub late_early: usize,
+    pub variants: Vec<(usize, usize, usize)>,
+}
+pub fn detect2_d2() -> D2Ref {
+    let (tconds, touts, nconds, nouts) = throw_detect2::grid(&QuadParams::micro45());
+    let main_t: Vec<_> = tconds.iter().zip(&touts).filter(|((.., late), _)| !late).map(|(_, o)| o).collect();
+    let lat2: Vec<usize> = main_t.iter().flat_map(|o| o.d2[0].lat_ms.iter().copied()).collect();
+    let b2: usize = nconds.iter().zip(&nouts).filter(|((_, _, m), _)| *m).map(|(_, o)| o.fired[1]).sum();
+    let late = tconds.iter().zip(&touts).find(|((.., l), _)| *l).unwrap().1;
+    let variants = (1..throw_detect2::d2_variants().len())
+        .map(|i| {
+            let lat: Vec<usize> = main_t.iter().flat_map(|o| o.d2[i].lat_ms.iter().copied()).collect();
+            (main_t.iter().map(|o| o.d2[i].missed).sum(), lat.iter().filter(|&&l| l > throw_detect2::BUDGET_MS).count(), *lat.iter().max().unwrap())
+        })
+        .collect();
+    D2Ref {
+        b: (b2, main_t.iter().map(|o| o.d2[0].early).sum()),
+        lat: (throw_detect2::pct_u(&lat2, 50), throw_detect2::pct_u(&lat2, 95), *lat2.iter().max().unwrap(), lat2.len()),
+        c: (main_t.iter().map(|o| o.c2.0).sum(), main_t.iter().map(|o| o.c2.0).min().unwrap(), main_t.iter().map(|o| o.c2.1).sum()),
+        late_early: late.d2[0].early,
+        variants,
+    }
+}
+
+/// E9-sim-detect3's "(c) D3 s=1" sum ok / lowest / sum crash over its 48 main throw conditions (`bin/throw_detect3`'s
+/// `c3v`, printed directly).
+pub fn detect3_c3() -> (usize, usize, usize) {
+    let (tconds, touts, _, _) = throw_detect3::grid(&QuadParams::micro45());
+    let main_t: Vec<_> = tconds.iter().zip(&touts).filter(|((.., late), _)| !late).map(|(_, o)| o).collect();
+    (main_t.iter().map(|o| o.c3.0).sum(), main_t.iter().map(|o| o.c3.0).min().unwrap(), main_t.iter().map(|o| o.c3.1).sum())
+}
+
+/// An E9-sim-lh row (`bin/throw_lh`) as its `row_line` prints it: worst heading p95 over the 48 conditions ({:.3}), (b1)
+/// sum ok and sum crash. "main" is its main grid (`main_cond`); any other label is one of its `stress_rows`.
+pub fn lh_row(label: &str) -> (String, usize, usize) {
+    let qp = QuadParams::micro45();
+    let cs = throw_lh::conds();
+    let outs: Vec<throw_lh::RowOut> = if label == "main" {
+        throw_lh::par(&cs, |c| throw_lh::main_cond(&qp, c)).into_iter().map(|o| o.lh).collect()
+    } else {
+        let row = throw_lh::stress_rows().into_iter().find(|r| r.label == label).unwrap_or_else(|| panic!("bin/throw_lh prints no row {label:?}"));
+        throw_lh::par(&cs, |c| throw_lh::stress_cond(&qp, c, row))
+    };
+    let wh = outs.iter().map(|o| throw_lh::pct_f(&o.heading, 95)).fold(0.0f32, f32::max);
+    (format!("{wh:.3}"), outs.iter().map(|o| o.b1_ok).sum(), outs.iter().map(|o| o.b1_crash).sum())
+}
+
+/// An E9-sim-lh2 row (`bin/throw_lh2`) as its `row_line` prints it: worst heading p95 ({:.3}), (b1) lowest ok, sum ok and
+/// sum crash. "main" is its main grid (`main_cond`); any other label is one of its `stress_rows`.
+pub fn lh2_row(label: &str) -> (String, usize, usize, usize) {
+    let qp = QuadParams::micro45();
+    let cs = throw_lh2::conds();
+    let outs: Vec<throw_lh2::RowOut> = if label == "main" {
+        throw_lh2::par(&cs, |c| throw_lh2::main_cond(&qp, c)).into_iter().map(|o| o.lh).collect()
+    } else {
+        let row = throw_lh2::stress_rows().into_iter().find(|r| r.label == label).unwrap_or_else(|| panic!("bin/throw_lh2 prints no row {label:?}"));
+        throw_lh2::par(&cs, |c| throw_lh2::stress_cond(&qp, c, row))
+    };
+    let wh = outs.iter().map(|o| throw_lh2::pct_f(&o.heading, 95)).fold(0.0f32, f32::max);
+    (format!("{wh:.3}"), outs.iter().map(|o| o.b1_ok).min().unwrap(), outs.iter().map(|o| o.b1_ok).sum(), outs.iter().map(|o| o.b1_crash).sum())
+}
+
+/// An E9-sim-sens row (`bin/throw_sens`) as it prints it: heading and tilt ({:.3}), lowest ok, sum ok, sum crash. `None`
+/// is its nominal row; `Some((id, x))` is parameter #id's row at x (its `params()`).
+pub fn sens_row(p: Option<(usize, f64)>) -> (String, String, usize, usize, usize) {
+    let r = match p {
+        None => throw_sens::run_row(&throw_sens::nominal()),
+        Some((id, x)) => {
+            let ps = throw_sens::params();
+            let k = ps.iter().find(|q| q.id == id).and_then(|q| q.rows.iter().find(|(v, _)| *v == x)).unwrap_or_else(|| panic!("bin/throw_sens prints no row #{id} at {x}")).1;
+            throw_sens::run_row(&k)
+        }
+    };
+    (format!("{:.3}", r.h), format!("{:.3}", r.t), r.b, r.sum_ok, r.sum_crash)
+}
+
+/// `n` with a comma every three digits, as `bin/throw_sens` writes its C1-C3 want counts ("14,304").
+pub fn thousands(n: usize) -> String {
+    let d = n.to_string();
+    let mut out = String::new();
+    for (i, ch) in d.chars().enumerate() {
+        if i > 0 && (d.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
