@@ -327,3 +327,170 @@ pub fn row3(f: impl Fn(f32) -> Counts + Sync) -> ([usize; 3], [usize; 3]) {
     });
     ([c[0].ok, c[1].ok, c[2].ok], [c[0].crash, c[1].crash, c[2].crash])
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Session 31 (#50): the E2 position rows. These are not copies: each row is run by the harness of the binary that prints
+// it (`crate::exp`), looked up by the name that binary prints, and formatted as that binary prints it. Domain: closed
+// loop estimated-state sim; IMU-, Lighthouse- and hand-model sim; every parameter PLACEHOLDER.
+use crate::exp::{pos_bias, pos_out, throw_pos};
+
+/// mm to two decimals, as `bin/pos_out`, `bin/pos_bias` and `bin/throw_pos` print them.
+fn f2(x: f32) -> String {
+    format!("{:.2}", x * 1000.0)
+}
+fn find<C: Copy, S: AsRef<str>>(list: &[(S, C)], name: &str, bin: &str) -> C {
+    list.iter().find(|(n, _)| n.as_ref() == name).unwrap_or_else(|| panic!("bin/{bin} prints no row {name:?}")).1
+}
+fn get<'a, T>(rows: &'a [(String, T)], name: &str) -> &'a T {
+    &rows.iter().find(|(n, _)| n == name).unwrap_or_else(|| panic!("row {name:?} was not requested")).1
+}
+
+/// Rows of `bin/pos_out`, `bin/pos_bias`, `bin/throw_pos` and `throw_pos --diag`, by printed name, all run in parallel.
+#[derive(Default)]
+pub struct E2Rows {
+    out_hc: Vec<(String, Vec<pos_out::OneHc>)>,
+    out_t: Vec<(String, pos_out::TRow)>,
+    bias_hc: Vec<(String, Vec<pos_bias::OneHc>)>,
+    bias_t: Vec<(String, pos_bias::TRow)>,
+    pos: Vec<(String, throw_pos::TRow)>,
+    diag: Vec<(String, [[Vec<f32>; 4]; 3])>,
+}
+
+/// The rows to run, by the names their binaries print.
+#[derive(Default)]
+pub struct E2Names<'a> {
+    pub out_hc: &'a [&'a str],
+    pub out_t: &'a [&'a str],
+    pub bias_hc: &'a [&'a str],
+    pub bias_t: &'a [&'a str],
+    pub pos: &'a [&'a str],
+    pub diag: &'a [&'a str],
+}
+
+impl E2Rows {
+    pub fn run(w: &E2Names) -> E2Rows {
+        let (ol, otl, bl, btl, pl, dl) = (pos_out::hc_list(), pos_out::t_list(), pos_bias::hc_list(), pos_bias::t_list(), throw_pos::list(), throw_pos::diag_list());
+        let (od, bd, pd) = (pos_out::draws(), pos_bias::draws(), throw_pos::draws());
+        let own = |v: &[&str]| v.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        std::thread::scope(|s| {
+            let (od, bd, pd) = (&od, &bd, &pd);
+            let oh: Vec<_> = w.out_hc.iter().map(|&n| { let c = find(&ol, n, "pos_out"); s.spawn(move || pos_out::run_hc_row(c)) }).collect();
+            let ot: Vec<_> = w.out_t.iter().map(|&n| { let c = find(&otl, n, "pos_out"); s.spawn(move || pos_out::run_t_row(c, od)) }).collect();
+            let bh: Vec<_> = w.bias_hc.iter().map(|&n| { let c = find(&bl, n, "pos_bias"); s.spawn(move || pos_bias::run_hc_row(c)) }).collect();
+            let bt: Vec<_> = w.bias_t.iter().map(|&n| { let c = find(&btl, n, "pos_bias"); s.spawn(move || pos_bias::run_t_row(c, bd)) }).collect();
+            let ph: Vec<_> = w.pos.iter().map(|&n| { let c = find(&pl, n, "throw_pos"); s.spawn(move || throw_pos::run_row(c, pd)) }).collect();
+            let dh: Vec<_> = w.diag.iter().map(|&n| { let c = find(&dl, n, "throw_pos --diag"); s.spawn(move || throw_pos::diag_row(c, pd)) }).collect();
+            fn join<T>(n: Vec<String>, h: Vec<std::thread::ScopedJoinHandle<'_, T>>) -> Vec<(String, T)> {
+                n.into_iter().zip(h).map(|(n, h)| (n, h.join().unwrap())).collect()
+            }
+            E2Rows {
+                out_hc: join(own(w.out_hc), oh),
+                out_t: join(own(w.out_t), ot),
+                bias_hc: join(own(w.bias_hc), bh),
+                bias_t: join(own(w.bias_t), bt),
+                pos: join(own(w.pos), ph),
+                diag: join(own(w.diag), dh),
+            }
+        })
+    }
+    /// `bin/pos_out`'s `print_main` "RMS_e worst" for H or C row `name`.
+    pub fn out_rms(&self, name: &str) -> String {
+        f2(pos_out::worst(get(&self.out_hc, name).iter().map(|o| o.rms_e)))
+    }
+    /// `bin/pos_out`'s `print_main` "track RMS worst".
+    pub fn out_track(&self, name: &str) -> String {
+        f2(pos_out::worst(get(&self.out_hc, name).iter().map(|o| o.track)))
+    }
+    /// `bin/pos_out`'s `print_out` "max |e| over [T_OUT, T_OUT + l + 1) worst".
+    pub fn out_max(&self, name: &str) -> String {
+        f2(pos_out::worst(get(&self.out_hc, name).iter().map(|o| o.max_out)))
+    }
+    /// `bin/pos_out`'s `print_out` "max |p - p_ref| worst", against its reference row `refn`, as its `main` calls it.
+    pub fn out_dep(&self, name: &str, refn: &str, l: f32) -> String {
+        f2(pos_out::worst(pos_out::departure(get(&self.out_hc, name), get(&self.out_hc, refn), l).into_iter()))
+    }
+    /// `bin/pos_out`'s `print_t` ok per delay for T row `name`.
+    pub fn out_ok(&self, name: &str) -> [usize; 3] {
+        get(&self.out_t, name).cells.map(|c| c.ok)
+    }
+    /// `bin/pos_out`'s `print_t` "|e| at arming p95" per delay.
+    pub fn out_arm(&self, name: &str) -> [String; 3] {
+        let r = get(&self.out_t, name);
+        [0, 1, 2].map(|j| f2(pos_out::p95(&r.e_arm[j])))
+    }
+    /// `bin/pos_bias`'s `print_out` "max |e| over [T_OUT, T_OUT + l + 1) worst".
+    pub fn bias_max(&self, name: &str) -> String {
+        f2(pos_bias::worst(get(&self.bias_hc, name).iter().map(|o| o.max_out)))
+    }
+    /// `bin/pos_bias`'s `print_bias` "Mahony bias err worst x-y", mrad/s to three decimals.
+    pub fn bias_bxy(&self, name: &str) -> String {
+        format!("{:.3}", pos_bias::mm(pos_bias::worst(get(&self.bias_hc, name).iter().map(|o| o.bxy12))))
+    }
+    /// `bin/pos_bias`'s `print_t` ok per delay.
+    pub fn bias_ok(&self, name: &str) -> [usize; 3] {
+        get(&self.bias_t, name).cells.map(|c| c.ok)
+    }
+    /// `bin/pos_bias`'s `print_t` "|e| at arming p95" per delay.
+    pub fn bias_arm(&self, name: &str) -> [String; 3] {
+        let r = get(&self.bias_t, name);
+        [0, 1, 2].map(|j| f2(pos_bias::p95(&r.e_arm[j])))
+    }
+    /// `bin/throw_pos`'s `print_row` "D over ok throws p95" per delay.
+    pub fn pos_d(&self, name: &str) -> [String; 3] {
+        let r = get(&self.pos, name);
+        [0, 1, 2].map(|j| f2(throw_pos::p95(&r.d_ok[j])))
+    }
+    /// `throw_pos --diag`'s "D p95" per delay.
+    pub fn diag_d(&self, name: &str) -> [String; 3] {
+        let v = get(&self.diag, name);
+        [0, 1, 2].map(|j| f2(throw_pos::p95(&v[j][0])))
+    }
+}
+
+/// #65's still-drone probe (session 23, an untracked file in a scratch worktree at b34cd08): `tests/bias_out.rs`'s
+/// `still_bias(heading, true)`, a private function of an inherited test, so copied here unchanged but for its return:
+/// Mahony's x-y bias-estimate error (rad/s) and tilt error (rad) after 20 s, each to six decimals, as `bin/pos_bias_lo`'s
+/// K0 prints them. Rebuilt in session 31 (#50). Domain: estimated-attitude sim of a still drone; Lighthouse-model sim.
+pub fn still_drone(heading: f32) -> (String, String) {
+    use crate::{lh_sweep, LhSim};
+    use murmur_core::biaspos::{BiasPosEstimator, BiasPosParams};
+    use murmur_core::control::GRAVITY;
+    use murmur_core::lighthouse::MAX_SENSORS;
+    const B: V3 = V3 { x: 0.015, y: -0.01, z: 0.0 };
+    fn up_err(a: Quat, b: Quat) -> f32 {
+        let z = V3::new(0.0, 0.0, 1.0);
+        a.rotate_inv(z).dot(b.rotate_inv(z)).clamp(-1.0, 1.0).acos()
+    }
+    fn yaw(a: f32) -> Quat {
+        Quat { w: (0.5 * a).cos(), x: 0.0, y: 0.0, z: (0.5 * a).sin() }
+    }
+    fn xy(v: V3) -> f32 {
+        (v.x * v.x + v.y * v.y).sqrt()
+    }
+    let add = true;
+    let lh = LhSim { seed: 2000, ..LhSim::placeholder() };
+    let q_true = yaw(heading);
+    let p_true = V3::new(0.3, -0.2, 1.0);
+    let mut m = Mahony::new(MahonyGains::default(), q_true);
+    let mut e = BiasPosEstimator::new(BiasPosParams::default(), p_true + V3::new(0.01, 0.0, -0.01), V3::ZERO);
+    let mut rng = Rng::new(lh.seed);
+    let f = q_true.rotate_inv(V3::new(0.0, 0.0, GRAVITY));
+    for k in 0..20_000usize {
+        for j in 0..2 {
+            if k % lh.period == lh.offset[j] {
+                let sw = lh_sweep(&lh, j, p_true, q_true, &[false; MAX_SENSORS], &mut rng);
+                e.update_sweep(&lh.stations[j], &lh.rx, &sw, m.q());
+                m.rotate_world(e.take_tilt());
+                let db = e.take_bias();
+                if add {
+                    m.add_bias(db);
+                }
+            }
+        }
+        let q_k = m.q();
+        m.update_with(B, f, 0.001, false);
+        e.predict(f, q_k, 0.001);
+    }
+    let (b, t) = (xy(m.bias() - B), up_err(m.q(), q_true));
+    (format!("{b:.6}"), format!("{t:.6}"))
+}

@@ -706,39 +706,50 @@ fn main() {
     let mut void = Vec::new();
     println!("\ncontrols");
     let mut k0 = Vec::new();
+    // K0's references, computed at this commit by the code that printed them (session 31, #50; until then pinned here,
+    // three repointed by hand in session 27, f7757e6): E2-sim-out's rows (`bin/pos_out`'s harness), E2-sim-bias's
+    // (`bin/pos_bias`'s), E9-sim-pos's (`bin/throw_pos`'s) and one row of `throw_pos --diag`.
+    let e2 = refrows::E2Rows::run(&refrows::E2Names {
+        out_hc: &[
+            "R1 H open", "R2 C open", "R3 H closed", "R4 C closed", "O H closed L=1", "O C closed L=1",
+            "A1 tilt q_a 0.01 H closed L=1", "A1 tilt q_a 0.01 C closed L=1",
+        ],
+        out_t: &["T tilt L=0", "T tilt L=0.3", "T tilt L=0.5", "T tilt L=1"],
+        bias_hc: &["O H closed L=1", "O C closed L=1", "B b=0.01 H closed L=1", "B b=0.01 C closed L=1"],
+        pos: &["tilt L=0", "bias L=0", "E2 L=0"],
+        diag: &["D4 tilt q_a 0.01 L=0"],
+        ..Default::default()
+    });
     let f2 = |x: f32| format!("{:.2}", mm(x));
     let wmax = |r: &[OneHc]| f2(worst(r.iter().map(|o| o.max_out)));
     let wdep = |d: Vec<f32>| f2(worst(d.into_iter()));
-    for (n, s) in [("R1", (Scen::H, false)), ("R2", (Scen::C, false)), ("R3", (Scen::H, true)), ("R4", (Scen::C, true))] {
-        k0.push((format!("base tilt {n} RMS_e worst"), f2(worst(a.hc(s.0, Filt::Tilt, BASE, s.1, None, 0.0).iter().map(|o| o.rms_e))), "0.61".to_string()));
+    for (n, s, refn) in [("R1", (Scen::H, false), "R1 H open"), ("R2", (Scen::C, false), "R2 C open"), ("R3", (Scen::H, true), "R3 H closed"), ("R4", (Scen::C, true), "R4 C closed")] {
+        k0.push((format!("base tilt {n} RMS_e worst"), f2(worst(a.hc(s.0, Filt::Tilt, BASE, s.1, None, 0.0).iter().map(|o| o.rms_e))), e2.out_rms(refn)));
     }
-    k0.push(("base tilt R3 track RMS worst".to_string(), f2(worst(a.hc(Scen::H, Filt::Tilt, BASE, true, None, 0.0).iter().map(|o| o.track))), "4.04".to_string()));
-    for (s, want_e, want_d) in [(Scen::H, "19.31", "22.41"), (Scen::C, "31.39", "35.49")] {
-        k0.push((format!("base tilt {} L = 1.0 worst max |e|", tag(s)), wmax(a.hc(s, Filt::Tilt, BASE, true, Some(1.0), 0.0)), want_e.to_string()));
-        k0.push((format!("base tilt {} L = 1.0 worst departure", tag(s)), wdep(a.dep(s, Filt::Tilt, BASE, 1.0, 0.0)), want_d.to_string()));
+    k0.push(("base tilt R3 track RMS worst".to_string(), f2(worst(a.hc(Scen::H, Filt::Tilt, BASE, true, None, 0.0).iter().map(|o| o.track))), e2.out_track("R3 H closed")));
+    for (s, o, refn) in [(Scen::H, "O H closed L=1", "R3 H closed"), (Scen::C, "O C closed L=1", "R4 C closed")] {
+        k0.push((format!("base tilt {} L = 1.0 worst max |e|", tag(s)), wmax(a.hc(s, Filt::Tilt, BASE, true, Some(1.0), 0.0)), e2.out_max(o)));
+        k0.push((format!("base tilt {} L = 1.0 worst departure", tag(s)), wdep(a.dep(s, Filt::Tilt, BASE, 1.0, 0.0)), e2.out_dep(o, refn, 1.0)));
     }
     for l in LS_T {
-        k0.push((format!("base tilt T L = {l} ok"), format!("{:?}", a.t(Filt::Tilt, BASE, l).ok), "[299, 298, 293]".to_string()));
+        k0.push((format!("base tilt T L = {l} ok"), format!("{:?}", a.t(Filt::Tilt, BASE, l).ok), format!("{:?}", e2.out_ok(&format!("T tilt L={l}")))));
     }
     let e_arm: Vec<String> = (0..3).map(|j| p95_mm(&a.t(Filt::Tilt, BASE, 0.0).e_arm[j])).collect();
-    k0.push(("base tilt T L = 0 |e| at arming p95".to_string(), e_arm.join(" / "), "13.53 / 14.79 / 16.31".to_string()));
-    // Repointed (session 27, the floor registration's rule) to E2-sim-bias (floor), `bin/pos_bias` at 5453410; before
-    // the floor 20.75 / 37.72 and 20.79 / 38.13.
-    for (b, want_h, want_c) in [(0.0, "20.77", "37.73"), (0.01, "20.80", "38.14")] {
-        for (s, want) in [(Scen::H, want_h), (Scen::C, want_c)] {
-            k0.push((format!("base bias {} b = {b} L = 1.0 worst max |e|", tag(s)), wmax(a.hc(s, Filt::Bias, BASE, true, Some(1.0), b)), want.to_string()));
+    k0.push(("base tilt T L = 0 |e| at arming p95".to_string(), e_arm.join(" / "), e2.out_arm("T tilt L=0").join(" / ")));
+    for (b, o_h, o_c) in [(0.0, "O H closed L=1", "O C closed L=1"), (0.01, "B b=0.01 H closed L=1", "B b=0.01 C closed L=1")] {
+        for (s, o) in [(Scen::H, o_h), (Scen::C, o_c)] {
+            k0.push((format!("base bias {} b = {b} L = 1.0 worst max |e|", tag(s)), wmax(a.hc(s, Filt::Bias, BASE, true, Some(1.0), b)), e2.bias_max(o)));
         }
     }
     let d_p95 = |f: Filt, c: Cand| (0..3).map(|j| p95_mm(&a.t(f, c, 0.0).d_ok[j])).collect::<Vec<_>>().join(" / ");
-    k0.push(("base tilt T L = 0 D p95".to_string(), d_p95(Filt::Tilt, BASE), "38.60 / 40.31 / 37.49".to_string()));
-    k0.push(("base bias T L = 0 D p95".to_string(), d_p95(Filt::Bias, BASE), "34.31 / 35.52 / 33.36".to_string()));
-    k0.push(("E2 mode T L = 0 D p95".to_string(), d_p95(Filt::E2, BASE), "25.97 / 28.06 / 26.61".to_string()));
+    k0.push(("base tilt T L = 0 D p95".to_string(), d_p95(Filt::Tilt, BASE), e2.pos_d("tilt L=0").join(" / ")));
+    k0.push(("base bias T L = 0 D p95".to_string(), d_p95(Filt::Bias, BASE), e2.pos_d("bias L=0").join(" / ")));
+    k0.push(("E2 mode T L = 0 D p95".to_string(), d_p95(Filt::E2, BASE), e2.pos_d("E2 L=0").join(" / ")));
     let q2 = Cand::One(1e-2);
-    // Repointed (session 27, as above) to E2-sim-out (floor)'s A1, `bin/pos_out` at d6b782d; before the floor 45.76 / 42.21.
-    for (s, want) in [(Scen::H, "45.77"), (Scen::C, "42.19")] {
-        k0.push((format!("q_a 1e-2 tilt {} L = 1.0 worst max |e|", tag(s)), wmax(a.hc(s, Filt::Tilt, q2, true, Some(1.0), 0.0)), want.to_string()));
+    for (s, o) in [(Scen::H, "A1 tilt q_a 0.01 H closed L=1"), (Scen::C, "A1 tilt q_a 0.01 C closed L=1")] {
+        k0.push((format!("q_a 1e-2 tilt {} L = 1.0 worst max |e|", tag(s)), wmax(a.hc(s, Filt::Tilt, q2, true, Some(1.0), 0.0)), e2.out_max(o)));
     }
-    k0.push(("q_a 1e-2 tilt T L = 0 D p95".to_string(), d_p95(Filt::Tilt, q2), "28.30 / 28.34 / 27.69".to_string()));
+    k0.push(("q_a 1e-2 tilt T L = 0 D p95".to_string(), d_p95(Filt::Tilt, q2), e2.diag_d("D4 tilt q_a 0.01 L=0").join(" / ")));
     let mut k0_ok = true;
     for (n, got, want) in &k0 {
         let ok = got == want;

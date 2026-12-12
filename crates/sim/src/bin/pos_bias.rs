@@ -3,6 +3,8 @@
 //! rows and controls fly the controller on the truth. IMU-, Lighthouse- and hand-model sim, every number PLACEHOLDER.
 //! Controls C1, C2, C3, C5, C6 (mismatch: VOID, exit code 2, before any row or line is printed). E2-sim-out's helpers
 //! (`bin/pos_out.rs`), with bias mode and a bias level per row.
+//! The library compiles this file a second time as `murmur_sim::exp::pos_bias` (session 31, #50): other binaries' controls
+//! run its rows, so a change here changes their references too.
 use murmur_core::biaspos::BiasPosParams;
 use murmur_core::estimator::{Mahony, MahonyGains, ThrowAccelPolicy};
 use murmur_core::lighthouse::MAX_SENSORS;
@@ -10,73 +12,71 @@ use murmur_core::math::{Quat, V3};
 use murmur_core::tiltpos::TiltPosParams;
 use murmur_sim::*;
 
-const SEEDS: u64 = 20;
-const W: (f32, f32) = (10.0, 20.0);
-const L_STATIC: f32 = 0.03; // m, E2
-const L_MOVING: f32 = 0.05; // m, E2; also B2's line
-const L_E1: f32 = 0.10; // m, E1-sim; also the outage line
-const MIN_SPEED: f32 = 0.8; // m/s
-const T_OUT: f32 = 12.0; // s, outage start in H and C
-const LS_HC: [f32; 4] = [0.25, 0.5, 1.0, 2.0]; // the last is informational
-const LS_T: [f32; 5] = [0.0, 0.3, 0.5, 1.0, 2.0]; // the last is informational
-const BS: [f32; 4] = [0.005, 0.01, 0.02, 0.05]; // rad/s; the last is informational
-const B2_B: f32 = 0.01;
-const DELAYS: [f32; 3] = [0.05, 0.10, 0.15];
-const N: usize = 300;
-const LINE_OK: usize = 285;
-const IC_SEED: u64 = 42;
-const HAND_DIR_SEED: u64 = 43;
-const COVER_SEED: u64 = 67;
-const BIAS_DIR_SEED: u64 = 7;
-const PRE_GYRO_SEED: u64 = 31;
-const PRE_ACCEL_SEED: u64 = 37;
-const LH_PRE_SEED: u64 = 79;
-const LH_FLIGHT_SEED: u64 = 83;
-const FLIGHT_GYRO_SEED: u64 = 11;
-const FLIGHT_ACCEL_SEED: u64 = 13;
-const NOISE: f32 = 0.05; // gyro rad/s and accelerometer m/s^2, PLACEHOLDER
-const DROPOUT: f32 = 0.3; // s after release
-const F_COVER: f32 = 0.25;
-const QA: f32 = 1e-4; // tilt and bias mode
-/// C2: E2-sim-out's printed worst max |e| over [12, 14), tilt mode closed, L = 1.0, mm: (b, H, C).
-const C2_WANT: [(f32, &str, &str); 2] = [(0.0, "19.31", "31.39"), (0.01, "52.70", "62.66")];
+pub const SEEDS: u64 = 20;
+pub const W: (f32, f32) = (10.0, 20.0);
+pub const L_STATIC: f32 = 0.03; // m, E2
+pub const L_MOVING: f32 = 0.05; // m, E2; also B2's line
+pub const L_E1: f32 = 0.10; // m, E1-sim; also the outage line
+pub const MIN_SPEED: f32 = 0.8; // m/s
+pub const T_OUT: f32 = 12.0; // s, outage start in H and C
+pub const LS_HC: [f32; 4] = [0.25, 0.5, 1.0, 2.0]; // the last is informational
+pub const LS_T: [f32; 5] = [0.0, 0.3, 0.5, 1.0, 2.0]; // the last is informational
+pub const BS: [f32; 4] = [0.005, 0.01, 0.02, 0.05]; // rad/s; the last is informational
+pub const B2_B: f32 = 0.01;
+pub const DELAYS: [f32; 3] = [0.05, 0.10, 0.15];
+pub const N: usize = 300;
+pub const LINE_OK: usize = 285;
+pub const IC_SEED: u64 = 42;
+pub const HAND_DIR_SEED: u64 = 43;
+pub const COVER_SEED: u64 = 67;
+pub const BIAS_DIR_SEED: u64 = 7;
+pub const PRE_GYRO_SEED: u64 = 31;
+pub const PRE_ACCEL_SEED: u64 = 37;
+pub const LH_PRE_SEED: u64 = 79;
+pub const LH_FLIGHT_SEED: u64 = 83;
+pub const FLIGHT_GYRO_SEED: u64 = 11;
+pub const FLIGHT_ACCEL_SEED: u64 = 13;
+pub const NOISE: f32 = 0.05; // gyro rad/s and accelerometer m/s^2, PLACEHOLDER
+pub const DROPOUT: f32 = 0.3; // s after release
+pub const F_COVER: f32 = 0.25;
+pub const QA: f32 = 1e-4; // tilt and bias mode
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Scen {
+pub enum Scen {
     H,
     C,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Mode {
+pub enum Mode {
     Tilt,
     Bias,
 }
 
-fn setpoint(s: Scen) -> fn(f32) -> V3 {
+pub fn setpoint(s: Scen) -> fn(f32) -> V3 {
     match s {
         Scen::H => e2_hover,
         Scen::C => e2_circle,
     }
 }
 
-fn unit(rng: &mut Rng) -> V3 {
+pub fn unit(rng: &mut Rng) -> V3 {
     V3::new(rng.gauss(), rng.gauss(), rng.gauss()).normalized()
 }
 
 /// The i-th bias direction of Rng(7) (seed index or throw index).
-fn bias_dirs(n: usize) -> Vec<V3> {
+pub fn bias_dirs(n: usize) -> Vec<V3> {
     let mut r = Rng::new(BIAS_DIR_SEED);
     (0..n).map(|_| unit(&mut r)).collect()
 }
 
-fn est_for(mode: Mode, sigma: f32, p0: V3) -> OutState {
+pub fn est_for(mode: Mode, sigma: f32, p0: V3) -> OutState {
     match mode {
         Mode::Tilt => OutState::tilt(TiltPosParams { sigma, accel_psd: QA, ..TiltPosParams::default() }, p0),
         Mode::Bias => OutState::bias(BiasPosParams { sigma, accel_psd: QA, ..BiasPosParams::default() }, p0),
     }
 }
 
-fn fingerprint(r: &Report) -> u64 {
+pub fn fingerprint(r: &Report) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
     for s in &r.trace {
         for b in [s.t, s.p.x, s.p.y, s.p.z, s.p_des.x, s.p_des.y, s.p_des.z, s.tilt, s.sat as u8 as f32].map(f32::to_bits) {
@@ -87,7 +87,7 @@ fn fingerprint(r: &Report) -> u64 {
 }
 
 /// Bit-equal traces and kill flags.
-fn same_report(a: &Report, b: &Report) -> bool {
+pub fn same_report(a: &Report, b: &Report) -> bool {
     a.killed == b.killed && a.trace.len() == b.trace.len() && fingerprint(a) == fingerprint(b)
 }
 
@@ -95,33 +95,33 @@ fn same_report(a: &Report, b: &Report) -> bool {
 // H and C.
 
 #[derive(Clone, Copy, Debug)]
-struct Hc {
-    s: Scen,
-    mode: Mode,
-    closed: bool,
-    l: Option<f32>,
+pub struct Hc {
+    pub s: Scen,
+    pub mode: Mode,
+    pub closed: bool,
+    pub l: Option<f32>,
     /// Gyro bias, rad/s, along the seed's direction (0: none).
-    b: f32,
+    pub b: f32,
 }
 
-struct OneHc {
-    rms_e: f32,
-    max_e: f32,
-    speed: f32,
-    track: f32,
-    killed: bool,
-    fp: u64,
-    max_out: f32,
-    rms_after: f32,
-    tilt12: f32,
-    head12: f32,
+pub struct OneHc {
+    pub rms_e: f32,
+    pub max_e: f32,
+    pub speed: f32,
+    pub track: f32,
+    pub killed: bool,
+    pub fp: u64,
+    pub max_out: f32,
+    pub rms_after: f32,
+    pub tilt12: f32,
+    pub head12: f32,
     /// Mahony's bias estimate minus the true bias at 12 s, body x-y norm and |z|, rad/s.
-    bxy12: f32,
-    bz12: f32,
-    p: Vec<V3>,
+    pub bxy12: f32,
+    pub bz12: f32,
+    pub p: Vec<V3>,
 }
 
-fn run_hc(c: Hc, i: u64, bias_dir: V3) -> OneHc {
+pub fn run_hc(c: Hc, i: u64, bias_dir: V3) -> OneHc {
     let qp = QuadParams::micro45();
     let (sc, mut imu, start, lh) = e2_case(setpoint(c.s), i);
     if c.b != 0.0 {
@@ -151,19 +151,19 @@ fn run_hc(c: Hc, i: u64, bias_dir: V3) -> OneHc {
     }
 }
 
-fn run_hc_row(c: Hc) -> Vec<OneHc> {
+pub fn run_hc_row(c: Hc) -> Vec<OneHc> {
     let dirs = bias_dirs(SEEDS as usize);
     (0..SEEDS).map(|i| run_hc(c, i, dirs[i as usize])).collect()
 }
 
 /// Largest value, NaN if any is NaN.
-fn worst(v: impl Iterator<Item = f32>) -> f32 {
+pub fn worst(v: impl Iterator<Item = f32>) -> f32 {
     v.fold(f32::NEG_INFINITY, |a, b| if a.is_nan() || b.is_nan() { f32::NAN } else { a.max(b) })
 }
-fn lowest(v: impl Iterator<Item = f32>) -> f32 {
+pub fn lowest(v: impl Iterator<Item = f32>) -> f32 {
     v.fold(f32::INFINITY, |a, b| if a.is_nan() || b.is_nan() { f32::NAN } else { a.min(b) })
 }
-fn median(v: impl Iterator<Item = f32>) -> f32 {
+pub fn median(v: impl Iterator<Item = f32>) -> f32 {
     let mut x: Vec<f32> = v.collect();
     if x.iter().any(|a| a.is_nan()) {
         return f32::NAN;
@@ -173,7 +173,7 @@ fn median(v: impl Iterator<Item = f32>) -> f32 {
 }
 
 /// max |p - p_ref| over [T_OUT, T_OUT + l + 1) per seed, against the same seed's reference run (same sample instants).
-fn departure(r: &[OneHc], refs: &[OneHc], l: f32) -> Vec<f32> {
+pub fn departure(r: &[OneHc], refs: &[OneHc], l: f32) -> Vec<f32> {
     let n0 = (T_OUT / 0.01).round() as usize;
     let n1 = ((T_OUT + l + 1.0) / 0.01).round() as usize;
     r.iter()
@@ -185,11 +185,11 @@ fn departure(r: &[OneHc], refs: &[OneHc], l: f32) -> Vec<f32> {
         .collect()
 }
 
-fn mm(x: f32) -> f32 {
+pub fn mm(x: f32) -> f32 {
     x * 1000.0
 }
 
-fn print_bias(r: &[OneHc]) {
+pub fn print_bias(r: &[OneHc]) {
     println!(
         " | at {T_OUT} s Mahony bias err worst x-y {:.3} mrad/s, z {:.3} mrad/s",
         mm(worst(r.iter().map(|o| o.bxy12))),
@@ -197,7 +197,7 @@ fn print_bias(r: &[OneHc]) {
     );
 }
 
-fn print_main(name: &str, r: &[OneHc], closed: bool) {
+pub fn print_main(name: &str, r: &[OneHc], closed: bool) {
     print!(
         "{name} | RMS_e worst {:.2} mm median {:.2} mm | max |e| {:.2} mm | speed min {:.3} m/s",
         mm(worst(r.iter().map(|o| o.rms_e))),
@@ -211,7 +211,7 @@ fn print_main(name: &str, r: &[OneHc], closed: bool) {
     print_bias(r);
 }
 
-fn print_out(name: &str, r: &[OneHc], dep: Option<&[f32]>, l: f32) {
+pub fn print_out(name: &str, r: &[OneHc], dep: Option<&[f32]>, l: f32) {
     print!(
         "{name} | max |e| over [{T_OUT}, {}) worst {:.2} mm median {:.2} mm",
         T_OUT + l + 1.0,
@@ -234,27 +234,27 @@ fn print_out(name: &str, r: &[OneHc], dep: Option<&[f32]>, l: f32) {
     print_bias(r);
 }
 
-fn every_below(r: &[OneHc], line: f32) -> bool {
+pub fn every_below(r: &[OneHc], line: f32) -> bool {
     r.iter().all(|o| o.rms_e < line) // false for NaN
 }
 
 /// O1 / O2 / B1 at one L: every seed's max |e| and departure < 0.10 m, RMS_e after < `after`, not killed.
-fn out_line(r: &[OneHc], dep: &[f32], after: f32) -> bool {
+pub fn out_line(r: &[OneHc], dep: &[f32], after: f32) -> bool {
     r.iter().zip(dep).all(|(o, &d)| o.max_out < L_E1 && d < L_E1 && o.rms_after < after && !o.killed)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Throws (E2-sim-out's, unchanged but for the mode and the bias level).
 
-fn target(_t: f32) -> V3 {
+pub fn target(_t: f32) -> V3 {
     V3::new(0.0, 0.0, 1.5)
 }
-fn none(_t: f32) -> V3 {
+pub fn none(_t: f32) -> V3 {
     V3::ZERO
 }
 
 /// The E9-sim initial-condition draw, in E9-sim's order (`bin/throw.rs`).
-fn throw_state(rng: &mut Rng) -> (Quat, V3, V3) {
+pub fn throw_state(rng: &mut Rng) -> (Quat, V3, V3) {
     let (max_spin, max_speed) = (8.0f32, 3.0f32);
     let q = Quat { w: rng.gauss(), x: rng.gauss(), y: rng.gauss(), z: rng.gauss() }.normalized();
     let dir = V3::new(rng.gauss(), rng.gauss(), rng.gauss()).normalized();
@@ -264,27 +264,27 @@ fn throw_state(rng: &mut Rng) -> (Quat, V3, V3) {
     (q, w, v)
 }
 
-fn p_release() -> V3 {
+pub fn p_release() -> V3 {
     V3::new(0.0, 0.0, 2.0)
 }
 
-struct Draw {
-    q: Quat,
-    w: V3,
-    v: V3,
-    wind: HandParams,
-    cover: [bool; MAX_SENSORS],
-    bdir: V3,
+pub struct Draw {
+    pub q: Quat,
+    pub w: V3,
+    pub v: V3,
+    pub wind: HandParams,
+    pub cover: [bool; MAX_SENSORS],
+    pub bdir: V3,
 }
 
 impl Draw {
-    fn s0(&self) -> State {
+    pub fn s0(&self) -> State {
         State { p: p_release(), v: self.v, q: self.q, w: self.w, thrust: [0.0; 4] }
     }
 }
 
 /// E9-sim-lh's cover: the `f` share of photodiodes with the lowest Rng(67) ranks.
-fn covered(c: &[f32; MAX_SENSORS], f: f32) -> [bool; MAX_SENSORS] {
+pub fn covered(c: &[f32; MAX_SENSORS], f: f32) -> [bool; MAX_SENSORS] {
     let k = (f * MAX_SENSORS as f32).round() as usize;
     let mut out = [false; MAX_SENSORS];
     for i in 0..MAX_SENSORS {
@@ -293,7 +293,7 @@ fn covered(c: &[f32; MAX_SENSORS], f: f32) -> [bool; MAX_SENSORS] {
     out
 }
 
-fn draws() -> Vec<Draw> {
+pub fn draws() -> Vec<Draw> {
     let (mut rng, mut hrng, mut crng) = (Rng::new(IC_SEED), Rng::new(HAND_DIR_SEED), Rng::new(COVER_SEED));
     let dirs = bias_dirs(N);
     (0..N)
@@ -307,47 +307,47 @@ fn draws() -> Vec<Draw> {
         .collect()
 }
 
-fn lh_pre() -> LhSim {
+pub fn lh_pre() -> LhSim {
     LhSim { seed: LH_PRE_SEED, rule: FitRule::Gated, ..LhSim::placeholder() }
 }
-fn lh_flight() -> LhSim {
+pub fn lh_flight() -> LhSim {
     LhSim { seed: LH_FLIGHT_SEED, rule: FitRule::Gated, ..LhSim::placeholder() }
 }
-fn flight_sc() -> Scenario {
+pub fn flight_sc() -> Scenario {
     Scenario { duration: 8.0, setpoint: target, yaw: 0.0, disturbance: none, gyro_noise: NOISE, seed: FLIGHT_GYRO_SEED }
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Tc {
-    mode: Mode,
-    l: f32,
-    b: f32,
+pub struct Tc {
+    pub mode: Mode,
+    pub l: f32,
+    pub b: f32,
 }
 
 #[derive(Default, Clone, Copy)]
-struct Cell {
-    ok: usize,
-    crash: usize,
-    unsettled: usize,
-    killed: usize,
+pub struct Cell {
+    pub ok: usize,
+    pub crash: usize,
+    pub unsettled: usize,
+    pub killed: usize,
 }
 
 #[derive(Default)]
-struct TRow {
-    cells: [Cell; 3],
-    e_arm: [Vec<f32>; 3],
-    e_2s: [Vec<f32>; 3],
-    unfixed: usize,
+pub struct TRow {
+    pub cells: [Cell; 3],
+    pub e_arm: [Vec<f32>; 3],
+    pub e_2s: [Vec<f32>; 3],
+    pub unfixed: usize,
     /// C6 (bias mode, zero bias, L = 0): throws whose closed-loop trace differs from the open-loop one at 100 ms.
-    c6_differ: usize,
+    pub c6_differ: usize,
 }
 
-fn imu_for(d: &Draw, c: Tc, seed: u64) -> ImuParams {
+pub fn imu_for(d: &Draw, c: Tc, seed: u64) -> ImuParams {
     let bias = if c.b != 0.0 { d.bdir * c.b } else { V3::ZERO };
     ImuParams { gyro_bias: bias, accel_noise: NOISE, accel_seed: seed }
 }
 
-fn pre(d: &Draw, path: &PreReleasePath, truth: &[(V3, V3)], c: Tc) -> OutPre {
+pub fn pre(d: &Draw, path: &PreReleasePath, truth: &[(V3, V3)], c: Tc) -> OutPre {
     let imu = imu_for(d, c, PRE_ACCEL_SEED);
     let lh = lh_pre();
     let n = path.samples.len();
@@ -357,7 +357,7 @@ fn pre(d: &Draw, path: &PreReleasePath, truth: &[(V3, V3)], c: Tc) -> OutPre {
     pre_out(path, truth, &imu, NOISE, PRE_GYRO_SEED, ThrowAccelPolicy::default(), start, &lh, d.cover, all_from, path.table_end, est)
 }
 
-fn flight(d: &Draw, p: &OutPre, c: Tc, delay: f32, closed: bool) -> (Report, EstStats, PosTrace) {
+pub fn flight(d: &Draw, p: &OutPre, c: Tc, delay: f32, closed: bool) -> (Report, EstStats, PosTrace) {
     let qp = QuadParams::micro45();
     let imu = imu_for(d, c, FLIGHT_ACCEL_SEED);
     let lh = lh_flight();
@@ -375,7 +375,7 @@ fn flight(d: &Draw, p: &OutPre, c: Tc, delay: f32, closed: bool) -> (Report, Est
     (r, st, pt)
 }
 
-fn run_t_row(c: Tc, ds: &[Draw]) -> TRow {
+pub fn run_t_row(c: Tc, ds: &[Draw]) -> TRow {
     let mut out = TRow::default();
     for d in ds {
         let path = out_path(&d.wind, d.q, d.w, d.v);
@@ -408,7 +408,7 @@ fn run_t_row(c: Tc, ds: &[Draw]) -> TRow {
     out
 }
 
-fn p95(v: &[f32]) -> f32 {
+pub fn p95(v: &[f32]) -> f32 {
     let mut x = v.to_vec();
     if x.is_empty() || x.iter().any(|a| a.is_nan()) {
         return f32::NAN;
@@ -417,7 +417,7 @@ fn p95(v: &[f32]) -> f32 {
     x[(x.len() * 95 / 100).min(x.len() - 1)]
 }
 
-fn print_t(name: &str, r: &TRow) {
+pub fn print_t(name: &str, r: &TRow) {
     for (j, &d) in DELAYS.iter().enumerate() {
         let c = r.cells[j];
         println!(
@@ -436,23 +436,55 @@ fn print_t(name: &str, r: &TRow) {
 
 // ---------------------------------------------------------------------------------------------------------------------
 
-fn tag(s: Scen) -> &'static str {
+pub fn tag(s: Scen) -> &'static str {
     match s {
         Scen::H => "H",
         Scen::C => "C",
     }
 }
-fn o_name(s: Scen, l: f32) -> String {
+pub fn o_name(s: Scen, l: f32) -> String {
     format!("O {} closed L={l}", tag(s))
 }
-fn ref_name(s: Scen, b: f32) -> String {
+pub fn ref_name(s: Scen, b: f32) -> String {
     format!("ref b={b} {} closed", tag(s))
 }
-fn b_name(s: Scen, b: f32, l: f32) -> String {
+pub fn b_name(s: Scen, b: f32, l: f32) -> String {
     format!("B b={b} {} closed L={l}", tag(s))
 }
-fn tilt_name(s: Scen, b: f32) -> String {
+pub fn tilt_name(s: Scen, b: f32) -> String {
     format!("tilt mode b={b} {} closed L=1", tag(s))
+}
+
+/// The T rows: main's list, moved out of `main` unchanged in session 31 (#50) so that `murmur_sim::refrows` runs the rows main prints, by name.
+pub fn t_list() -> Vec<(String, Tc)> {
+    let mut v: Vec<(String, Tc)> = LS_T.iter().map(|&l| (format!("T bias mode L={l}"), Tc { mode: Mode::Bias, l, b: 0.0 })).collect();
+    v.push((format!("T bias mode b={B2_B} L=1"), Tc { mode: Mode::Bias, l: 1.0, b: B2_B }));
+    v
+}
+
+/// The H and C rows: main's list, moved out of `main` unchanged in session 31 (#50) so that `murmur_sim::refrows` runs the rows main prints, by name.
+pub fn hc_list() -> Vec<(String, Hc)> {
+    let mut v = Vec::new();
+    let bm = |s, closed, l, b| Hc { s, mode: Mode::Bias, closed, l, b };
+    v.push(("R1 H open".to_string(), bm(Scen::H, false, None, 0.0)));
+    v.push(("R2 C open".to_string(), bm(Scen::C, false, None, 0.0)));
+    v.push(("R3 H closed".to_string(), bm(Scen::H, true, None, 0.0)));
+    v.push(("R4 C closed".to_string(), bm(Scen::C, true, None, 0.0)));
+    for s in [Scen::H, Scen::C] {
+        for l in LS_HC {
+            v.push((o_name(s, l), bm(s, true, Some(l), 0.0)));
+        }
+        for b in BS {
+            v.push((ref_name(s, b), bm(s, true, None, b)));
+            for l in &LS_HC[..3] {
+                v.push((b_name(s, b, *l), bm(s, true, Some(*l), b)));
+            }
+        }
+        for b in [0.0].iter().chain(BS.iter()) {
+            v.push((tilt_name(s, *b), Hc { s, mode: Mode::Tilt, closed: true, l: Some(1.0), b: *b }));
+        }
+    }
+    v
 }
 
 fn main() {
@@ -492,34 +524,8 @@ fn main() {
     );
 
     // ---- Every row, in parallel; nothing is printed until the controls pass.
-    let hc_list: Vec<(String, Hc)> = {
-        let mut v = Vec::new();
-        let bm = |s, closed, l, b| Hc { s, mode: Mode::Bias, closed, l, b };
-        v.push(("R1 H open".to_string(), bm(Scen::H, false, None, 0.0)));
-        v.push(("R2 C open".to_string(), bm(Scen::C, false, None, 0.0)));
-        v.push(("R3 H closed".to_string(), bm(Scen::H, true, None, 0.0)));
-        v.push(("R4 C closed".to_string(), bm(Scen::C, true, None, 0.0)));
-        for s in [Scen::H, Scen::C] {
-            for l in LS_HC {
-                v.push((o_name(s, l), bm(s, true, Some(l), 0.0)));
-            }
-            for b in BS {
-                v.push((ref_name(s, b), bm(s, true, None, b)));
-                for l in &LS_HC[..3] {
-                    v.push((b_name(s, b, *l), bm(s, true, Some(*l), b)));
-                }
-            }
-            for b in [0.0].iter().chain(BS.iter()) {
-                v.push((tilt_name(s, *b), Hc { s, mode: Mode::Tilt, closed: true, l: Some(1.0), b: *b }));
-            }
-        }
-        v
-    };
-    let t_list: Vec<(String, Tc)> = {
-        let mut v: Vec<(String, Tc)> = LS_T.iter().map(|&l| (format!("T bias mode L={l}"), Tc { mode: Mode::Bias, l, b: 0.0 })).collect();
-        v.push((format!("T bias mode b={B2_B} L=1"), Tc { mode: Mode::Bias, l: 1.0, b: B2_B }));
-        v
-    };
+    let hc_list: Vec<(String, Hc)> = hc_list();
+    let t_list: Vec<(String, Tc)> = t_list();
     let ds = draws();
     let (hc, tr, c1, c5) = std::thread::scope(|sc| {
         let hh: Vec<_> = hc_list.iter().map(|&(_, c)| sc.spawn(move || run_hc_row(c))).collect();
@@ -585,7 +591,17 @@ fn main() {
         void.push("C1");
     }
     let mut c2_ok = true;
-    for (b, want_h, want_c) in C2_WANT {
+    // C2's reference: E2-sim-out's worst max |e| over [12, 14), tilt mode closed, L = 1.0, run by `bin/pos_out`'s harness
+    // at this commit (session 31, #50; until then the printed values were pinned here).
+    let e2 = refrows::E2Rows::run(&refrows::E2Names {
+        out_hc: &["O H closed L=1", "O C closed L=1", "bias 0.01 H closed L=1", "bias 0.01 C closed L=1"],
+        ..Default::default()
+    });
+    let c2_want = [
+        (0.0f32, e2.out_max("O H closed L=1"), e2.out_max("O C closed L=1")),
+        (0.01, e2.out_max("bias 0.01 H closed L=1"), e2.out_max("bias 0.01 C closed L=1")),
+    ];
+    for (b, want_h, want_c) in c2_want {
         for (s, want) in [(Scen::H, want_h), (Scen::C, want_c)] {
             let got = format!("{:.2}", mm(worst(row(&tilt_name(s, b)).iter().map(|o| o.max_out))));
             let ok = got == want;

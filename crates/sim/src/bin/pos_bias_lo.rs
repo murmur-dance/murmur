@@ -34,21 +34,6 @@ const S1_BIAS: V3 = V3 { x: 0.015, y: -0.01, z: 0.0 };
 const S1_LH_SEED: u64 = 2000;
 /// E9-sim-cal A's residual |b_hat - b| after calibration, rad/s: p50, p95, max.
 const CAL: (f32, f32, f32) = (0.0023, 0.0044, 0.0056);
-/// K0: E2-sim-bias's printed worst max |e| over [12, 13 + L), mm: (L, b, bias H, tilt H, bias C, tilt C). Repointed
-/// (session 27, the floor registration's rule) to E2-sim-bias (floor), `bin/pos_bias` at 5453410, and for L = 2's tilt
-/// cells to E2-sim-out (floor), `bin/pos_out` at d6b782d. Before the floor (session 24): 20.75 / 37.72 (L 1, b 0),
-/// 20.77 (b 0.005), 20.79 / 38.13 (b 0.01), 82.08 / 65.92 / 121.76 / 86.73 (L 2); the other cells did not move.
-const K0_HC: [(f32, f32, &str, &str, &str, &str); 4] = [
-    (1.0, 0.0, "20.77", "19.31", "37.73", "31.39"),
-    (1.0, 0.005, "20.79", "30.99", "37.93", "47.02"),
-    (1.0, 0.01, "20.80", "52.70", "38.14", "62.66"),
-    (2.0, 0.0, "82.16", "65.91", "121.79", "86.72"),
-];
-/// K0: E2-sim-bias's printed worst x-y bias error at 12 s, b = 0, its L = 1.0 rows, mrad/s: (H, C). Repointed as K0_HC
-/// (E2-sim-bias (floor)); before the floor 1.244 / 1.194.
-const K0_BXY: (&str, &str) = ("1.246", "1.196");
-/// K0: #65's printed still-drone probe at the registered parameters: (heading, bias err rad/s, tilt err rad).
-const K0_S1: [(f32, &str, &str); 2] = [(2.5, "0.000035", "0.000488"), (1.6, "0.000017", "0.000598")];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Scen {
@@ -479,14 +464,35 @@ fn main() {
         ok &= pass;
     };
     println!();
-    for (l, b, bh, th, bc, tc) in K0_HC {
+    // K0's references, computed at this commit by the code that printed them (session 31, #50; until then pinned here,
+    // and repointed by hand in session 27, 850eb46): E2-sim-bias's rows (`bin/pos_bias`'s harness), E2-sim-out's L = 2
+    // tilt rows (`bin/pos_out`'s), and #65's still-drone probe (`refrows::still_drone`, rebuilt from tests/bias_out.rs).
+    let e2 = refrows::E2Rows::run(&refrows::E2Names {
+        out_hc: &["O H closed L=2", "O C closed L=2"],
+        bias_hc: &[
+            "O H closed L=1", "O C closed L=1", "O H closed L=2", "O C closed L=2",
+            "B b=0.005 H closed L=1", "B b=0.005 C closed L=1", "B b=0.01 H closed L=1", "B b=0.01 C closed L=1",
+            "tilt mode b=0 H closed L=1", "tilt mode b=0 C closed L=1", "tilt mode b=0.005 H closed L=1", "tilt mode b=0.005 C closed L=1",
+            "tilt mode b=0.01 H closed L=1", "tilt mode b=0.01 C closed L=1",
+        ],
+        ..Default::default()
+    });
+    let k0_hc = [
+        (1.0f32, 0.0f32, e2.bias_max("O H closed L=1"), e2.bias_max("tilt mode b=0 H closed L=1"), e2.bias_max("O C closed L=1"), e2.bias_max("tilt mode b=0 C closed L=1")),
+        (1.0, 0.005, e2.bias_max("B b=0.005 H closed L=1"), e2.bias_max("tilt mode b=0.005 H closed L=1"), e2.bias_max("B b=0.005 C closed L=1"), e2.bias_max("tilt mode b=0.005 C closed L=1")),
+        (1.0, 0.01, e2.bias_max("B b=0.01 H closed L=1"), e2.bias_max("tilt mode b=0.01 H closed L=1"), e2.bias_max("B b=0.01 C closed L=1"), e2.bias_max("tilt mode b=0.01 C closed L=1")),
+        (2.0, 0.0, e2.bias_max("O H closed L=2"), e2.out_max("O H closed L=2"), e2.bias_max("O C closed L=2"), e2.out_max("O C closed L=2")),
+    ];
+    let k0_bxy = (e2.bias_bxy("O H closed L=1"), e2.bias_bxy("O C closed L=1"));
+    let k0_s1 = [2.5f32, 1.6].map(|h| { let (b, t) = refrows::still_drone(h); (h, b, t) });
+    for (l, b, bh, th, bc, tc) in k0_hc {
         let got = |s: Scen, m: Mode| format!("{:.2}", mm(w_out(row(s, m, Var::V0, Some(l), b, false))));
         let g = [got(Scen::H, Mode::Bias), got(Scen::H, Mode::Tilt), got(Scen::C, Mode::Bias), got(Scen::C, Mode::Tilt)];
-        check(&format!("K0 L={l} b={b}"), g == [bh, th, bc, tc], format!("bias / tilt mode H {} / {}, C {} / {} (want {bh} / {th}, {bc} / {tc})", g[0], g[1], g[2], g[3]));
+        check(&format!("K0 L={l} b={b}"), g == [bh.as_str(), th.as_str(), bc.as_str(), tc.as_str()], format!("bias / tilt mode H {} / {}, C {} / {} (want {bh} / {th}, {bc} / {tc})", g[0], g[1], g[2], g[3]));
     }
     let gb = |s: Scen| format!("{:.3}", mm(worst(row(s, Mode::Bias, Var::V0, Some(1.0), 0.0, false).iter().map(|o| o.bxy[1]))));
-    check("K0 bias err at 12 s, b = 0, L = 1.0 rows", (gb(Scen::H).as_str(), gb(Scen::C).as_str()) == K0_BXY, format!("H {} C {} mrad/s (want {} / {})", gb(Scen::H), gb(Scen::C), K0_BXY.0, K0_BXY.1));
-    for (h, wb, wt) in K0_S1 {
+    check("K0 bias err at 12 s, b = 0, L = 1.0 rows", (gb(Scen::H), gb(Scen::C)) == k0_bxy, format!("H {} C {} mrad/s (want {} / {})", gb(Scen::H), gb(Scen::C), k0_bxy.0, k0_bxy.1));
+    for (h, wb, wt) in k0_s1 {
         let (b, t) = s1[&(Var::V0, (h * 10.0) as u32)];
         let g = (format!("{b:.6}"), format!("{t:.6}"));
         check(&format!("K0 S1 V0 heading {h}"), g.0 == wb && g.1 == wt, format!("{} / {} (want {wb} / {wt})", g.0, g.1));
