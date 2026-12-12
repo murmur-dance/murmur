@@ -7,31 +7,33 @@
 //! the three references are computed at the commit this runs on, by `bin/throw`'s, `bin/throw_est2`'s and
 //! `bin/hand_throw`'s loops (`murmur_sim::refrows::e9`, `est2_policy`, `hand`), not hard-coded, so a controller change
 //! that moves them does not VOID this run; a harness here that drifts still does.
+//! The library compiles this file a second time as `murmur_sim::exp::held_trigger` (session 31, #50): other binaries' controls
+//! run its rows, so a change here changes their references too.
 use murmur_core::estimator::{HeldTrigger, Mahony, MahonyGains, ThrowAccelPolicy};
 use murmur_core::math::{Quat, V3};
 use murmur_sim::*;
 
-fn target(_t: f32) -> V3 { V3::new(0.0, 0.0, 1.5) }
-fn none(_t: f32) -> V3 { V3::ZERO }
+pub fn target(_t: f32) -> V3 { V3::new(0.0, 0.0, 1.5) }
+pub fn none(_t: f32) -> V3 { V3::ZERO }
 
-const N: usize = 300;
-const DELAYS: [f32; 3] = [0.05, 0.10, 0.15];
-const GYRO_NOISE: f32 = 0.05; // rad/s, PLACEHOLDER
-const ACCEL_NOISE: f32 = 0.05; // m/s^2, PLACEHOLDER
-const ACCEL_SEED: u64 = 13; // flight
-const BIAS_DIR_SEED: u64 = 7;
-const HAND_DIR_SEED: u64 = 43;
-const PRE_GYRO_SEED: u64 = 31;
-const PRE_ACCEL_SEED: u64 = 37;
-const MOTION_SEED: u64 = 53;
-const OFF_AXIS_SEED: u64 = 59;
-const TRUE_BIAS: f32 = 0.2; // rad/s, calibrated away ("cal")
-const SPEC_RESIDUAL: f32 = 0.05; // rad/s ("spec")
-const T_W: f32 = 0.5;
-const WOBBLE: f32 = 4.0;
+pub const N: usize = 300;
+pub const DELAYS: [f32; 3] = [0.05, 0.10, 0.15];
+pub const GYRO_NOISE: f32 = 0.05; // rad/s, PLACEHOLDER
+pub const ACCEL_NOISE: f32 = 0.05; // m/s^2, PLACEHOLDER
+pub const ACCEL_SEED: u64 = 13; // flight
+pub const BIAS_DIR_SEED: u64 = 7;
+pub const HAND_DIR_SEED: u64 = 43;
+pub const PRE_GYRO_SEED: u64 = 31;
+pub const PRE_ACCEL_SEED: u64 = 37;
+pub const MOTION_SEED: u64 = 53;
+pub const OFF_AXIS_SEED: u64 = 59;
+pub const TRUE_BIAS: f32 = 0.2; // rad/s, calibrated away ("cal")
+pub const SPEC_RESIDUAL: f32 = 0.05; // rad/s ("spec")
+pub const T_W: f32 = 0.5;
+pub const WOBBLE: f32 = 4.0;
 
 /// The E9-sim initial-condition draw, in E9-sim's order (copied unchanged from `bin/hand_throw`).
-fn throw_state(rng: &mut Rng, max_spin: f32, max_speed: f32) -> State {
+pub fn throw_state(rng: &mut Rng, max_spin: f32, max_speed: f32) -> State {
     let q = Quat { w: rng.gauss(), x: rng.gauss(), y: rng.gauss(), z: rng.gauss() }.normalized();
     let dir = V3::new(rng.gauss(), rng.gauss(), rng.gauss()).normalized();
     let w = dir * (max_spin * (0.5 + 0.5 * (rng.gauss() / 3.0).abs().min(1.0)));
@@ -39,34 +41,34 @@ fn throw_state(rng: &mut Rng, max_spin: f32, max_speed: f32) -> State {
     let v = vd * (max_speed * ((rng.gauss() / 3.0).abs().min(1.0)));
     State { p: V3::new(0.0, 0.0, 2.0), v, q, w, thrust: [0.0; 4] }
 }
-fn copy(s: &State) -> State {
+pub fn copy(s: &State) -> State {
     State { p: s.p, v: s.v, q: s.q, w: s.w, thrust: s.thrust }
 }
-fn unit(rng: &mut Rng) -> V3 {
+pub fn unit(rng: &mut Rng) -> V3 {
     V3::new(rng.gauss(), rng.gauss(), rng.gauss()).normalized()
 }
-fn horizontal(rng: &mut Rng) -> V3 {
+pub fn horizontal(rng: &mut Rng) -> V3 {
     V3::new(rng.gauss(), rng.gauss(), 0.0).normalized()
 }
-fn pct(v: &[f32], p: usize) -> f32 {
+pub fn pct(v: &[f32], p: usize) -> f32 {
     let mut v = v.to_vec();
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
     v[(v.len() * p / 100).min(v.len() - 1)]
 }
-fn max(v: &[f32]) -> f32 {
+pub fn max(v: &[f32]) -> f32 {
     v.iter().cloned().fold(0.0, f32::max)
 }
-fn fly(qp: &QuadParams, s0: State, delay: f32, att: Attitude) -> (bool, bool) {
+pub fn fly(qp: &QuadParams, s0: State, delay: f32, att: Attitude) -> (bool, bool) {
     let sc = Scenario { duration: 8.0, setpoint: target, yaw: 0.0, disturbance: none, gyro_noise: GYRO_NOISE, seed: 11 };
     let (r, _) = simulate(qp, &sc, s0, delay, true, att);
     let crashed = r.min_z() < 0.05;
     (!crashed && r.rms(6.0, 8.0) < 0.10, crashed)
 }
-fn imu(bias: V3, seed: u64) -> ImuParams {
+pub fn imu(bias: V3, seed: u64) -> ImuParams {
     ImuParams { gyro_bias: bias, accel_noise: ACCEL_NOISE, accel_seed: seed }
 }
 
-fn control(qp: &QuadParams, att: &(dyn Fn(&State, V3) -> Attitude + Sync)) -> ([usize; 3], [usize; 3]) {
+pub fn control(qp: &QuadParams, att: &(dyn Fn(&State, V3) -> Attitude + Sync)) -> ([usize; 3], [usize; 3]) {
     let (mut ok, mut crash) = ([0usize; 3], [0usize; 3]);
     std::thread::scope(|sc| {
         let hs: Vec<_> = DELAYS
@@ -95,7 +97,7 @@ fn control(qp: &QuadParams, att: &(dyn Fn(&State, V3) -> Attitude + Sync)) -> ([
 }
 
 /// Control 3: the session-05 E9-sim-hand (b) row, recomputed with `bin/hand_throw`'s exact calls.
-fn hand_b_row(qp: &QuadParams) -> ([String; 3], [usize; 3], [usize; 3]) {
+pub fn hand_b_row(qp: &QuadParams) -> ([String; 3], [usize; 3], [usize; 3]) {
     let (g, pol) = (MahonyGains::default(), ThrowAccelPolicy::default());
     let mut rng = Rng::new(42);
     let mut brng = Rng::new(BIAS_DIR_SEED);
@@ -121,22 +123,22 @@ fn hand_b_row(qp: &QuadParams) -> ([String; 3], [usize; 3], [usize; 3]) {
 }
 
 #[derive(Clone, Copy)]
-enum Kind {
+pub enum Kind {
     Main,
     Late(f32),
     Off(f32),
     GyroOnly,
 }
 #[derive(Clone, Copy)]
-struct Cond {
-    kind: Kind,
-    spec: bool,
-    hold: f32,
-    sway: bool,
-    swing: f32,
+pub struct Cond {
+    pub kind: Kind,
+    pub spec: bool,
+    pub hold: f32,
+    pub sway: bool,
+    pub swing: f32,
 }
 impl Cond {
-    fn label(&self) -> String {
+    pub fn label(&self) -> String {
         let k = match self.kind {
             Kind::Main => "T1".to_string(),
             Kind::Late(f) => format!("late {f}"),
@@ -153,17 +155,17 @@ impl Cond {
     }
 }
 #[derive(Default)]
-struct Out {
-    tilt: Vec<f32>,
-    entry: Vec<f32>,
-    resid: Vec<f32>,
-    hold_admit: f32,
-    accepted: usize,
-    ok: [usize; 3],
-    crash: [usize; 3],
+pub struct Out {
+    pub tilt: Vec<f32>,
+    pub entry: Vec<f32>,
+    pub resid: Vec<f32>,
+    pub hold_admit: f32,
+    pub accepted: usize,
+    pub ok: [usize; 3],
+    pub crash: [usize; 3],
 }
 
-fn run_cond(qp: &QuadParams, c: &Cond) -> Out {
+pub fn run_cond(qp: &QuadParams, c: &Cond) -> Out {
     let (g, pol) = (MahonyGains::default(), ThrowAccelPolicy::default());
     let mut rng = Rng::new(42);
     let mut brng = Rng::new(BIAS_DIR_SEED);

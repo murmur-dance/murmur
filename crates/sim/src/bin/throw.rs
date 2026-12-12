@@ -1,10 +1,12 @@
 //! E9-sim: hand-throw recovery Monte Carlo. Random orientation, spin and velocity at release;
 //! motors start after `arm_delay` (throw detection + spin-up). Ideal state feedback (no estimator).
+//! The library compiles this file a second time as `murmur_sim::exp::throw` (session 31, #50): other binaries' controls
+//! run its rows, so a change here changes their references too.
 use murmur_core::math::{Quat, V3};
 use murmur_sim::*;
 
-fn target(_t: f32) -> V3 { V3::new(0.0, 0.0, 1.5) }
-fn none(_t: f32) -> V3 { V3::ZERO }
+pub fn target(_t: f32) -> V3 { V3::new(0.0, 0.0, 1.5) }
+pub fn none(_t: f32) -> V3 { V3::ZERO }
 
 fn main() {
     let qp = QuadParams::micro45();

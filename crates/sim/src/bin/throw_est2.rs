@@ -7,22 +7,24 @@
 //! `bin/throw`'s (`murmur_sim::refrows::e9`) and E9-sim-est by `bin/throw_est`'s (`refrows::est`), never by
 //! `refrows::est_gate` or `est2_policy`, which are copies of this binary's own loop. A controller change that moves them
 //! does not VOID this run; a harness here that drifts still does.
+//! The library compiles this file a second time as `murmur_sim::exp::throw_est2` (session 31, #50): other binaries' controls
+//! run its rows, so a change here changes their references too.
 use murmur_core::estimator::{MahonyGains, ThrowAccelPolicy};
 use murmur_core::math::{Quat, V3};
 use murmur_sim::*;
 
-fn target(_t: f32) -> V3 { V3::new(0.0, 0.0, 1.5) }
-fn none(_t: f32) -> V3 { V3::ZERO }
+pub fn target(_t: f32) -> V3 { V3::new(0.0, 0.0, 1.5) }
+pub fn none(_t: f32) -> V3 { V3::ZERO }
 
-const N: usize = 300;
-const DELAYS: [f32; 5] = [0.05, 0.10, 0.15, 0.20, 0.30];
-const BIASES: [f32; 4] = [0.0, 0.01, 0.05, 0.2];
-const ACCEL_NOISE: f32 = 0.05; // m/s^2, PLACEHOLDER
-const ACCEL_SEED: u64 = 13;
-const BIAS_DIR_SEED: u64 = 7;
+pub const N: usize = 300;
+pub const DELAYS: [f32; 5] = [0.05, 0.10, 0.15, 0.20, 0.30];
+pub const BIASES: [f32; 4] = [0.0, 0.01, 0.05, 0.2];
+pub const ACCEL_NOISE: f32 = 0.05; // m/s^2, PLACEHOLDER
+pub const ACCEL_SEED: u64 = 13;
+pub const BIAS_DIR_SEED: u64 = 7;
 
 /// The E9-sim initial-condition draw, in E9-sim's order (`bin/throw.rs`, copied unchanged from `bin/throw_est`).
-fn throw_state(rng: &mut Rng, max_spin: f32, max_speed: f32) -> State {
+pub fn throw_state(rng: &mut Rng, max_spin: f32, max_speed: f32) -> State {
     let q = Quat { w: rng.gauss(), x: rng.gauss(), y: rng.gauss(), z: rng.gauss() }.normalized();
     let dir = V3::new(rng.gauss(), rng.gauss(), rng.gauss()).normalized();
     let w = dir * (max_spin * (0.5 + 0.5 * (rng.gauss() / 3.0).abs().min(1.0)));
@@ -31,19 +33,19 @@ fn throw_state(rng: &mut Rng, max_spin: f32, max_speed: f32) -> State {
     State { p: V3::new(0.0, 0.0, 2.0), v, q, w, thrust: [0.0; 4] }
 }
 
-fn pct(v: &mut [f32], p: usize) -> f32 {
+pub fn pct(v: &mut [f32], p: usize) -> f32 {
     v.sort_by(|a, b| a.partial_cmp(b).unwrap());
     v[v.len() * p / 100]
 }
 
-struct Row {
-    ok: usize,
-    crash: usize,
+pub struct Row {
+    pub ok: usize,
+    pub crash: usize,
     /// Per-throw success, in draw order (conditions are paired).
-    each: Vec<bool>,
+    pub each: Vec<bool>,
 }
 
-fn run_condition(qp: &QuadParams, label: &str, delay: f32, attitude_for: &dyn Fn(V3) -> Attitude) -> (Row, String) {
+pub fn run_condition(qp: &QuadParams, label: &str, delay: f32, attitude_for: &dyn Fn(V3) -> Attitude) -> (Row, String) {
     let (max_spin, max_speed) = (8.0f32, 3.0f32);
     let mut rng = Rng::new(42);
     let mut brng = Rng::new(BIAS_DIR_SEED);
@@ -81,7 +83,7 @@ fn run_condition(qp: &QuadParams, label: &str, delay: f32, attitude_for: &dyn Fn
     (Row { ok, crash, each }, line)
 }
 
-fn imu(bias: V3) -> ImuParams {
+pub fn imu(bias: V3) -> ImuParams {
     ImuParams { gyro_bias: bias, accel_noise: ACCEL_NOISE, accel_seed: ACCEL_SEED }
 }
 
