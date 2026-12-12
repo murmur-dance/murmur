@@ -1046,4 +1046,4 @@ Newest at the bottom. Failures stay in.
   throw_est, throw_est2, throw_est3, throw_heading, hand_throw, held_trigger), after three small factorings. refrows.rs
   is 220 lines shorter. Identity 26 of 26 at d8d82f0. A seed planted in each source leaves its consumer at exit 0
   before the fold and exits it 2 after, 7 of 7 each way. The inherited refrows tests pass unedited. Their module docs
-  still say "copy" (filed).
+  still say "copy" (#84).
