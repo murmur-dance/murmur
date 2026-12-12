@@ -44,7 +44,7 @@ pub fn pct(v: &mut [f32], p: usize) -> f32 {
 pub struct Row { pub ok: usize, pub crash: usize }
 
 /// `attitude_for(bias_dir, error_axis)`.
-pub fn run_condition(qp: &QuadParams, label: &str, delay: f32, attitude_for: &dyn Fn(V3, V3) -> Attitude) -> Row {
+pub fn condition(qp: &QuadParams, label: &str, delay: f32, attitude_for: &dyn Fn(V3, V3) -> Attitude) -> (Row, String) {
     let (max_spin, max_speed) = (8.0f32, 3.0f32);
     let mut rng = Rng::new(42);
     let mut brng = Rng::new(BIAS_DIR_SEED);
@@ -72,13 +72,20 @@ pub fn run_condition(qp: &QuadParams, label: &str, delay: f32, attitude_for: &dy
         tilt_end.push(st.tilt_err_end);
         bad += st.bad_admit_frac;
     }
-    println!(
+    let line = format!(
         "{:>16} {:>5.2}s {:>6.1}% {:>4} {:>6.2} {:>6.2} {:>6} {:>6} {:>8.3} {:>8.3} {:>8.3} {:>8.3} {:>8.3} {:>7.2}%",
         label, delay, 100.0 * ok as f32 / N as f32, ok, pct(&mut drops, 50), pct(&mut drops, 95), crash, unsettled,
         pct(&mut peak, 50), pct(&mut peak, 95), pct(&mut end, 50), pct(&mut end, 95), pct(&mut tilt_end, 95),
         100.0 * bad / N as f32
     );
-    Row { ok, crash }
+    (Row { ok, crash }, line)
+}
+/// `condition`, printed. Until session 31 (#50) this was one function; the printing was split off, unchanged, so that
+/// `murmur_sim::refrows` runs the condition without printing.
+pub fn run_condition(qp: &QuadParams, label: &str, delay: f32, attitude_for: &dyn Fn(V3, V3) -> Attitude) -> Row {
+    let (row, line) = condition(qp, label, delay, attitude_for);
+    println!("{line}");
+    row
 }
 
 /// `--diag`: NOT registered, attribution only, written after the registered result was recorded (bbf2ad9). Do the
@@ -123,6 +130,13 @@ pub fn imu(bias: V3) -> ImuParams {
     ImuParams { gyro_bias: bias, accel_noise: ACCEL_NOISE, accel_seed: ACCEL_SEED }
 }
 
+/// A row's attitude: gyro bias `b` along the throw's direction, the estimate started off by T(axis, e0); `policy` None is
+/// the gate. main's `est` closure, its gains an argument, moved out of `main` in session 31 (#50) so that
+/// `murmur_sim::refrows::est3` runs it.
+pub fn release_est(g: MahonyGains, b: f32, e0: f32, policy: Option<ThrowAccelPolicy>) -> impl Fn(V3, V3) -> Attitude {
+    move |dir: V3, axis: V3| Attitude::EstimatedFrom { imu: imu(dir * b), gains: g, policy, init_err: tilt_error(axis, e0) }
+}
+
 fn main() {
     let qp = QuadParams::micro45();
     let g = MahonyGains::default();
@@ -142,9 +156,7 @@ fn main() {
         "cond", "delay", "success", "ok", "p50_m", "p95_m", "crash", "unsetl", "pk_p50", "pk_p95", "end_p50", "end_p95",
         "tlt_p95", "badadm"
     );
-    let est = |b: f32, e0: f32, policy: Option<ThrowAccelPolicy>| {
-        move |dir: V3, axis: V3| Attitude::EstimatedFrom { imu: imu(dir * b), gains: g, policy, init_err: tilt_error(axis, e0) }
-    };
+    let est = |b: f32, e0: f32, policy: Option<ThrowAccelPolicy>| release_est(g, b, e0, policy);
     if std::env::args().any(|a| a == "--diag") {
         diag(&qp, g, pol);
         return;

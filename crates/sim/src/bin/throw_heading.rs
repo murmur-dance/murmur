@@ -48,7 +48,7 @@ pub fn pct(v: &mut [f32], p: usize) -> f32 {
 pub struct Row { pub ok: usize, pub crash: usize }
 
 /// `attitude_for(bias_dir, tilt_axis, sign)`.
-pub fn run_condition(qp: &QuadParams, label: &str, delay: f32, attitude_for: &dyn Fn(V3, V3, f32) -> Attitude) -> Row {
+pub fn condition(qp: &QuadParams, label: &str, delay: f32, attitude_for: &dyn Fn(V3, V3, f32) -> Attitude) -> (Row, String) {
     let (max_spin, max_speed) = (8.0f32, 3.0f32);
     let mut rng = Rng::new(42);
     let mut brng = Rng::new(BIAS_DIR_SEED);
@@ -76,12 +76,19 @@ pub fn run_condition(qp: &QuadParams, label: &str, delay: f32, attitude_for: &dy
         end.push(st.err_end);
         tilt_end.push(st.tilt_err_end);
     }
-    println!(
+    let line = format!(
         "{:>22} {:>5.2}s {:>6.1}% {:>4} {:>6.2} {:>6.2} {:>6} {:>6} {:>8.3} {:>8.3} {:>8.3} {:>8.3} {:>8.3}",
         label, delay, 100.0 * ok as f32 / N as f32, ok, pct(&mut drops, 50), pct(&mut drops, 95), crash, unsettled,
         pct(&mut peak, 50), pct(&mut peak, 95), pct(&mut end, 50), pct(&mut end, 95), pct(&mut tilt_end, 95)
     );
-    Row { ok, crash }
+    (Row { ok, crash }, line)
+}
+/// `condition`, printed. Until session 31 (#50) this was one function; the printing was split off, unchanged, so that
+/// `murmur_sim::refrows` runs the condition without printing.
+pub fn run_condition(qp: &QuadParams, label: &str, delay: f32, attitude_for: &dyn Fn(V3, V3, f32) -> Attitude) -> Row {
+    let (row, line) = condition(qp, label, delay, attitude_for);
+    println!("{line}");
+    row
 }
 
 pub fn imu(bias: V3) -> ImuParams {
@@ -90,6 +97,18 @@ pub fn imu(bias: V3) -> ImuParams {
 
 /// The three grids: 0 = main policy, 1 = main gate (tilt 0), 2 = combined policy (tilt 0.20).
 pub const GRIDS: [(&str, bool, f32); 3] = [("pol", true, 0.0), ("gate", false, 0.0), ("pol+tilt", true, TILT_COMBINED)];
+
+/// A row's attitude: gyro bias `b` along the throw's direction, the estimate started off by R_z(s psi) T(axis, e_t);
+/// `policy` None is the gate. main's `est` closure, its gains an argument, moved out of `main` in session 31 (#50) so
+/// that `murmur_sim::refrows::heading` runs it.
+pub fn release_est(g: MahonyGains, b: f32, e_t: f32, psi: f32, policy: Option<ThrowAccelPolicy>) -> impl Fn(V3, V3, f32) -> Attitude {
+    move |dir: V3, axis: V3, sign: f32| Attitude::EstimatedFrom {
+        imu: imu(dir * b),
+        gains: g,
+        policy,
+        init_err: release_error(axis, e_t, sign * psi),
+    }
+}
 
 fn main() {
     let qp = QuadParams::micro45();
@@ -112,14 +131,7 @@ fn main() {
         "cond", "delay", "success", "ok", "p50_m", "p95_m", "crash", "unsetl", "pk_p50", "pk_p95", "end_p50", "end_p95",
         "tlt_p95"
     );
-    let est = |b: f32, e_t: f32, psi: f32, policy: Option<ThrowAccelPolicy>| {
-        move |dir: V3, axis: V3, sign: f32| Attitude::EstimatedFrom {
-            imu: imu(dir * b),
-            gains: g,
-            policy,
-            init_err: release_error(axis, e_t, sign * psi),
-        }
-    };
+    let est = |b: f32, e_t: f32, psi: f32, policy: Option<ThrowAccelPolicy>| release_est(g, b, e_t, psi, policy);
     // rows[grid][psi][b][delay]
     let mut rows = [[[[Row::default(); 5]; 3]; PSIS.len()]; 3];
     let mut void = Vec::new();
