@@ -8,12 +8,24 @@ pub mod pos_bias;
 #[path = "../bin/pos_out.rs"]
 #[allow(dead_code)]
 pub mod pos_out;
+#[path = "../bin/throw_detect.rs"]
+#[allow(dead_code)]
+pub mod throw_detect;
+#[path = "../bin/throw_detect2.rs"]
+#[allow(dead_code)]
+pub mod throw_detect2;
+#[path = "../bin/throw_detect3.rs"]
+#[allow(dead_code)]
+pub mod throw_detect3;
+#[path = "../bin/throw_lh.rs"]
+#[allow(dead_code)]
+pub mod throw_lh;
+#[path = "../bin/throw_lh2.rs"]
+#[allow(dead_code)]
+pub mod throw_lh2;
 #[path = "../bin/throw_pos.rs"]
 #[allow(dead_code)]
 pub mod throw_pos;
-pub mod throw_detect;
-pub mod throw_detect2;
-pub mod throw_detect3;
-pub mod throw_lh;
-pub mod throw_lh2;
+#[path = "../bin/throw_sens.rs"]
+#[allow(dead_code)]
 pub mod throw_sens;
