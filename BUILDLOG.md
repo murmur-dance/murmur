@@ -1028,3 +1028,10 @@ Newest at the bottom. Failures stay in.
   - The fold of the group A copies is moved to PR 3. bin/throw's and throw_heading's loops live in `main`.
   - The glob-collision forecast (60%) missed.
   - throw_pos and pos_qa now run E2-sim-out's rows too: 15 -> 74 s and 45 -> 130 s, overlapped.
+- **Layout change** (decided unless Scott objects), found by PR 2's checklist at a6a4be5: 242 passed, 2 failed.
+  - `fig_more.rs` and `fig_sens.rs` (inherited) read a figure's seeds from `src/bin/<name>.rs`; the move had taken them
+    out. `fig.rs` reads PR 3's seven the same way. No test reads PR 1's three, so #81 had passed.
+  - The tests are not edited. Each harness goes back into its binary's file, and the library compiles that file a second
+    time as `exp::<name>` (`#[path]`, `extern crate self as murmur_sim`). One source, no copy.
+  - At f057df3 (clean), PR 1's head: 26 of 26 identical to 4e462a6 and both `--diag`s; the planted break VOIDs all 4
+    consumers; the Lighthouse change VOIDs none.

@@ -3339,7 +3339,7 @@ speed is 0.953 m/s. No kills. All four PASS.
 
 **Session 31 (#50).** `bin/pos_bias`'s C2 now computes E2-sim-out's worst max |e| at the commit it runs on, with
 `bin/pos_out`'s harness (`sim::exp::pos_out`, through `sim::refrows::E2Rows`), instead of comparing with printed values.
-At f9a1b7a (clean) it prints what it printed at 4e462a6, every line but the provenance line. No line or threshold changed.
+At f9a1b7a and at f057df3 (both clean) it prints what it printed at 4e462a6, every line but the provenance line. No line or threshold changed.
 
 ## E9-sim-pos registration (session 21, #52; committed before any E9-sim-pos code or run)
 
@@ -3506,7 +3506,7 @@ it? E9's lines and verdicts are not changed. This adds one.
 **Session 31 (#50).** `bin/throw_pos`'s K0 now computes E2-sim-out's and E2-sim-bias's T rows (ok, |e| at arming p95)
 at the commit it runs on, with `bin/pos_out`'s and `bin/pos_bias`'s harnesses (`sim::exp`, through `sim::refrows::E2Rows`),
 instead of comparing with printed values. Its row list and `--diag`'s row loop moved out of `main` and `diag` unchanged.
-At f9a1b7a (clean) it prints what it printed at 4e462a6, every line but the provenance line, with and without `--diag`.
+At f9a1b7a and at f057df3 (both clean) it prints what it printed at 4e462a6, every line but the provenance line, with and without `--diag`.
 No line or threshold changed.
 
 ## E9-sim-pos diagnostic (session 21; unregistered, written after the result was recorded, 24c72ae)
@@ -3760,7 +3760,7 @@ Scott chose to hold. Both filters stay at 1e-4, and no code changed.
 **Session 31 (#50).** `bin/pos_qa`'s K0 (24 cells) now computes its references at the commit it runs on: E2-sim-out's,
 E2-sim-bias's and E9-sim-pos's rows and one `throw_pos --diag` row, each with its binary's harness (`sim::exp`, through
 `sim::refrows::E2Rows`), instead of comparing with printed values (three of which session 27 repointed by hand). At
-f9a1b7a (clean) it prints what it printed at 4e462a6, every line but the provenance line. No line or threshold changed.
+f9a1b7a and at f057df3 (both clean) it prints what it printed at 4e462a6, every line but the provenance line. No line or threshold changed.
 
 ## E2-sim-bias-lo registration (session 24, #55; committed before any E2-sim-bias-lo code or run)
 
@@ -4009,7 +4009,7 @@ same noise variant (V0's tilt mode for V4 and V5).
 **Session 31 (#50).** `bin/pos_bias_lo`'s K0 now computes its references at the commit it runs on: E2-sim-bias's rows
 and E2-sim-out's L = 2 tilt rows with their binaries' harnesses (`sim::exp`, through `sim::refrows::E2Rows`), and K0_S1
 with #65's still-drone probe rebuilt as `sim::refrows::still_drone` (a copy of `tests/bias_out.rs`'s private
-`still_bias(h, true)`; the probe itself was an untracked file). At f9a1b7a (clean) it prints what it printed at 4e462a6,
+`still_bias(h, true)`; the probe itself was an untracked file). At f9a1b7a and at f057df3 (both clean) it prints what it printed at 4e462a6,
 every line but the provenance line. No line or threshold changed.
 
 ## E2-sim-bias-lo diagnostic forecast (session 24; unregistered, written after the recorded result, 786ba61)
