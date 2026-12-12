@@ -23,6 +23,7 @@ pub mod fig;
 pub mod live;
 pub mod refbench;
 pub mod refrows;
+extern crate self as murmur_sim; // `murmur_sim::` in the binaries compiled into `exp`
 pub mod exp;
 pub mod provenance;
 pub mod guard;

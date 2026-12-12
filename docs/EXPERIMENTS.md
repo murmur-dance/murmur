@@ -3505,7 +3505,7 @@ it? E9's lines and verdicts are not changed. This adds one.
 
 **Session 31 (#50).** `bin/throw_pos`'s K0 now computes E2-sim-out's and E2-sim-bias's T rows (ok, |e| at arming p95)
 at the commit it runs on, with `bin/pos_out`'s and `bin/pos_bias`'s harnesses (`sim::exp`, through `sim::refrows::E2Rows`),
-instead of comparing with printed values. Its harness and `--diag`'s row loop moved to `sim::exp::throw_pos` unchanged.
+instead of comparing with printed values. Its row list and `--diag`'s row loop moved out of `main` and `diag` unchanged.
 At f9a1b7a (clean) it prints what it printed at 4e462a6, every line but the provenance line, with and without `--diag`.
 No line or threshold changed.
 
