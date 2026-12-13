@@ -90,3 +90,20 @@ fn simulate_out_split_with_plant_equal_to_model_is_simulate_out_rec() {
     assert_eq!(format!("{:?}", a.2), format!("{:?}", b.2));
     assert!(a.0.trace.iter().zip(&b.0.trace).all(|(x, y)| x.p.x.to_bits() == y.p.x.to_bits() && x.p.z.to_bits() == y.p.z.to_bits()));
 }
+
+#[test]
+fn the_lander_reads_the_same_thrust_ratio_the_controller_recorded() {
+    // A battery Land on the closed loop, 1.3x plant, both touchdown rules, floor on: the ratio the Lander read at
+    // touchdown is the one recorded at the update before (the Lander reads the previous update's), to the bit. With the
+    // hover test's ratio, this ties T2's input to the model's mass.
+    let (mut sc, imu, start, lh) = e2_case(e2_hover, 1030);
+    sc.duration = 25.0;
+    let run = OutRun::scenario(&lh, OutState::tilt(TiltPosParams::default(), e2_start().p + E2_P0_ERR), true, None);
+    let f = Faults { battery_low_from: Some(10.0), ..Faults::default() };
+    let mut rec = Vec::new();
+    let (_, st, _, _) = simulate_out_split(&plant(1.3), &QuadParams::micro45(), zone(), &sc, e2_start(), imu, ThrowAccelPolicy::default(), start, lh, &run, None, None, f, Some(&mut rec));
+    let td = st.land.touchdown_at.expect("a touchdown");
+    let before = rec.iter().filter(|s| s.t < td).last().expect("an update before touchdown");
+    println!("split: touchdown {td:.3} s, Lander's ratio {:.4}, recorded {:.4}", st.land.touchdown_thrust, before.thrust_ratio);
+    assert_eq!(st.land.touchdown_thrust.to_bits(), before.thrust_ratio.to_bits());
+}
