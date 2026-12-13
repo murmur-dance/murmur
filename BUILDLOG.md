@@ -1047,3 +1047,33 @@ Newest at the bottom. Failures stay in.
   is 220 lines shorter. Identity 26 of 26 at d8d82f0. A seed planted in each source leaves its consumer at exit 0
   before the fold and exits it 2 after, 7 of 7 each way. The inherited refrows tests pass unedited. Their module docs
   still say "copy" (#84).
+
+## 2026-12-13 (session 32): #85, the tripwire labels, and E9-sim-izone2, the z-only integrator rule (#37)
+- In this session Scott said "merge PRs #81, #82 and #83" (merged: 4ae3d79, 308c696, 0647d4e) and "close what is ready
+  to be closed" (#40, #50, #23, #29, #32, #57 closed, each with an evidence comment). Through the coordinator: #84
+  closed as not planned; the tripwires labelled; session 32 takes #37.
+- **#85** (session-32-tripwires, e924a48): pos_bias_lo's K0 S1 and pos_qa's D4 cell are labelled as unregistered
+  tripwires, with their sources. Comments and docs only.
+  - Since #81 neither is pinned: both are computed at run time. They were labelled, not re-pinned. Decided unless
+    Scott objects.
+  - Both binaries' outputs are byte-identical to 0647d4e's, with provenance masked.
+  - CI run 49059185263 passed on e924a48.
+- **E9-sim-izone2**: registered at 0699601 before any code. The candidate, decided unless Scott objects, is the z-only
+  rule.
+  - Its split-test case was corrected at 827fc51, before it ran.
+  - The code is 74c2348 and bcbcd91, and the run was once at bcbcd91. The L3 probe commit is 90a83bd; 6e0debc puts the
+    default back.
+  - Lines: L1 PASS (x 1.25 at exactly 285), L2 PASS, L3 FAIL, L4 PASS, L5 PASS, L6 PASS.
+  - L3: 12 binaries move. In the moved throw rows, no success or ok count changes, and no printed verdict changes.
+    What moves is how failed throws fail: crashes turn into unsettled throws.
+  - The default stays zone-only, as registered; `z_rule()` is opt-in.
+- **Finding #86** (filed, unmilestoned): with the thrust rule alone, P9 fails at every plant from x 1.15 up, under both
+  rules, 6-11 s from contact. T2 compares with the firmware's hover thrust, and the integrator holds the extra weight.
+- Warts:
+  - The registration's swapped split case was wrong by my own arithmetic.
+  - My first mutant runner passed cargo two filters, errored, and read every mutant as killed. A baseline mutant now
+    guards that.
+  - `git revert ... -q` did nothing, and my `--amend` then renamed the probe commit. A diff caught it before any push.
+  - A sign error in a new unit test.
+  - The test I added after the first clippy check failed clippy at the checklist (`filter().last()`). It's fixed at
+    the head, with the same semantics, and the binary's code is untouched.

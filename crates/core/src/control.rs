@@ -33,6 +33,10 @@ pub struct PositionGains {
     /// E9-sim-izone's rule (#37): not the default, because it failed that experiment's L1 and L3 (docs/EXPERIMENTS.md).
     pub i_still_speed: f32,
     pub i_still_time: f32,
+    /// The stillness rule on z alone (`z_rule()`, E9-sim-izone2, #37): outside the zone only z integrates, on its own
+    /// error, while |ep_z| >= `i_zone` and the vertical speed has stayed below `i_still_speed` for `i_still_time`; x and
+    /// y integrate only inside the zone. Off (the default), the stillness test reads |v| and integrates every axis.
+    pub i_still_z: bool,
 }
 
 impl Default for PositionGains {
@@ -50,6 +54,7 @@ impl Default for PositionGains {
             i_zone: 0.3,
             i_still_speed: 0.3,
             i_still_time: f32::INFINITY,
+            i_still_z: false,
         }
     }
 }
@@ -58,7 +63,12 @@ impl PositionGains {
     /// E9-sim-izone's stillness rule: the default gains, plus integration outside the zone once |v| < 0.3 m/s for
     /// 0.5 s. Recorded in docs/EXPERIMENTS.md ("E9-sim-izone result"); not the default.
     pub fn still_rule() -> Self {
-        PositionGains { i_still_time: 0.5, ..PositionGains::default() }
+        PositionGains { i_still_time: 0.5, i_still_z: false, ..PositionGains::default() }
+    }
+    /// E9-sim-izone2's candidate (session 32, #37): the stillness rule on z alone, with session 15's values. Registered in
+    /// docs/EXPERIMENTS.md ("E9-sim-izone2 registration") before this code; not the default.
+    pub fn z_rule() -> Self {
+        PositionGains { i_still_time: 0.5, i_still_z: true, ..PositionGains::default() }
     }
 }
 
@@ -105,10 +115,15 @@ impl PositionController {
         // the ground or a large step does not wind the integrator up (found in sim: 18.6% z
         // overshoot on takeoff before this change). With `still_rule()`, also outside the zone once the drone is still: a
         // heavy plant settles where P alone holds its extra weight, outside the zone above 1.245x (E9-sim-izone, #37).
-        // With the default (`i_still_time` infinite) the second condition is never true.
-        self.still = if v.norm() < self.g.i_still_speed { self.still + dt } else { 0.0 };
-        if ep.norm() < self.g.i_zone || self.still >= self.g.i_still_time {
+        // With the default (`i_still_time` infinite) the second condition is never true. With `z_rule()` the stillness
+        // test reads |v_z|, and outside the zone only z integrates, while z's own error is outside the zone.
+        let speed = if self.g.i_still_z { libm::fabsf(v.z) } else { v.norm() };
+        self.still = if speed < self.g.i_still_speed { self.still + dt } else { 0.0 };
+        let held = self.still >= self.g.i_still_time;
+        if ep.norm() < self.g.i_zone || (held && !self.g.i_still_z) {
             self.integ = self.integ + ep * dt;
+        } else if held && libm::fabsf(ep.z) >= self.g.i_zone {
+            self.integ.z += ep.z * dt;
         }
         self.integ.x = self.integ.x.clamp(-self.g.i_limit, self.g.i_limit);
         self.integ.y = self.integ.y.clamp(-self.g.i_limit, self.g.i_limit);
