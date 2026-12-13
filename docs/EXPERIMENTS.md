@@ -5104,7 +5104,7 @@ first contact to touchdown):
 | x 1.15 | 48 / 20; 6.03-6.55 s | the same |
 | x 1.2 | 48 / 20; 7.60-8.26 s | the same |
 | x 1.25 | 48 / 20; 9.27-9.84 s | 9.28-9.84 s |
-| x 1.3 | 48 / 20; 4.13-5.19 s; P7 0 of 12; P5 fails in 4 knock rows, P1 in 2 | 48 / 20; 10.89-11.48 s; P7 12 of 12 |
+| x 1.3 | 48 / 20; 4.13-5.19 s; P7 0 of 12; P5 fails in the 8 L1 and L3 knock rows, P1 in the both set's 2 L2 knock rows | 48 / 20; 10.89-11.48 s; P7 12 of 12 |
 
 - No row touches down in the air, at any mass, under either rule.
 - **On the thrust-alone rows, P9 fails in all 24 at every mass from x 1.15 up, under both rules.** T2 compares the
@@ -5116,8 +5116,8 @@ first contact to touchdown):
   that was holding the extra weight. So the drone reaches the floor 0.93 s after the trigger, not about 3.4 s.
   - That's faster to touch down: 4.1-5.2 s.
   - P5 fails on the knock rows, because x-y has not come back by contact.
-  - P1 fails on L2 knock, with Land latched at 10.000 s, so it fails on P1's never-Kill half. That wasn't
-    investigated.
+  - P1 fails on L2 knock in the both set, with Land latched at 10.000 s, so it fails on P1's never-Kill half. That
+    wasn't investigated.
 - With the candidate at x 1.3, the thrust-alone rows touch down at 24.16-24.87 s, against P2's 25 s. So L6 held by
   0.13-0.84 s.
 - The existing-rule rows are as E1-sim-land at every mass: L3 with the floor off never touches down.
@@ -5129,8 +5129,8 @@ first contact to touchdown):
   - murmur-sim with its CSVs; fig's 20 files.
   Session 15's gust (`step_and_gust`) and E9-sim-hand's gate throws are among them.
 - Predicted movers:
-  - `throw_sens`: #9 at x 1.3 (0 to 288) and x 1.5 (0 to 208), and its summary lines. Mass drops from rank 3, F 0.364, to
-    F 0.000. Also #11's motor time constant 0.08 s row, not predicted: in-flight fixes per throw 431 to 433, and every
+  - `throw_sens`: #9 at x 1.3 (0 to 288) and x 1.5 (0 to 208), and its summary lines. Mass moves from rank 3 (F 0.364) to
+    rank 5 (F 0.000). Also #11's motor time constant 0.08 s row, not predicted: in-flight fixes per throw 431 to 433, and every
     throw still crashes.
   - `throw_izone`: VOID at C2, as predicted. Its old-rule gains line also prints `i_still_z: true`, which I didn't
     predict.
