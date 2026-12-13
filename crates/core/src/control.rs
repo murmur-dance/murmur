@@ -53,8 +53,10 @@ impl Default for PositionGains {
             i_limit: 2.0,
             i_zone: 0.3,
             i_still_speed: 0.3,
-            i_still_time: f32::INFINITY,
-            i_still_z: false,
+            // E9-sim-izone2's L3 probe (session 32): the z rule as the default, for the identity run only. The next commit
+            // puts the zone-only rule back.
+            i_still_time: 0.5,
+            i_still_z: true,
         }
     }
 }
