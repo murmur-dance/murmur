@@ -484,6 +484,10 @@ fn main() {
         (2.0, 0.0, e2.bias_max("O H closed L=2"), e2.out_max("O H closed L=2"), e2.bias_max("O C closed L=2"), e2.out_max("O C closed L=2")),
     ];
     let k0_bxy = (e2.bias_bxy("O H closed L=1"), e2.bias_bxy("O C closed L=1"));
+    // K0 S1 is an unregistered tripwire, not a registered row (session 32): its reference is #65's still-drone probe
+    // (session 23, one seed, estimated-state sim), which no registration covers. Its numbers were pinned here at 59b8c6c;
+    // since session 31 `refrows::still_drone` recomputes them, rebuilt from tests/bias_out.rs's `still_bias(h, true)`. A
+    // mismatch says S1's still drone no longer computes what that probe computes, not that a registered result moved.
     let k0_s1 = [2.5f32, 1.6].map(|h| { let (b, t) = refrows::still_drone(h); (h, b, t) });
     for (l, b, bh, th, bc, tc) in k0_hc {
         let got = |s: Scen, m: Mode| format!("{:.2}", mm(w_out(row(s, m, Var::V0, Some(l), b, false))));

@@ -3790,6 +3790,11 @@ E2-sim-bias's and E9-sim-pos's rows and one `throw_pos --diag` row, each with it
 `sim::refrows::E2Rows`), instead of comparing with printed values (three of which session 27 repointed by hand). At
 f9a1b7a and at f057df3 (both clean) it prints what it printed at 4e462a6, every line but the provenance line. No line or threshold changed.
 
+**Session 32.** One K0 cell is an unregistered tripwire, not a registered row: tilt mode at q_a 0.01, T, L = 0, D p95.
+Its reference is `throw_pos --diag`'s D4 row, E9-sim-pos's unregistered diagnostic (session 21, 719a87d). It was
+pinned at 42d7a1f as 28.30 / 28.34 / 27.69 mm and is recomputed since session 31. A mismatch there means this binary's
+tilt-mode throws no longer match that diagnostic's, not that a registered result moved. Comment and doc only.
+
 ## E2-sim-bias-lo registration (session 24, #55; committed before any E2-sim-bias-lo code or run)
 
 **Question (#55).** Two open questions from E2-sim-bias, and nothing is adopted either way.
@@ -4039,6 +4044,11 @@ and E2-sim-out's L = 2 tilt rows with their binaries' harnesses (`sim::exp`, thr
 with #65's still-drone probe rebuilt as `sim::refrows::still_drone` (a copy of `tests/bias_out.rs`'s private
 `still_bias(h, true)`; the probe itself was an untracked file). At f9a1b7a and at f057df3 (both clean) it prints what it printed at 4e462a6,
 every line but the provenance line. No line or threshold changed.
+
+**Session 32.** K0's S1 lines are an unregistered tripwire, not a registered row. Their reference is #65's
+still-drone probe (session 23, one seed, estimated-state sim), which no registration covers. It was pinned at 59b8c6c and
+is recomputed since session 31 by `sim::refrows::still_drone`. A mismatch there means S1's still drone no longer computes
+what that probe computes, not that a registered result moved. Comment and doc only.
 
 ## E2-sim-bias-lo diagnostic forecast (session 24; unregistered, written after the recorded result, 786ba61)
 `pos_bias_lo --diag`, with no line.
