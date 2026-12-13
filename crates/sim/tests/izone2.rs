@@ -103,7 +103,7 @@ fn the_lander_reads_the_same_thrust_ratio_the_controller_recorded() {
     let mut rec = Vec::new();
     let (_, st, _, _) = simulate_out_split(&plant(1.3), &QuadParams::micro45(), zone(), &sc, e2_start(), imu, ThrowAccelPolicy::default(), start, lh, &run, None, None, f, Some(&mut rec));
     let td = st.land.touchdown_at.expect("a touchdown");
-    let before = rec.iter().filter(|s| s.t < td).last().expect("an update before touchdown");
+    let before = rec.iter().rev().find(|s| s.t < td).expect("an update before touchdown");
     println!("split: touchdown {td:.3} s, Lander's ratio {:.4}, recorded {:.4}", st.land.touchdown_thrust, before.thrust_ratio);
     assert_eq!(st.land.touchdown_thrust.to_bits(), before.thrust_ratio.to_bits());
 }

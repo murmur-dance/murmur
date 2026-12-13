@@ -1075,3 +1075,5 @@ Newest at the bottom. Failures stay in.
     guards that.
   - `git revert ... -q` did nothing, and my `--amend` then renamed the probe commit. A diff caught it before any push.
   - A sign error in a new unit test.
+  - The test I added after the first clippy check failed clippy at the checklist (`filter().last()`). It's fixed at
+    the head, with the same semantics, and the binary's code is untouched.
