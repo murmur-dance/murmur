@@ -4884,3 +4884,144 @@ contact is +0.63 to +0.66 m/s^2, where the forecast line was at least +0.5. With
 - Me, terms read at the wrong instant (20%): no. The sum check held.
 - Not forecast, about me: the record I put in `PosTrace` broke two registered controls' Debug comparison. The
   regression check caught it before any result was written down.
+
+## E9-sim-izone2 registration (session 32, #37; committed before any E9-sim-izone2 code or run)
+
+**Question (#37).** E9-sim-izone's stillness rule removed the heavy plant's cliff but failed two lines. L1 failed at
+x 1.3 (B 279) on speed. L3 failed because 8 of 15 binaries and murmur-sim moved, through slow drift from a wrong attitude
+estimate and a steady gust. Session 15 named three follow-ups. Scott (2026-12-11, via the coordinator) asked for one of
+them, registered before any code, with the Land touchdown rules (P8, P9, and T2's 0.9 of hover against the firmware's
+mass) covered at the mass variants. The default stays zone-only unless the registered result says otherwise and Scott
+agrees.
+
+**The candidate: z only (decided unless Scott objects).** `PositionGains` gains a switch, `i_still_z`, off by default.
+`PositionGains::z_rule()` is the default gains with `i_still_time` = 0.5 s and the switch on. With it:
+- x and y integrate only inside the zone (|ep| < `i_zone` = 0.3 m), as now.
+- z also integrates outside the zone, on its own error only, while both of these hold: |ep_z| >= `i_zone`, and the
+  vertical speed |v_z| has stayed below `i_still_speed` = 0.3 m/s for at least `i_still_time`. Any faster sample resets
+  the timer.
+- `i_still_time` infinite turns it off, as for the stillness rule. So the inherited tests' `old()` gains and
+  `throw_izone`'s `old_rule` stay zone-only whatever the default is. `still_rule()` sets the switch off explicitly.
+- It adds no number. `i_zone`, `i_still_speed` and `i_still_time` are session 15's.
+
+Why this one:
+- Mass is a z problem. The feed-forward error a heavier plant leaves is vertical.
+- Session 15's L3 movers were x-y regimes: a wrong attitude estimate drifting, and a steady gust. A rule that reads only
+  z's error and z's speed can't fire there unless z itself sits outside the zone and stalls.
+- Part of L1's miss is the wait for x-y. The stillness rule needs |v| under 0.3 m/s in all three axes, and a throw's x-y
+  settles later than its z. The z rule starts when z alone has stalled.
+- A faster rate outside the zone keeps session 15's trigger set, so it would keep L3's movers.
+- Gating on the estimate's health needs a health signal. The L1 throws fly on the true position, so these rows couldn't
+  test it.
+
+**Domain.** Throws: estimated-attitude, ideal-position sim, with the release heading and tilt from the IMU- and
+Lighthouse-model sim (E9-sim-izone's). Hover: ideal-state sim. Land: L1 ideal-state sim, L2 estimated-attitude,
+ideal-position sim, L3 estimated-state sim (closed loop), as E1-sim-land2. Every parameter is PLACEHOLDER. The plant's
+mass varies, with max thrust fixed. The firmware keeps micro45's mass, in the controller and in T2's thrust ratio.
+
+**Code.**
+- murmur-core `control`: the switch and `z_rule()`. With the switch off, `update` computes what it computes now,
+  operation for operation.
+- sim: `simulate_out_split(plant, model, gains, ...)` is `simulate_out_rec` with two changes. The plant (dynamics,
+  forces, motor limit) and the model (controllers, mixer, thrust ratio) are separated as in `simulate_split_faults`, and
+  the position gains are a parameter. `simulate_out_rec` calls it with (qp, qp, the default gains). The Land rows' L3
+  needs it.
+- A new binary, `bin/izone2`. It reuses `bin/throw_izone`'s throw harness and `bin/hover_land2`'s Land rows through
+  `sim::exp`, with their items made `pub` and no behavior changed.
+
+**Throw rows.** E9-sim-izone's base: 48 conditions x 300 throws, its seeds and draws, with H, T, B and M as there.
+- Controls. Any mismatch VOIDs the run (exit 2) before any other row.
+  - C1-C3: the zone-only rule reproduces E9-sim-sens's nominal, x 1.3 and x 1.15 rows, as `throw_izone`'s C1-C3 do.
+    The references are computed by `bin/throw_sens`'s harness at the same commit (`refrows::sens_row`).
+  - C4: the stillness rule at x 1.3 reproduces E9-sim-izone's recorded row: H 0.037, T 0.018, B 279, sums 13,393 / 384.
+    These are pinned from the record ("E9-sim-izone result").
+- The candidate at nominal and at x 0.9, 1.15, 1.2, 1.25 and 1.3. Also reported, with no line: x 0.7, 1.4 and 1.5.
+- The zone-only rule at x 0.9, 1.2 and 1.25, for comparison. C3 is its x 1.15.
+
+**Land rows.** E1-sim-land2's 90 rows, with its seeds and 25 s: L1-L3 x four triggers at t0 = 10 s and no trigger x
+rules {existing, thrust, both} x floor {on, off}. They run at plant mass x 0.7, 0.9, 1.0, 1.15, 1.2, 1.25 and 1.3,
+under the zone-only rule and under the candidate: 1,260 rows. Each row prints P1-P9 as `hover_land2` does, plus the rule
+that fired, the time from contact and the thrust ratio at touchdown.
+- K1 (VOID if it fails). At x 1.0 under the zone-only rule, all 90 rows equal `bin/hover_land2`'s at the same commit,
+  field for field. The comparison runs its `row` through `sim::exp`. For L3, that also checks
+  `simulate_out_split(qp, qp, default)` against `simulate_out_rec`.
+
+**Pass lines.**
+- **L1, throws.** With the candidate, x 0.9, 1.15, 1.2, 1.25 and 1.3 each give B >= 285 in all 48 conditions, and
+  M >= 0.
+- **L2, nominal.** With the candidate, two things are bit-equal to the zone-only rule's: the nominal throw row's
+  per-throw outcomes (ok, crash, RMS), and the 90 Land rows at x 1.0, field for field.
+- **L3, other regressions.** The check runs at a commit where the candidate is the default. Every existing binary's
+  output must be identical to the candidate commit's, provenance and wall-clock masked. That covers the 26 binaries in
+  `bin` other than cflog and fig, murmur-sim with its CSVs, and fig's files. Two movers follow from construction. They
+  don't count against L3 if they move only as stated here:
+  - `throw_sens`, which flies the default: its mass rows (#9) at x 1.3 and 1.5, and the summary lines that read them;
+  - `throw_izone`, whose C2 compares the zone-only rule against `throw_sens`'s harness: it VOIDs at C2 (exit 2).
+  Any other difference fails L3, and that binary's registered lines are then re-checked and reported. The commit after
+  puts the default back to zone-only.
+- **L4, hover with a heavy plant.** A new test file, `sim/tests/izone2.rs`, in ideal-state sim. E1-sim's scenario: hover
+  at 1 m from the ground, 20 s, gyro noise 0.05, seed 7, plant x 1.3, firmware nominal. With the candidate, the RMS over
+  10-20 s is < 0.10 m and the peak z is < 1.10 m. The zone-only rule fails the RMS line; that's the control.
+- **L5, Land never in the air.** With the candidate, P8 holds in every trigger row of the thrust and both rule sets,
+  floor on and off, L1-L3, at x 0.9, 1.15, 1.2, 1.25 and 1.3: 240 rows.
+- **L6, Land, no line lost to the candidate.** Each of P1-P6, P8 and P9 that holds in one of those 240 rows under the
+  zone-only rule also holds under the candidate. P7 is held to the same rule on their 60 no-trigger rows.
+- Reported, with no line:
+  - every P line per row, for both rules and every mass. That's how T2's 0.9 against the firmware's mass behaves at the
+    mass variants;
+  - the existing-rule rows, and x 0.7.
+- The inherited tests stay untouched and pass.
+
+**The default (decided unless Scott objects, before the run).** The default changes only if L1-L6 all PASS, and then
+only with Scott's agreement.
+
+**Regression check R0** (labelled; no new result). At the candidate commit, with the default zone-only, the same set as
+L3 is identical to 0647d4e's, provenance and wall-clock masked. The one exception is `throw_izone`'s two gains lines,
+which gain `i_still_z: false`. A planted digit must register.
+
+**Tests with the code** (new files):
+- `core/tests/position_z.rs`, with the candidate:
+  - an x-y error outside the zone never integrates, however long the drone is still;
+  - a z error outside the zone integrates once |v_z| has been under 0.3 m/s for 0.5 s, and not before;
+  - fast x-y motion doesn't reset the z timer, and fast z motion does;
+  - |ep_z| under the zone with |ep| over it doesn't integrate.
+  With the switch off, the outputs equal those of the gains without it.
+- `sim/tests/izone2.rs`: L4, and the split of `simulate_out_split`. In a closed-loop hover, a 1.3x plant under the
+  zone-only rule settles 0.30-0.45 m low, and its commanded thrust over the model's m g is 1.25-1.35. With the roles
+  swapped (plant nominal, model 1.3x), it settles 0.30-0.45 m high. A plant/model swap anywhere in the loop fails one of
+  these. R0 can't see such a swap, since plant = model there.
+
+**Forecast.**
+- C1-C4 reproduce: 95%. K1: 90%.
+- L1 PASS: 45%.
+  - x 0.9, 1.15 and 1.2 bit-equal to the zone-only rule, since they settle inside the zone: 70%.
+  - x 1.25: B 287-296. x 1.3: B 281-292.
+  - A miss would be speed again. The PID's slow pole, from s^3 + 5 s^2 + 8 s + 3, is at -0.54 1/s (tau 1.85 s).
+- L2 PASS: 80%. The risk is a throw that holds z 0.3 m or more off its setpoint, nearly still in z, for 0.5 s while x-y
+  moves.
+- L3 PASS: 45%. The likeliest movers are the failing tails of the wrong-estimate rows (`throw_est2` and `throw_est3` at
+  b = 0.2, `held_trigger`'s drift rows), where a drone may sink slowly. Next is `failsafe_diag`'s fingerprint, the
+  widest net.
+- L4 PASS: 85%, with RMS 0.001-0.01 m.
+- L5 PASS: 75%.
+- L6 PASS: 50%. The likeliest loss is P2 on the thrust-alone rows at x 1.3, or 1.25.
+  - The candidate holds the heavy plant's extra weight in the integrator: ki_z I is about 0.3 g at x 1.3.
+  - On the floor, T2 waits for that to unwind at ki_z x 0.1 m = 0.3 m/s^2 per second. That's about 10 s, against the
+    25 s run.
+- Reported rows:
+  - P9 fails on the thrust-alone rows at every mass above x 1.0, under both rules, by that mechanism: 90%. T2 compares
+    with the firmware's mass, and the integrator has to unwind the plant's extra weight before the commanded thrust
+    falls below 0.9 of it.
+  - At x 0.9, P9 holds: 80%.
+  - At x 0.7, the zone-only rule touches down in the air (P8 fails) on the thrust rows: 50%.
+- Me:
+  - the switch-off path is not bit-identical: 10% (R0 catches it);
+  - plant and model swapped somewhere in the new loop: 15% (the split test catches it);
+  - a wrong count in a summary: checked by script.
+
+**Not covered.**
+- Hardware: nothing is armed. A real airframe's mass error is #34's scale.
+- Joint variation: mass together with anything else.
+- Position in the throws is ideal. On hardware, "still in z" would come from E2's velocity estimate. Only the Land rows'
+  L3 is estimated-state.
+- Max thrust is fixed, so a heavier plant with weaker motors is not here.
