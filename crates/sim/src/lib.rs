@@ -2017,12 +2017,36 @@ pub fn simulate_out_rec(
     fb_offset: Option<V3>,
     sched: Option<QaSchedule>,
     faults: Faults,
+    rec: Option<&mut Vec<CtrlSample>>,
+) -> (Report, EstStats, PosTrace, OutTrace) {
+    simulate_out_split(qp, qp, PositionGains::default(), sc, s0, imu, policy, start, lh, r, fb_offset, sched, faults, rec)
+}
+
+/// `simulate_out_rec` with the plant (dynamics, forces, motor limit) apart from the firmware's model (controllers,
+/// mixer, the thrust ratio the Lander reads), as `simulate_split_faults` splits them, and the position gains as a
+/// parameter (E9-sim-izone2's Land rows at the mass variants, session 32, #37). `simulate_out_rec` is
+/// `simulate_out_split(qp, qp, PositionGains::default(), ..)`.
+#[allow(clippy::too_many_arguments)]
+pub fn simulate_out_split(
+    plant: &QuadParams,
+    model: &QuadParams,
+    pos_gains: PositionGains,
+    sc: &Scenario,
+    s0: State,
+    imu: ImuParams,
+    policy: ThrowAccelPolicy,
+    start: Mahony,
+    lh: LhSim,
+    r: &OutRun,
+    fb_offset: Option<V3>,
+    sched: Option<QaSchedule>,
+    faults: Faults,
     mut rec: Option<&mut Vec<CtrlSample>>,
 ) -> (Report, EstStats, PosTrace, OutTrace) {
     const DT: f32 = 0.001;
     let mut phase = sched.filter(|_| r.throw_mode).map(QaPhase::new);
     let mut s = s0;
-    let mut pos = PositionController::new(PositionGains::default());
+    let mut pos = PositionController::new(pos_gains);
     let att = AttitudeController { kq: 15.0, max_rate: 12.0 };
     let mut rate = RateController::new(V3::new(25.0, 25.0, 12.0), V3::new(20.0, 20.0, 5.0));
     let mut rng = Rng::new(sc.seed);
@@ -2031,7 +2055,7 @@ pub fn simulate_out_rec(
     let mut lrng = Rng::new(lh.seed);
     let lh_fw = LhSim { stations: r.fw_stations, ..lh };
     let mut pe = r.est;
-    let mut target = AttitudeTarget { q_des: Quat::IDENTITY, thrust: qp.af.mass * GRAVITY };
+    let mut target = AttitudeTarget { q_des: Quat::IDENTITY, thrust: model.af.mass * GRAVITY };
     let mut last_sat = false;
     let mut trace = Vec::new();
     let mut pt = PosTrace::default();
@@ -2072,7 +2096,7 @@ pub fn simulate_out_rec(
         }
         let gyro = s.w + imu.gyro_bias + gyro_noise;
         let an = V3::new(arng.gauss(), arng.gauss(), arng.gauss()) * imu.accel_noise;
-        let accel = faults.accel(qp, &s, (sc.disturbance)(t)) + an;
+        let accel = faults.accel(plant, &s, (sc.disturbance)(t)) + an;
         let up_true = s.q.rotate_inv(up);
         let q_k = m.q();
         let since_arm = if r.throw_mode { Some(t - r.arm_delay) } else { None };
@@ -2100,8 +2124,8 @@ pub fn simulate_out_rec(
                 None => p_fb,
             };
             let (sp, vsp) = guard.setpoint(t, p_fb, v_fb, p_des, 0.01);
-            target = pos.update(&qp.af, p_fb, v_fb, q_fb, sp, vsp, sc.yaw, 0.01);
-            guard.commanded(target.thrust / (qp.af.mass * GRAVITY));
+            target = pos.update(&model.af, p_fb, v_fb, q_fb, sp, vsp, sc.yaw, 0.01);
+            guard.commanded(target.thrust / (model.af.mass * GRAVITY));
             if let Some(rec) = rec.as_deref_mut() {
                 rec.push(CtrlSample {
                     t,
@@ -2109,7 +2133,7 @@ pub fn simulate_out_rec(
                     v_fb,
                     sp,
                     vsp,
-                    thrust_ratio: target.thrust / (qp.af.mass * GRAVITY),
+                    thrust_ratio: target.thrust / (model.af.mass * GRAVITY),
                     integ: pos.integ(),
                     zb: q_fb.rotate(V3::new(0.0, 0.0, 1.0)),
                 });
@@ -2123,13 +2147,13 @@ pub fn simulate_out_rec(
             [0.0; 4]
         } else {
             let wc = att.update(q_fb, target.q_des);
-            let tq = rate.update(&qp.af, wc, rate_fb, DT, last_sat);
-            let mx = mix(&qp.geom, target.thrust, tq);
+            let tq = rate.update(&model.af, wc, rate_fb, DT, last_sat);
+            let mx = mix(&model.geom, target.thrust, tq);
             last_sat = mx.saturated;
             mx.thrust
         };
-        let cmd = cmd.map(|c| c.min(qp.geom.max_thrust));
-        plant_step(qp, &mut s, &cmd, (sc.disturbance)(t), DT);
+        let cmd = cmd.map(|c| c.min(plant.geom.max_thrust));
+        plant_step(plant, &mut s, &cmd, (sc.disturbance)(t), DT);
         guard.observe(t, &s, &cmd);
         pe.predict(accel, q_k, DT);
         if k % 10 == 0 {

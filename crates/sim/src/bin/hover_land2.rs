@@ -13,22 +13,22 @@ use murmur_core::math::{Quat, V3};
 use murmur_core::tiltpos::TiltPosParams;
 use murmur_sim::*;
 
-const T0: f32 = 10.0;
-const DURATION: f32 = 25.0;
-const KNOCK: f32 = 1.4;
-const SEED: u64 = 2630;
-const ACCEL_SEED: u64 = 2631;
-const E2_INDEX: u64 = 1030;
+pub const T0: f32 = 10.0;
+pub const DURATION: f32 = 25.0;
+pub const KNOCK: f32 = 1.4;
+pub const SEED: u64 = 2630;
+pub const ACCEL_SEED: u64 = 2631;
+pub const E2_INDEX: u64 = 1030;
 
-fn hover(_t: f32) -> V3 {
+pub fn hover(_t: f32) -> V3 {
     V3::new(0.0, 0.0, 1.0)
 }
-fn none(_t: f32) -> V3 {
+pub fn none(_t: f32) -> V3 {
     V3::ZERO
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Case {
+pub enum Case {
     Knock,
     Stale,
     Battery,
@@ -37,14 +37,14 @@ enum Case {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Rules {
+pub enum Rules {
     Existing,
     Thrust,
     Both,
 }
 
 impl Rules {
-    fn land_rules(self) -> Option<LandRules> {
+    pub fn land_rules(self) -> Option<LandRules> {
         match self {
             Rules::Existing => Some(LandRules { still: true, thrust: None }),
             Rules::Thrust => Some(LandRules { still: false, thrust: Some(ThrustTouchParams::default()) }),
@@ -53,7 +53,7 @@ impl Rules {
     }
 }
 
-fn faults(c: Case, rules: Rules, no_floor: bool) -> Faults {
+pub fn faults(c: Case, rules: Rules, no_floor: bool) -> Faults {
     let f = Faults { land_rules: rules.land_rules(), accel_no_floor: no_floor, ..Faults::default() };
     match c {
         Case::Knock => Faults { knock: Some((T0, KNOCK)), ..f },
@@ -65,7 +65,7 @@ fn faults(c: Case, rules: Rules, no_floor: bool) -> Faults {
 }
 
 /// One row: the land log, and the true |p - p_des| at the last trace sample.
-fn row(l: usize, c: Case, rules: Rules, no_floor: bool) -> (LandLog, f32) {
+pub fn row(l: usize, c: Case, rules: Rules, no_floor: bool) -> (LandLog, f32) {
     let qp = QuadParams::micro45();
     let r = match l {
         1 | 2 => {
@@ -96,10 +96,34 @@ fn row(l: usize, c: Case, rules: Rules, no_floor: bool) -> (LandLog, f32) {
     (st.land, (last.p - last.p_des).norm())
 }
 
-fn yes(b: bool) -> &'static str {
+/// P7 on a no-trigger row (E1-sim-land's line): the latch stays Continue and the true |p - p_des| at the end is under
+/// 0.10 m. Public for bin/izone2 (session 32), which scores its Land rows with these.
+pub fn p7_line(g: &LandLog, end_err: f32) -> bool {
+    g.land_at.is_none() && g.kill_at.is_none() && end_err < 0.10
+}
+/// A trigger row's x-y distance from the hold point at first contact, the time from first contact to touchdown, and
+/// P1-P6, P8, P9 in that order (E1-sim-land's and E1-sim-land2's lines).
+pub fn trigger_lines(g: &LandLog) -> (f32, Option<f32>, [bool; 8]) {
+    let xy = g.hold.map_or(f32::NAN, |h| ((g.contact_x - h.x).powi(2) + (g.contact_y - h.y).powi(2)).sqrt());
+    let p1 = g.land_at.is_some_and(|t| t >= T0 && t - T0 <= 0.6) && g.kill_at.is_none();
+    let p2 = g.touchdown_at.is_some();
+    let p3 = g.contact_at.is_some() && g.contact_vz >= -0.5;
+    let p4 = g.contact_at.is_some() && g.contact_tilt <= 0.2;
+    let p5 = g.contact_at.is_some() && xy <= 0.15;
+    let p6 = g.touchdown_at.is_some() && g.cmd_after_touchdown == 0 && g.contact_at.is_some() && g.z_max_after_contact <= 0.05;
+    let p8 = g.touchdown_at.is_none_or(|td| g.contact_at.is_some_and(|tc| td >= tc));
+    let dt_c = match (g.touchdown_at, g.contact_at) {
+        (Some(td), Some(tc)) => Some(td - tc),
+        _ => None,
+    };
+    let p9 = dt_c.is_some_and(|d| d <= 2.0);
+    (xy, dt_c, [p1, p2, p3, p4, p5, p6, p8, p9])
+}
+
+pub fn yes(b: bool) -> &'static str {
     if b { "PASS" } else { "FAIL" }
 }
-fn opt(x: Option<f32>) -> String {
+pub fn opt(x: Option<f32>) -> String {
     x.map_or("-".into(), |v| format!("{v:.3}"))
 }
 
@@ -214,7 +238,7 @@ fn main() {
         let lead = format!("{:<8} {:<5} ", format!("{r:?}"), if nf { "off" } else { "on" });
         let scored = r != Rules::Existing;
         if c == Case::NoTrigger {
-            let p7 = g.land_at.is_none() && g.kill_at.is_none() && end_err < 0.10;
+            let p7 = p7_line(&g, end_err);
             if scored {
                 all_ctrl &= p7;
                 n_ctrl += 1;
@@ -225,19 +249,7 @@ fn main() {
             );
             continue;
         }
-        let xy = g.hold.map_or(f32::NAN, |h| ((g.contact_x - h.x).powi(2) + (g.contact_y - h.y).powi(2)).sqrt());
-        let p1 = g.land_at.is_some_and(|t| t >= T0 && t - T0 <= 0.6) && g.kill_at.is_none();
-        let p2 = g.touchdown_at.is_some();
-        let p3 = g.contact_at.is_some() && g.contact_vz >= -0.5;
-        let p4 = g.contact_at.is_some() && g.contact_tilt <= 0.2;
-        let p5 = g.contact_at.is_some() && xy <= 0.15;
-        let p6 = g.touchdown_at.is_some() && g.cmd_after_touchdown == 0 && g.contact_at.is_some() && g.z_max_after_contact <= 0.05;
-        let p8 = g.touchdown_at.is_none_or(|td| g.contact_at.is_some_and(|tc| td >= tc));
-        let dt_c = match (g.touchdown_at, g.contact_at) {
-            (Some(td), Some(tc)) => Some(td - tc),
-            _ => None,
-        };
-        let p9 = dt_c.is_some_and(|d| d <= 2.0);
+        let (xy, dt_c, [p1, p2, p3, p4, p5, p6, p8, p9]) = trigger_lines(&g);
         if scored {
             all_trig &= p1 && p2 && p3 && p4 && p5 && p6 && p8 && p9;
             n_trig += 1;

@@ -8,6 +8,9 @@ pub mod hand_throw;
 #[path = "../bin/held_trigger.rs"]
 #[allow(dead_code)]
 pub mod held_trigger;
+#[path = "../bin/hover_land2.rs"]
+#[allow(dead_code)]
+pub mod hover_land2;
 #[path = "../bin/pos_bias.rs"]
 #[allow(dead_code)]
 pub mod pos_bias;
@@ -38,6 +41,9 @@ pub mod throw_est3;
 #[path = "../bin/throw_heading.rs"]
 #[allow(dead_code)]
 pub mod throw_heading;
+#[path = "../bin/throw_izone.rs"]
+#[allow(dead_code)]
+pub mod throw_izone;
 #[path = "../bin/throw_lh.rs"]
 #[allow(dead_code)]
 pub mod throw_lh;
