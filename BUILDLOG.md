@@ -1077,3 +1077,30 @@ Newest at the bottom. Failures stay in.
   - A sign error in a new unit test.
   - The test I added after the first clippy check failed clippy at the checklist (`filter().last()`). It's fixed at
     the head, with the same semantics, and the binary's code is untouched.
+
+## 2026-12-13 (session 33): bench stage 1 (#42), preparation only
+- Through the coordinator: Scott merged #85 (a6b3b06) and #87 (389c497) and approved murmur.dance#49. #37 is paused
+  until a scale weighs a real build (#34); #86 stays open, folded into #77's bench revisit. Session 33 is #42's
+  preparation: register, write Scott's checklist, measure nothing. Nothing was powered, armed, logged or weighed.
+- **Registration** cf789fe, "REF-bench addendum registration (session 33)", before anything is measured. REF-bench
+  (session 17) is unchanged.
+  - REF-mass: Scott's HOTO QWCFC001 kitchen scale (d = 0.1 g under 1000 g, per its manual), 8 US nickels as the check
+    weight (31 U.S.C. § 5113(a): 0.194 g a coin), 5 whole-build reads, the parts, a sum and a linearity check. x_ref =
+    m_fly / `CF_MASS`, 0.0393 kg at crazyflie-firmware 2026.08, whose comment includes prop guards. It is reported
+    against micro45's 0.045 kg and does not replace it, because the Crazyflie isn't murmur's airframe. Decided unless
+    Scott objects. Prediction: x_ref in [0.94, 1.12].
+  - REF-imu already registered the 30-minute still log, the six faces and every computation, in session 17. The
+    addendum fixes the card config (7 variables, 1000 Hz, logging from boot), the power (USB, battery out if it boots
+    that way), S1 plus five turn-on logs, the temperature notes, the warm-up drift and turn-on spread #5 asks for, and
+    what each number replaces.
+- **Checklist** posted on #42 (issuecomment-7678250431), citing Bitcraze's docs. Every cited URL returned 200 in session.
+- Found while preparing:
+  - On the Brushless, arming alone spins the motors: idle thrust 7000 (`cf21bl_defconfig`, `Kconfig`). The checklist
+    makes "never arm" the barrier and props off the second one.
+  - The firmware's 39.3 g includes prop guards.
+- Warts:
+  - The coordinator's figure for the scale, accuracy 0.1-0.5 g, is unverified: both cited pages returned 403 to my
+    fetch. The manual edition I could read (V1.3.20241016) labels the 0.1 g display step "Measurement accuracy".
+  - The coordinator's reasoning named #37's 24.5% cliff. The nearest break is 15% (#86 at x 1.15, #37's 1.155). The
+    registration uses 15%; the conclusion holds either way.
+  - My own forecast wasn't committed before the unit. Only the registration's predictions were.
