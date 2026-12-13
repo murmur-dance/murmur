@@ -749,6 +749,10 @@ fn main() {
     for (s, o) in [(Scen::H, "A1 tilt q_a 0.01 H closed L=1"), (Scen::C, "A1 tilt q_a 0.01 C closed L=1")] {
         k0.push((format!("q_a 1e-2 tilt {} L = 1.0 worst max |e|", tag(s)), wmax(a.hc(s, Filt::Tilt, q2, true, Some(1.0), 0.0)), e2.out_max(o)));
     }
+    // This cell is an unregistered tripwire, not a registered row (session 32): its reference is `throw_pos --diag`'s D4
+    // row, E9-sim-pos's unregistered diagnostic (session 21, 719a87d), which no registration covers. It was pinned here at
+    // 42d7a1f as 28.30 / 28.34 / 27.69 mm; since session 31 it is recomputed by `bin/throw_pos`'s `diag_row`. A mismatch
+    // says this binary's tilt-mode throws no longer match that diagnostic's, not that a registered result moved.
     k0.push(("q_a 1e-2 tilt T L = 0 D p95".to_string(), d_p95(Filt::Tilt, q2), e2.diag_d("D4 tilt q_a 0.01 L=0").join(" / ")));
     let mut k0_ok = true;
     for (n, got, want) in &k0 {
