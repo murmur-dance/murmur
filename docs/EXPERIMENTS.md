@@ -5025,3 +5025,15 @@ which gain `i_still_z: false`. A planted digit must register.
 - Position in the throws is ideal. On hardware, "still in z" would come from E2's velocity estimate. Only the Land rows'
   L3 is estimated-state.
 - Max thrust is fixed, so a heavier plant with weaker motors is not here.
+
+**Change to the split test (session 32, its own commit, after the code and before the test was written or run).** The
+swapped case was wrong by my own arithmetic. With the plant nominal and the model 1.3x, P alone leaves the drone
+(1/1.3 - 1) g / kp_z = 0.283 m high, not 0.30-0.45 m. That's inside the zone, so the zone-only integrator closes it, and
+the case can't settle high at all. "A swap anywhere in the loop fails one of these" was a claim I hadn't checked. What
+replaces it:
+- The heavy case stays as registered: 1.3x plant, zone-only, closed loop, 0.30-0.45 m low, thrust over the model's m g
+  1.25-1.35.
+- The test also checks that the estimate stays with the truth in that hover.
+- Each plant or model use in `simulate_out_split` is swapped in turn in a scratch copy and the test is run against it.
+  Which swaps it kills is reported, and so is any it can't see.
+No pass line changes.
