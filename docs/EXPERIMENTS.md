@@ -31,7 +31,7 @@ placeholders").
 | E2-sim-bias-lo (floor) | E2-sim-bias-lo with the floor's reaction (#74, session 27) | as E2-sim-bias-lo | as E2-sim-bias-lo | as before: S1 PASS (V0, V4, V5); the crossovers unchanged (H (0.0015, 0.002] at L = 1 and 2; C (0.002, 0.003] at L = 1, (0.0015, 0.002] at L = 2); the floor reading unchanged, "not the IMU's white noise" (no gyro noise leaves 0.267 (H) / 0.377 (C) of it); recommendation: neither (`bin/pos_bias_lo`, f7757e6; K0 repointed) |
 | E2-sim-qa | The q_a setting (#58): tilt and bias mode at one q_a (3e-4 to 1e-2) or a q_a that is raised from release until the throw is recovered, against E2 mode's throw departure, with E2-sim's, E2-sim-out's, E2-sim-bias's and E9-sim-pos's lines as regressions; estimated-state sim | per candidate and filter: D p95 over ok throws against E2 mode's; the regression lines | D p95 <= 1.10 x E2 mode's at L = 0 and 1 s and each delay, and every regression line | by the registered reading, one q_a serves both in sim: tilt mode at 1e-2 (D p95 27.34-29.17 mm, E2 mode 25.97-28.06; the 1 s hover outage 45.76 mm against 19.31 at 1e-4), bias mode at 3e-3 (26.03-28.16 mm; 37.77 mm); the q_a that changes after release (S) fails, D p95 31.32-73.28 mm; nothing adopted (`bin/pos_qa`, 63788ed). Bias mode's 3e-3 is held after a still-drone probe: tilt error 2.04-2.18 mrad against 0.49-0.60 at 1e-4 (#65) |
 | E2-sim-qa (floor) | E2-sim-qa with the floor's reaction (#74, session 27) | as E2-sim-qa | as E2-sim-qa | by the registered reading, as before: tilt mode at 1e-2 (D p95 27.34-29.17 mm, E2 mode 25.97-28.06; the 1 s hover outage 45.77 mm against 19.31 at 1e-4), bias mode at 3e-3 (26.03-28.16 mm; 37.70 mm); S fails, D p95 31.32-73.28 mm; nothing adopted (`bin/pos_qa`, f7757e6; K0 repointed) |
-| REF-bench | Reference platform (Crazyflie 2.1 Brushless, Lighthouse V2) proxy measurements: REF-imu, REF-lh, REF-place, REF-start, REF-throw (#42); bench, the reference platform's parts, not murmur's | per measurement, in the registration | comparisons with the sim's PLACEHOLDERs and breaks; predictions registered | registered (session 17); reader and REF-imu analysis written (`bin/cflog`); no hardware yet |
+| REF-bench | Reference platform (Crazyflie 2.1 Brushless, Lighthouse V2) proxy measurements: REF-imu, REF-lh, REF-place, REF-start, REF-throw, and REF-mass (session 33) (#42); bench, the reference platform's parts, not murmur's | per measurement, in the registration | comparisons with the sim's PLACEHOLDERs and breaks; predictions registered | registered (session 17; REF-mass and REF-imu's still-log details, session 33); reader and REF-imu analysis written (`bin/cflog`); no hardware yet |
 | E3 | UWB drone-to-drone range error | error vs reference, 0.5-5 m | < 10 cm | not started |
 | E4 | Radio scaling | latency, trajectory-update loss vs N=2,4,8,16 | loss < 1% at N=8 | not started |
 | E5 | Formation tracking | tracking error, min pairwise distance | no pair < 25 cm | not started |
@@ -5209,3 +5209,169 @@ L3 failed. The z rule stays opt-in as `PositionGains::z_rule()`.
 - Why the z rule changes failed recoveries, and why x 1.25 is below x 1.3. Both readings above are unprobed.
 - Whether T2 should read the plant's own hover thrust, which the firmware doesn't know. That's a finding for #77's rule,
   not part of this registration.
+
+## REF-bench addendum registration (session 33, #42; committed before anything is powered, logged or weighed)
+
+**What this adds.** REF-bench (session 17, above) stands unchanged: every line, computation and prediction in it is kept.
+This adds REF-mass, which REF-bench did not have, and fixes the bring-up details of REF-imu's still logs, which
+REF-bench left open. Scott does every hands-on step. Nothing is armed, and the props are off for every log here (they
+go on only for the whole-build weighing, with the battery in and the motors never armed). The bring-up checklist is a
+comment on #42, not a file.
+
+**Domain.** bench, reference platform (Crazyflie 2.1 Brushless). Never flight. Neither number is murmur's airframe or
+IMU; each is a proxy, labelled as such, until #43-#45 measure murmur's parts.
+
+**Safety (CLAUDE.md rule 12).** On the 2.1 Brushless, arming alone spins the motors: its defconfig sets
+`CONFIG_MOTORS_REQUIRE_ARMING=y`, and armed motors run at `CONFIG_MOTORS_DEFAULT_IDLE_THRUST`, default 7000
+(crazyflie-firmware `configs/cf21bl_defconfig` and `src/modules/src/Kconfig`, read in session 33 by `gh api`; Bitcraze's
+arming page says a brushless platform should use "an idle thrust that spins the motors"). So "never armed" is the
+barrier, and props off is the second one. The `health` and `motorPowerSet` parameter groups also drive the motors
+and are never written.
+
+### REF-mass (#34, #37, #86; the reference build's mass against the mass its firmware is configured for)
+
+**The scale (maker's claims, not measured).** HOTO Smart Kitchen Scale, model QWCFC001 (FCC ID 2AZB9-QWCFC001), from
+its manual, international edition V1.3.20241016 (https://3d.nice-cdn.com/upload/file/D6000076-_V1.3.20241016.pdf, text
+extracted in session 33):
+- capacity 3000 g, minimum 1 g; "Measurement accuracy: 0.1g (weight<1000g)/1g(weight<3000g)", which reads as the
+  display step, so d = 0.1 g at the masses here;
+- operating temperature 10-40 °C; 3 AAA batteries; a flashing battery symbol means replace them;
+- "put this product on a hard and flat horizontal plane before turning it on"; a display that fails to zero means
+  the same; it switches itself off after 180 s with no operation; pressing the knob while on re-zeroes (tare).
+- Another edition of the manual (https://device.report/manuals/smart-kitchen-scale-user-manual-hoto-technology) and
+  the maker's spec sheet (https://hoto.ph/products/hoto-smart-kitchen-scale) give "Measurement accuracy: 0.1-0.5g".
+  Both returned 403 to my fetch. The figure is in search-result excerpts of device.report's copy and of resellers'
+  listings; neither page was read in full.
+
+**Why this scale is enough (reasoning, not a measured result).** The maker's 0.5 g is 1.3% of the firmware's 39.3 g.
+The nearest breaks x_ref is compared with are 15% away (#86: P9 fails at every x from 1.15 up; #37: the registered
+interpolation's 1.155), and #37's zone cliff is 24.5% (k* = 1.245). So the scale can place a build on one side of them
+unless the build sits within about 1.5% of a break.
+
+**Check weight.** The registered one is US nickels: 5.000 g nominal each (US Mint,
+https://www.usmint.gov/learn/coins-and-medals/circulating-coins/nickel, "5.00 g"), with a legal tolerance of 0.194 g a
+coin (31 U.S.C. § 5113(a), https://www.law.cornell.edu/uscode/text/31/5113: "The weight of the 5-cent coin may vary not
+more than 0.194 gram"). 8 nickels, 40.000 g nominal, near the build's mass. Circulated coins wear light, so the newest
+he has. The alternative, if Scott buys one: a certified 20 g or 50 g weight, class F1 or M1, entered at its certified
+value and tolerance from its certificate.
+- Its bound is T_c = n x 0.194 g for n nickels (1.552 g for 8, 3.9%), or the certificate's tolerance.
+- Nickels catch a gross scale fault (a wrong unit, a span error of several percent), not a 1% one. A certified weight
+  would tighten that. Either way the check is reported with its bound.
+- No check weight: the result is reported, labelled "scale unchecked".
+
+**Inputs recorded with the result.** The scale's model and battery state; the check weight (type, count, the coins'
+years if nickels); the room temperature if a thermometer is to hand, else "not measured"; and the build as it will fly:
+which deck is on top and which below, pin headers, battery (model, and a label per battery), the four props, and prop
+guards or the battery holder deck if fitted.
+
+**Procedure.** Fresh batteries in the scale; a hard, level surface; no fan or draft. Power on with the pan empty and
+wait for 0.0 g. If the scale switches itself off, power on, wait for 0.0 g empty, and carry on.
+1. Check weight: tare, place, read, lift off; 3 times, re-taring before each place.
+2. The full flying build, battery in, props on as flown, the Crazyflie switched off: tare, place, read, lift off;
+   5 times. The empty pan must read 0.0 g before each place; if not, re-tare and repeat that read.
+3. Linearity: the build and the check weight on the pan together, 3 reads.
+4. Each part on its own, 3 reads each: the bare airframe (motors, no decks, battery or props); the Lighthouse deck; the
+   SD deck with its card in; each battery; the four props together; pin headers together; guards or holder deck if
+   fitted. A part that reads under 1 g, or 0.0 g, is weighed by difference on top of the check weight.
+5. The readings are typed into the result's issue comment on #42, with the time.
+
+**Fail closed.**
+- VOID (no number from this scale session is used) if the check weight's median read is outside nominal +- (T_c + d).
+- No m_fly from fewer than 5 whole-build reads.
+
+**Derived.**
+- m_fly: the median of the 5 whole-build reads; spread: their max - min.
+- u_m = max(d/2, spread/2). The check result is reported beside it, scaled to m_fly (error x m_fly / nominal); it is
+  not folded in, because the nickels' tolerance would swamp the scale's.
+- Linearity: the build-plus-weight median against the sum of the two medians, within 2d. Reported.
+- Sum check: the parts' medians summed against m_fly, within (n + 1) d / 2 for n parts weighed directly (each read
+  rounds by up to d/2); parts by difference count twice. Reported either way; a miss flags the parts, not m_fly.
+- x_ref = m_fly / m_fw, u_x = u_m / m_fw. m_fw is `CF_MASS` in `src/platform/interface/platform_defaults_cf21bl.h` at
+  the crazyflie-firmware release flashed at bring-up. At tag 2026.08 it is 0.0393 kg, with the comment "The Crazyflie
+  2.1 Brushless with propeller guards, 350mAh battery, and Lighthouse deck weights 39.3g" (read in session 33 by
+  `gh api`). If the flashed release is not 2026.08, m_fw is re-read at its tag before x_ref is computed.
+- The vendor's own configuration, from the parts: airframe, Lighthouse deck, one 350 mAh battery, props and guards,
+  against 39.3 g. Without guards it is reported without them, labelled.
+
+**What it feeds, and what it does not replace.**
+- #37, #86 and #34's plant-mass rank, as a proxy: x_ref is placed against #86's P9 (fails at every x from 1.15 up,
+  holds at 0.7 and 0.9) and #37's breaks (1.155 interpolated, the cliff at 1.245). It says how far one real build sits
+  from its vendor's configured mass, which is the kind of error those breaks are about. It is not murmur's mass error.
+- The firmware-mass PLACEHOLDER, micro45's 0.045 kg (`QuadParams::micro45` in `crates/sim/src/lib.rs`; the sim's plant
+  mass and murmur's `Airframe::mass`): m_fly is reported against it and does not replace it. Its comment ties it to
+  murmur's first printed airframe being weighed, and the Crazyflie is not that airframe. If Scott decides murmur's
+  firmware will fly the Crazyflie itself, m_fly becomes that build's `Airframe::mass`, measured. Decided unless Scott
+  objects.
+
+**Prediction.** From Bitcraze's figures only: 39.3 g for guards, a 350 mAh battery and the Lighthouse deck; the
+Lighthouse deck 2.7 g and the SD deck 1.7 g (deck table, https://www.bitcraze.io/documentation/system/platform/cf2-expansiondecks/).
+- m_fly in [37, 44] g, so x_ref in [0.94, 1.12]: under 1.15, where #86's P9 and #37's zone rule hold in sim.
+- The sum check and the linearity check hold. The nickels pass.
+
+**What it does not show.** murmur's airframe mass; the inertia; whether the Crazyflie's default controller reads
+`CF_MASS` at all (the Lee, Mellinger and Brescianini controllers do; the default is not checked here); flight.
+
+### REF-imu still logs at bring-up (#5; REF-imu's lines and computations above unchanged)
+
+**What each number replaces** (sim PLACEHOLDERs; proxies until murmur's IMU is measured):
+- noise density N, per axis: gyro white noise 0.05 rad/s and accelerometer noise 0.05 m/s^2 per 1 kHz sample (as
+  REF-imu: N sqrt(1000 Hz));
+- gyro bias, the still mean: the sim's constant `ImuParams::gyro_bias`, swept to 0.05 and 0.2 rad/s;
+- turn-on bias spread, new here (#5 asks for "its spread over power cycles"): no sim counterpart; the sim's bias is
+  constant per run. Reported;
+- warm-up drift, new here: no sim counterpart; `crates/sim/src/lib.rs` lists "bias drift with temperature" as not
+  modelled. Reported;
+- bias instability (the Allan deviation's minimum): nothing yet, as REF-imu;
+- accelerometer bias: only from REF-imu's six-face log, as registered. A still log on one face gives none.
+
+**Card config** (`config.txt` at the card's root; FAT32; read only at boot; format from crazyflie-firmware
+`tools/usdlog/config.txt`, fetched in session 33). Only what REF-imu needs, so fewer variables and fewer dropped
+samples. Logging starts at boot, so the warm-up is in the log:
+```
+1     # version
+512   # buffer size in bytes
+imu   # file name
+1     # enable on startup (0/1)
+on:fixedFrequency
+1000  # frequency
+1     # mode (0: disabled, 1: synchronous stabilizer, 2: asynchronous)
+acc.x
+acc.y
+acc.z
+gyro.x
+gyro.y
+gyro.z
+baro.temp
+```
+Each log is stopped from cfclient (`usd.logging` = 0, which closes the file and writes its CRC) before power is
+removed. A log cut by a power-off has no CRC and is VOID, per REF-bench.
+
+**Runs.** Props off, motors never armed, for every log.
+- Power: USB from the computer, battery unplugged, if the Brushless boots on USB alone; otherwise a battery charged
+  full beforehand, so no charging current heats the board in the log. Which one is recorded (the M3 LED blinking with
+  M2 solid means charging, per Bitcraze's getting-started page).
+- Placement: flat on the table, the same spot each time, nothing touching the table: no typing on it, no fan, no
+  machinery nearby.
+- S1: REF-imu's still log, at least 30 min from boot. The one REF-imu needs.
+- S2-S6: five turn-on logs, at least 5 min each from boot, with the power fully off for at least 10 min before each,
+  so each starts near room temperature.
+- F: REF-imu's six-face log, 60 s a face, as registered.
+- Temperature notes, per log: room temperature if a thermometer is to hand, else "not measured"; time of day; heating
+  or air conditioning on; sun on the table. `baro.temp` at the start and end comes from the log itself.
+
+**Derived, beyond REF-imu's.** REF-imu's N, bias and instability are computed on the whole of S1, as registered.
+- Warm-up drift, per gyro axis: S1's mean over its first 60 s against its last 60 s, with `baro.temp`'s mean over each.
+  Also per degree C if `baro.temp` moved by at least 1 °C.
+- Turn-on spread, per gyro axis: max - min over S2-S6 of each log's mean over [60 s, end).
+- Informational: N and the instability on S1 from 5 min on, to show whether the warm-up moves them.
+- The windowed means are code written after this registration merges and before any real log is read;
+  `cflog ref-imu-still` already gives REF-imu's numbers.
+
+**Prediction.**
+- REF-imu's predictions stand.
+- Turn-on spread under 0.05 rad/s on every axis, so under the sim's registered bias.
+- `baro.temp` rises at least 1 °C between S1's first and last minute (the board warms on USB power).
+- No log is VOID for missing samples: 7 variables at 1 kHz with a 512-byte buffer.
+
+**What it does not show.** Motor vibration (#5's motors-on spectrum; never here); murmur's IMU or its mounting; bias
+over a temperature range wider than one room's; flight.
